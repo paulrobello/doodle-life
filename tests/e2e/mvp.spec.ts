@@ -525,22 +525,71 @@ test("blinks configured eyes at seeded intervals while motion is paused", async 
     await page.evaluate((nextTimeMs) => {
       globalThis.history.replaceState({}, "", `/diagnostics?deterministic=1&time=${nextTimeMs}`);
     }, timeMs);
-    await page.getByRole("button", { name: "Fix character", exact: true }).click();
+    await page.getByRole("button", { name: "Play animation" }).click();
+    await page.getByRole("button", { name: "Pause animation" }).click();
     await expect.poll(async () => (await readRenderer()).blinkLevel).toBe(expectedLevel);
-    await page.getByRole("button", { name: "Close fixes", exact: true }).click();
   };
 
-  await setDeterministicTime(firstBlinkStartMs, 0);
+  const readFeaturePixels = async (
+    feature: "eyes" | "mouth" | "hair" | "outline",
+  ): Promise<readonly string[]> =>
+    page.locator(".puppet-canvas").evaluate((canvas, target) => {
+      const snapshot = document.createElement("canvas");
+      snapshot.width = canvas.width;
+      snapshot.height = canvas.height;
+      const context = snapshot.getContext("2d");
+      if (context === null) {
+        throw new Error("Blink acceptance requires a 2D canvas snapshot.");
+      }
+      context.drawImage(canvas, 0, 0);
+      const pixels = context.getImageData(0, 0, canvas.width, canvas.height).data;
+      const matches: string[] = [];
+      for (let pixelIndex = 0; pixelIndex < pixels.length; pixelIndex += 4) {
+        const red = pixels[pixelIndex] ?? 0;
+        const green = pixels[pixelIndex + 1] ?? 0;
+        const blue = pixels[pixelIndex + 2] ?? 0;
+        const isTarget =
+          (target === "eyes" && blue > 120 && blue > red + 40 && blue > green + 20) ||
+          (target === "mouth" && red > 150 && red > green + 60 && Math.abs(green - blue) < 70) ||
+          (target === "hair" &&
+            red > 170 &&
+            green > 120 &&
+            red > green + 30 &&
+            green > blue + 50) ||
+          (target === "outline" && red < 110 && green < 110 && blue < 120);
+        if (isTarget) {
+          const coordinate = pixelIndex / 4;
+          matches.push(`${coordinate % canvas.width},${Math.floor(coordinate / canvas.width)}`);
+        }
+      }
+      return matches;
+    }, feature);
+
+  const peakBlinkTimeMs = firstBlinkStartMs + 80;
+  const matchingOpenMotionTimeMs = peakBlinkTimeMs % 1600;
+  await setDeterministicTime(matchingOpenMotionTimeMs, 0);
   const stage = page.locator(".puppet-stage-frame");
+  const openEyes = await readFeaturePixels("eyes");
+  const openMouth = await readFeaturePixels("mouth");
+  const openHair = await readFeaturePixels("hair");
+  const openOutline = await readFeaturePixels("outline");
   const openFrame = await stage.screenshot({
     path: testInfo.outputPath("configured-face-open.png"),
   });
-  await setDeterministicTime(firstBlinkStartMs + 80, 1);
+  await setDeterministicTime(peakBlinkTimeMs, 1);
+  const closedEyes = await readFeaturePixels("eyes");
+  const closedMouth = await readFeaturePixels("mouth");
+  const closedHair = await readFeaturePixels("hair");
+  const closedOutline = await readFeaturePixels("outline");
   const blinkFrame = await stage.screenshot({
     path: testInfo.outputPath("configured-face-blink.png"),
   });
 
   expect(blinkFrame).not.toEqual(openFrame);
+  expect(closedEyes).not.toEqual(openEyes);
+  expect(closedMouth).toEqual(openMouth);
+  expect(closedHair).toEqual(openHair);
+  expect(closedOutline).toEqual(openOutline);
   await expect.poll(async () => (await readRenderer()).state).toBe("paused");
 });
 

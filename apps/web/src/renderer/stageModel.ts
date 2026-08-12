@@ -247,32 +247,38 @@ export function applyBlinkDeformation(
     rig.faceControlRegions?.filter(
       (region) => region.name === "left-eye" || region.name === "right-eye",
     ) ?? [];
+  const mouthIndices = new Set(
+    rig.faceControlRegions?.find((region) => region.name === "mouth")?.vertexIndices ?? [],
+  );
   const deformed = [...vertexPositions];
-  const deformedIndices = new Set<number>();
-  let hasValidEye = false;
+  const claimedIndices = new Set<number>();
+  let hasBlinkMovement = false;
   for (const region of eyeRegions) {
     const validIndices = region.vertexIndices.filter(
       (index) =>
         Number.isInteger(index) &&
         index >= 0 &&
         index * 2 + 1 < vertexPositions.length &&
-        !deformedIndices.has(index),
+        !mouthIndices.has(index) &&
+        !claimedIndices.has(index),
     );
     if (validIndices.length === 0) {
       continue;
     }
-    hasValidEye = true;
-    const centerY =
-      validIndices.reduce((sum, index) => sum + (vertexPositions[index * 2 + 1] ?? 0), 0) /
-      validIndices.length;
-    const verticalScale = 1 - level * 0.92;
+    const lowerEdgeY = Math.max(
+      ...validIndices.map((index) => vertexPositions[index * 2 + 1] ?? 0),
+    );
     for (const index of validIndices) {
-      const yOffset = (vertexPositions[index * 2 + 1] ?? centerY) - centerY;
-      deformed[index * 2 + 1] = centerY + yOffset * verticalScale;
-      deformedIndices.add(index);
+      claimedIndices.add(index);
+      const sourceY = vertexPositions[index * 2 + 1] ?? lowerEdgeY;
+      if (sourceY >= lowerEdgeY) {
+        continue;
+      }
+      deformed[index * 2 + 1] = sourceY + (lowerEdgeY - sourceY) * level * 0.92;
+      hasBlinkMovement = true;
     }
   }
-  return hasValidEye
+  return hasBlinkMovement
     ? { vertexPositions: deformed, mode: "eyes", level }
     : { vertexPositions, mode: "none", level: 0 };
 }

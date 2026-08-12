@@ -128,11 +128,14 @@ describe("renderer stage model", () => {
     expect(sampleBlinkLevel(first, first.durationMs + peakMs)).toBe(1);
   });
 
-  it("closes only configured eye vertices and ignores rigs without configured eyes", () => {
+  it("closes configured eyes downward without moving their lower edge or the mouth", () => {
     const source = HAND_AUTHORED_FIXTURE_RIG.mesh.restPositions;
     const rigWithOneEye = {
       ...HAND_AUTHORED_FIXTURE_RIG,
-      faceControlRegions: [{ name: "left-eye", vertexIndices: [0, 2] }],
+      faceControlRegions: [
+        { name: "left-eye", vertexIndices: [0, 2, 3] },
+        { name: "mouth", vertexIndices: [2] },
+      ],
     } as const;
     const blink = applyBlinkDeformation(rigWithOneEye, source, 1);
 
@@ -140,9 +143,8 @@ describe("renderer stage model", () => {
     expect(blink.level).toBe(1);
     expect(blink.vertexPositions[0]).toBe(source[0]);
     expect(blink.vertexPositions[4]).toBe(source[4]);
-    expect(blink.vertexPositions[1]).not.toBe(source[1]);
-    expect(blink.vertexPositions[5]).not.toBe(source[5]);
-    expect(blink.vertexPositions.slice(6)).toEqual(source.slice(6));
+    expect(blink.vertexPositions[1]).toBeGreaterThan(source[1] ?? 0);
+    expect(blink.vertexPositions.slice(4, 6)).toEqual(source.slice(4, 6));
 
     const mouthOnly = applyBlinkDeformation(HAND_AUTHORED_FIXTURE_RIG, source, 1);
     expect(mouthOnly).toEqual({ vertexPositions: source, mode: "none", level: 0 });
