@@ -206,6 +206,10 @@ async function readBlinkPixelDiff(page: Page): Promise<{
   readonly changedPixels: number;
   readonly changedOutsideEyeMarks: number;
   readonly changedBelowEyes: number;
+  readonly openEyeCenterY: number;
+  readonly closedEyeCenterY: number;
+  readonly openEyeSpan: number;
+  readonly closedEyeSpan: number;
 }> {
   return page.locator(".puppet-canvas").evaluate((element) => {
     if (!(element instanceof HTMLCanvasElement)) {
@@ -234,10 +238,12 @@ async function readBlinkPixelDiff(page: Page): Promise<{
     context.drawImage(element, 0, 0);
     const current = context.getImageData(0, 0, element.width, element.height).data;
     const allowed = new Uint8Array(baseline.width * baseline.height);
+    let minimumEyeY = baseline.height;
     let maximumEyeY = 0;
     for (const eyePixel of baseline.eyePixels) {
       const eyeX = eyePixel % baseline.width;
       const eyeY = Math.floor(eyePixel / baseline.width);
+      minimumEyeY = Math.min(minimumEyeY, eyeY);
       maximumEyeY = Math.max(maximumEyeY, eyeY);
       for (let offsetY = -2; offsetY <= 2; offsetY += 1) {
         for (let offsetX = -2; offsetX <= 2; offsetX += 1) {
@@ -253,7 +259,17 @@ async function readBlinkPixelDiff(page: Page): Promise<{
     let changedPixels = 0;
     let changedOutsideEyeMarks = 0;
     let changedBelowEyes = 0;
+    let minimumClosedEyeY = baseline.height;
+    let maximumClosedEyeY = 0;
     for (let dataIndex = 0; dataIndex < current.length; dataIndex += 4) {
+      const red = current[dataIndex] ?? 0;
+      const green = current[dataIndex + 1] ?? 0;
+      const blue = current[dataIndex + 2] ?? 0;
+      if (blue > 120 && blue > red + 40 && blue > green + 20) {
+        const y = Math.floor(dataIndex / 4 / baseline.width);
+        minimumClosedEyeY = Math.min(minimumClosedEyeY, y);
+        maximumClosedEyeY = Math.max(maximumClosedEyeY, y);
+      }
       const changed = [0, 1, 2, 3].some(
         (channel) =>
           Math.abs(
@@ -272,7 +288,15 @@ async function readBlinkPixelDiff(page: Page): Promise<{
         changedBelowEyes += 1;
       }
     }
-    return { changedPixels, changedOutsideEyeMarks, changedBelowEyes };
+    return {
+      changedPixels,
+      changedOutsideEyeMarks,
+      changedBelowEyes,
+      openEyeCenterY: (minimumEyeY + maximumEyeY) / 2,
+      closedEyeCenterY: (minimumClosedEyeY + maximumClosedEyeY) / 2,
+      openEyeSpan: maximumEyeY - minimumEyeY,
+      closedEyeSpan: maximumClosedEyeY - minimumClosedEyeY,
+    };
   });
 }
 
@@ -467,6 +491,72 @@ async function browserGeneratedAsymmetricHollowPng(page: Page): Promise<Buffer> 
     context.lineWidth = 6;
     context.beginPath();
     context.arc(112, 101, 11, 0.25, Math.PI - 0.25);
+    context.stroke();
+
+    const blob = await new Promise<Blob>((resolve, reject) => {
+      canvas.toBlob((value) => {
+        if (value === null) reject(new Error("PNG encoding failed."));
+        else resolve(value);
+      }, "image/png");
+    });
+    return Array.from(new Uint8Array(await blob.arrayBuffer()));
+  });
+  return Buffer.from(bytes);
+}
+
+async function browserGeneratedFilledFacePng(page: Page): Promise<Buffer> {
+  const bytes = await page.evaluate(async () => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 120;
+    canvas.height = 220;
+    const context = canvas.getContext("2d");
+    if (context === null) {
+      throw new Error("A 2D canvas is required to make the filled face fixture.");
+    }
+    context.fillStyle = "#fffaf0";
+    context.beginPath();
+    context.arc(60, 45, 32, 0, Math.PI * 2);
+    context.fill();
+
+    context.strokeStyle = "#2d1e3c";
+    context.lineWidth = 7;
+    context.lineCap = "round";
+    context.lineJoin = "round";
+    context.beginPath();
+    context.arc(60, 45, 32, 0, Math.PI * 2);
+    context.moveTo(60, 77);
+    context.lineTo(60, 150);
+    context.moveTo(60, 100);
+    context.lineTo(30, 125);
+    context.moveTo(60, 100);
+    context.lineTo(90, 125);
+    context.moveTo(60, 150);
+    context.lineTo(42, 210);
+    context.moveTo(60, 150);
+    context.lineTo(78, 210);
+    context.stroke();
+
+    context.strokeStyle = "#f7b536";
+    context.lineWidth = 7;
+    context.beginPath();
+    context.moveTo(43, 18);
+    context.lineTo(49, 7);
+    context.lineTo(55, 20);
+    context.lineTo(63, 8);
+    context.lineTo(70, 21);
+    context.lineTo(78, 12);
+    context.stroke();
+
+    context.fillStyle = "#2b8ac6";
+    context.beginPath();
+    context.arc(50, 49, 3, 0, Math.PI * 2);
+    context.arc(70, 49, 3, 0, Math.PI * 2);
+    context.fill();
+    context.strokeStyle = "#f06455";
+    context.lineWidth = 6;
+    context.beginPath();
+    context.moveTo(50, 62);
+    context.lineTo(70, 62);
     context.stroke();
 
     const blob = await new Promise<Blob>((resolve, reject) => {
@@ -905,6 +995,8 @@ test("blinks configured eyes at seeded intervals while motion is paused", async 
   expect(pixelDiff.changedPixels).toBeGreaterThan(0);
   expect(pixelDiff.changedOutsideEyeMarks).toBe(0);
   expect(pixelDiff.changedBelowEyes).toBe(0);
+  expect(pixelDiff.closedEyeSpan).toBeLessThan(pixelDiff.openEyeSpan);
+  expect(Math.abs(pixelDiff.closedEyeCenterY - pixelDiff.openEyeCenterY)).toBeLessThanOrEqual(1);
   expect(closedEyes).not.toEqual(openEyes);
   expect(closedMouth).toEqual(openMouth);
   expect(closedHair).toEqual(openHair);
@@ -1084,6 +1176,54 @@ test("shows automatic eye and mouth classifications in Face edit", async ({ page
     faceEditor.getByRole("img", { name: "Automatic face map and brush for left eye" }),
   ).toBeVisible();
   await faceEditor.screenshot({ path: testInfo.outputPath("automatic-face-map.png") });
+});
+
+test("keeps filled-face automatic classifications off the head outline and hair", async ({
+  page,
+}, testInfo) => {
+  requireDesktop(testInfo);
+  await page.goto("/?deterministic=1&time=0");
+  await page.getByLabel(/upload a photo/i).setInputFiles({
+    name: "automatic-filled-face-map.png",
+    mimeType: "image/png",
+    buffer: await browserGeneratedFilledFacePng(page),
+  });
+  await completeCharacterConfirmation(page);
+  await page.getByRole("button", { name: "Fix character", exact: true }).click();
+  await page.getByRole("tab", { name: "Face" }).click();
+
+  const faceEditor = page.getByRole("region", { name: "Fix character" });
+  await expect(faceEditor.locator(".dl-face-map-summary")).toContainText("3 of 3 found");
+  const canvas = faceEditor.getByRole("img", {
+    name: "Automatic face map and brush for left eye",
+  });
+  const sampled = await canvas.evaluate((element) => {
+    if (!(element instanceof HTMLCanvasElement)) {
+      throw new Error("The Face map must be rendered on a canvas.");
+    }
+    const context = element.getContext("2d");
+    if (context === null) {
+      throw new Error("The Face map must expose readable pixels.");
+    }
+    const pixel = (x: number, y: number): readonly number[] =>
+      Array.from(context.getImageData(x, y, 1, 1).data);
+    return {
+      leftEye: pixel(50, 49),
+      rightEye: pixel(70, 49),
+      mouth: pixel(60, 62),
+      leftOutline: pixel(28, 45),
+      rightOutline: pixel(92, 45),
+      hair: pixel(49, 8),
+    };
+  });
+
+  expect(sampled.leftEye.slice(0, 3)).not.toEqual([43, 138, 198]);
+  expect(sampled.rightEye.slice(0, 3)).not.toEqual([43, 138, 198]);
+  expect(sampled.mouth.slice(0, 3)).not.toEqual([240, 100, 85]);
+  expect(sampled.leftOutline.slice(0, 3)).toEqual([45, 30, 60]);
+  expect(sampled.rightOutline.slice(0, 3)).toEqual([45, 30, 60]);
+  expect(sampled.hair.slice(0, 3)).toEqual([247, 181, 54]);
+  await faceEditor.screenshot({ path: testInfo.outputPath("automatic-filled-face-map.png") });
 });
 
 test("places automatic asymmetric arm joints on the source strokes", async ({ page }, testInfo) => {

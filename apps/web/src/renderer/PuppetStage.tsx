@@ -293,11 +293,10 @@ export function PuppetStage(props: PuppetStageProps) {
         const faceTexture = Texture.from(layer.canvas, true);
         faceTextures.push(faceTexture);
         const sprite = new Sprite(faceTexture);
-        const closesDownward = layer.name === "left-eye" || layer.name === "right-eye";
-        sprite.anchor.set(0.5, closesDownward ? 1 : 0.5);
+        sprite.anchor.set(0.5);
         sprite.label = `face-${layer.name}`;
         const anchorX = layer.bounds.x + layer.bounds.width / 2;
-        const anchorY = layer.bounds.y + layer.bounds.height * (closesDownward ? 1 : 0.5);
+        const anchorY = layer.bounds.y + layer.bounds.height / 2;
         sprite.position.set(anchorX, anchorY);
         puppet.addChild(sprite);
         return [{ name: layer.name, region, sprite, anchorX, anchorY }];

@@ -265,16 +265,14 @@ export function applyBlinkDeformation(
     if (validIndices.length === 0) {
       continue;
     }
-    const lowerEdgeY = Math.max(
-      ...validIndices.map((index) => vertexPositions[index * 2 + 1] ?? 0),
-    );
+    const eyeCenterY =
+      (Math.min(...validIndices.map((index) => vertexPositions[index * 2 + 1] ?? 0)) +
+        Math.max(...validIndices.map((index) => vertexPositions[index * 2 + 1] ?? 0))) /
+      2;
     for (const index of validIndices) {
       claimedIndices.add(index);
-      const sourceY = vertexPositions[index * 2 + 1] ?? lowerEdgeY;
-      if (sourceY >= lowerEdgeY) {
-        continue;
-      }
-      deformed[index * 2 + 1] = sourceY + (lowerEdgeY - sourceY) * level * 0.92;
+      const sourceY = vertexPositions[index * 2 + 1] ?? eyeCenterY;
+      deformed[index * 2 + 1] = sourceY + (eyeCenterY - sourceY) * level * 0.92;
       hasBlinkMovement = true;
     }
   }

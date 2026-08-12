@@ -50,9 +50,17 @@ Original prompt: it got worse, how is this passing your tests? another reference
 ## Blink contour and automatic Face map
 
 - Reproduced the false-green Blink acceptance: the browser test compared only selected feature colors and did not inspect every changed canvas pixel.
-- Replaced full-character face meshes with tight source-pixel sprites. Each eye now closes toward its own lower edge while following the local head pose; Talk uses the same tight mouth layer.
+- Replaced full-character face meshes with tight source-pixel sprites. Blink deforms only each tight eye layer while following the local head pose; Talk uses the same tight mouth layer.
 - Added an all-pixel Blink regression that requires every changed pixel to stay within the detected eye contours and requires zero changed pixels below the open-eye bounds.
 - Face edit now tints the exact active automatic left-eye, right-eye, and mouth source pixels and labels each control as Auto, Edited, or Not found.
 - Headed Chrome passed the supplied reference for both Blink locality and the visible 3-of-3 automatic Face map before manual painting.
 - The required web-game Playwright client produced a headed renderer screenshot that was inspected successfully. Its only console error was the pre-existing `/favicon.ico` 404, already tracked as separate favicon work.
 - `make checkall` passes with exit code 0: format, lint, type-check, 123 unit tests, production build, and 50 browser paths with 46 intentional device skips. The gate used isolated port 4222 because the supervised main dev server owns canonical port 4221.
+
+## Filled-face classification and symmetric Blink
+
+- Reproduced the reported Face-map failure with an opaque filled head: the old detector clipped candidates to rectangular target windows, so pieces of the outer outline and hair could be mistaken for eyes or mouth.
+- Automatic face detection now scores complete connected components in head-local coordinates and assigns the full disconnected eye and mouth marks instead of clipped outline fragments.
+- Blink now moves both the upper and lower eye pixels toward the detected eye midpoint; the eye midpoint remains fixed instead of pinning the lower edge and closing only downward.
+- Unit coverage requires the two automatic eye regions to equal every blue eye pixel and the mouth region to equal every coral mouth pixel while excluding outline and hair colors.
+- Headed Chrome verifies that the filled-face Face map tints only the two eyes and mouth, and that peak Blink reduces eye height around an unchanged midpoint without moving pixels below the eyes.

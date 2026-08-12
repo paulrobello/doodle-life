@@ -998,7 +998,7 @@ function findExistingFaceRegions(
     },
   );
   const faceBounds =
-    sparseLineArtwork && headPixels.length > 0
+    headPixels.length > 0
       ? {
           x: headBounds.minimumX,
           y: headBounds.minimumY,
@@ -1006,18 +1006,25 @@ function findExistingFaceRegions(
           height: headBounds.maximumY - headBounds.minimumY + 1,
         }
       : bounds;
-  const targets = sparseLineArtwork
-    ? ([
-        { name: "left-eye", minimumX: 0.18, maximumX: 0.5, minimumY: 0.38, maximumY: 0.68 },
-        { name: "right-eye", minimumX: 0.5, maximumX: 0.82, minimumY: 0.38, maximumY: 0.68 },
-        { name: "mouth", minimumX: 0.2, maximumX: 0.8, minimumY: 0.58, maximumY: 0.88 },
-      ] as const)
-    : ([
-        { name: "left-eye", minimumX: 0.28, maximumX: 0.47, minimumY: 0.08, maximumY: 0.18 },
-        { name: "right-eye", minimumX: 0.53, maximumX: 0.72, minimumY: 0.08, maximumY: 0.18 },
-        { name: "mouth", minimumX: 0.36, maximumX: 0.64, minimumY: 0.21, maximumY: 0.29 },
-      ] as const);
+  const targets = [
+    { name: "left-eye", minimumX: 0.18, maximumX: 0.5, minimumY: 0.38, maximumY: 0.68 },
+    { name: "right-eye", minimumX: 0.5, maximumX: 0.82, minimumY: 0.38, maximumY: 0.68 },
+    { name: "mouth", minimumX: 0.2, maximumX: 0.8, minimumY: 0.58, maximumY: 0.88 },
+  ] as const;
   const headColor = medianColor(headPixels, artwork.data);
+  const featureCandidates = headPixels.filter((pixelIndex) => {
+    if (sparseLineArtwork) {
+      return true;
+    }
+    const dataIndex = pixelIndex * 4;
+    return (
+      Math.hypot(
+        artwork.data[dataIndex] - headColor[0],
+        artwork.data[dataIndex + 1] - headColor[1],
+        artwork.data[dataIndex + 2] - headColor[2],
+      ) >= 36
+    );
+  });
   const candidates: Array<{ readonly index: number; readonly x: number; readonly y: number }> = [];
   const claimedFeaturePixels = new Set<number>();
   for (let index = 0; index < mesh.restPositions.length; index += 2) {
@@ -1030,36 +1037,16 @@ function findExistingFaceRegions(
   }
 
   return targets.flatMap((target): readonly FaceControlRegion[] => {
-    const candidatePixels = collectVisiblePixels(
-      artwork,
-      analysis,
-      faceBounds,
-      target.minimumX,
-      target.maximumX,
-      target.minimumY,
-      target.maximumY,
-    ).filter((pixelIndex) => {
-      if (sparseLineArtwork) {
-        return true;
-      }
-      const dataIndex = pixelIndex * 4;
-      return (
-        Math.hypot(
-          artwork.data[dataIndex] - headColor[0],
-          artwork.data[dataIndex + 1] - headColor[1],
-          artwork.data[dataIndex + 2] - headColor[2],
-        ) >= 36
-      );
-    });
     const expectedX =
       faceBounds.x + ((target.minimumX + target.maximumX) / 2) * (faceBounds.width - 1);
     const expectedY =
       faceBounds.y + ((target.minimumY + target.maximumY) / 2) * (faceBounds.height - 1);
-    const featurePixels = (
-      sparseLineArtwork
-        ? nearestConnectedPixels(candidatePixels, artwork.width, expectedX, expectedY)
-        : candidatePixels
-    ).filter((pixelIndex) => !claimedFeaturePixels.has(pixelIndex));
+    const featurePixels = nearestConnectedPixels(
+      featureCandidates.filter((pixelIndex) => !claimedFeaturePixels.has(pixelIndex)),
+      artwork.width,
+      expectedX,
+      expectedY,
+    );
     if (featurePixels.length === 0) {
       return [];
     }

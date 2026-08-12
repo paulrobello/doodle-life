@@ -82,6 +82,50 @@ describe("automatic puppet rig", () => {
     expect(new Set(facePixels)).toHaveLength(facePixels.length);
   });
 
+  it("classifies face marks in head-local space without claiming the outer outline", async () => {
+    const artwork = await createFilledHollowFaceArtwork(120, 220);
+    const rig = await createAutomaticRig(artwork, analyzeArtworkLocally(artwork));
+    const regions = new Map(rig.faceControlRegions?.map((region) => [region.name, region]));
+
+    const expectOnlyColor = (
+      name: "left-eye" | "right-eye" | "mouth",
+      color: readonly [number, number, number],
+    ): void => {
+      const pixelIndices = regions.get(name)?.sourcePixelIndices ?? [];
+      expect(pixelIndices.length).toBeGreaterThan(0);
+      for (const pixelIndex of pixelIndices) {
+        const dataIndex = pixelIndex * 4;
+        expect(Array.from(artwork.data.slice(dataIndex, dataIndex + 3))).toEqual(color);
+      }
+    };
+
+    expectOnlyColor("left-eye", [43, 138, 198]);
+    expectOnlyColor("right-eye", [43, 138, 198]);
+    expectOnlyColor("mouth", [240, 100, 85]);
+
+    const sourcePixelsWithColor = (color: readonly [number, number, number]): Set<number> => {
+      const matches = new Set<number>();
+      for (let pixelIndex = 0; pixelIndex < artwork.width * artwork.height; pixelIndex += 1) {
+        const dataIndex = pixelIndex * 4;
+        if (
+          artwork.data[dataIndex] === color[0] &&
+          artwork.data[dataIndex + 1] === color[1] &&
+          artwork.data[dataIndex + 2] === color[2]
+        ) {
+          matches.add(pixelIndex);
+        }
+      }
+      return matches;
+    };
+    const eyePixels = new Set([
+      ...(regions.get("left-eye")?.sourcePixelIndices ?? []),
+      ...(regions.get("right-eye")?.sourcePixelIndices ?? []),
+    ]);
+    const mouthPixels = new Set(regions.get("mouth")?.sourcePixelIndices ?? []);
+    expect(eyePixels).toEqual(sourcePixelsWithColor([43, 138, 198]));
+    expect(mouthPixels).toEqual(sourcePixelsWithColor([240, 100, 85]));
+  });
+
   it("places proximal joints on a thin stick figure's actual torso junctions", async () => {
     const artwork = await createStickFigureArtwork(96, 144);
     const analysis = analyzeArtworkLocally(artwork);
@@ -408,6 +452,30 @@ async function createPersonArtwork(
       drawFaceMark(data, width, height, normalizedX, 0.25);
     }
   }
+  return createCanonicalArtwork({ width, height, data });
+}
+
+async function createFilledHollowFaceArtwork(
+  width: number,
+  height: number,
+): Promise<CanonicalArtwork> {
+  const data = new Uint8ClampedArray(width * height * 4);
+  const ink = [45, 30, 60, 255] as const;
+  paintCircle(data, width, height, 60, 45, 32, [255, 250, 240, 255]);
+  drawRing(data, width, height, 60, 45, 32, 3, ink);
+  drawThickSegment(data, width, height, 43, 18, 49, 7, 3, [247, 181, 54, 255]);
+  drawThickSegment(data, width, height, 49, 7, 55, 20, 3, [247, 181, 54, 255]);
+  drawThickSegment(data, width, height, 55, 20, 63, 8, 3, [247, 181, 54, 255]);
+  drawThickSegment(data, width, height, 63, 8, 70, 21, 3, [247, 181, 54, 255]);
+  drawThickSegment(data, width, height, 70, 21, 78, 12, 3, [247, 181, 54, 255]);
+  paintCircle(data, width, height, 50, 49, 3, [43, 138, 198, 255]);
+  paintCircle(data, width, height, 70, 49, 3, [43, 138, 198, 255]);
+  drawThickSegment(data, width, height, 50, 62, 70, 62, 3, [240, 100, 85, 255]);
+  drawThickSegment(data, width, height, 60, 77, 60, 150, 3, ink);
+  drawThickSegment(data, width, height, 60, 100, 30, 125, 3, ink);
+  drawThickSegment(data, width, height, 60, 100, 90, 125, 3, ink);
+  drawThickSegment(data, width, height, 60, 150, 42, 210, 3, ink);
+  drawThickSegment(data, width, height, 60, 150, 78, 210, 3, ink);
   return createCanonicalArtwork({ width, height, data });
 }
 
