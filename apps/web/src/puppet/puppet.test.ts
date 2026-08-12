@@ -151,6 +151,16 @@ describe("automatic puppet rig", () => {
     expectJointNear(rig, "right-foot", 82, 194, 5);
   });
 
+  it("follows asymmetric arm strokes through the elbows to the hand pivots", async () => {
+    const artwork = await createAsymmetricHollowFigureArtwork(160, 200);
+    const rig = await createAutomaticRig(artwork, analyzeArtworkLocally(artwork));
+
+    expectJointNear(rig, "left-elbow", 31, 86, 5);
+    expectJointNear(rig, "left-hand", 8, 104, 5);
+    expectJointNear(rig, "right-elbow", 111, 90, 5);
+    expectJointNear(rig, "right-hand", 146, 112, 5);
+  });
+
   it("adapts only valid canonical SHA-256 digests", () => {
     expect(normalizeSourceHash(SOURCE_DIGEST)).toBe(`sha256:${SOURCE_DIGEST}`);
     expect(normalizeSourceHash(`sha256:${SOURCE_DIGEST}`)).toBe(`sha256:${SOURCE_DIGEST}`);

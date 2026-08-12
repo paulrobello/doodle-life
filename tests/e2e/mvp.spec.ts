@@ -286,6 +286,24 @@ async function openAutomaticAsymmetricHollowSkeleton(page: Page, timeMs = 0): Pr
   return stage;
 }
 
+async function openAutomaticAsymmetricHollowJoints(page: Page): Promise<Locator> {
+  await page.goto("/?deterministic=1");
+  await page.getByLabel(/upload a photo/i).setInputFiles({
+    name: "automatic-asymmetric-hollow.png",
+    mimeType: "image/png",
+    buffer: await browserGeneratedAsymmetricHollowPng(page),
+  });
+  const confirmation = page.getByRole("region", { name: "Confirm your character" });
+  await confirmation.getByRole("button", { name: "Continue to outline" }).click();
+  await confirmation.getByRole("button", { name: "Continue to joints" }).click();
+  await expect(confirmation.getByRole("button", { name: "Joints" })).toHaveAttribute(
+    "aria-current",
+    "step",
+  );
+  await expect(confirmation.locator(".dl-correction-summary strong")).toHaveText("0");
+  return confirmation.locator(".dl-correction-preview");
+}
+
 async function openCorrectedWave(page: Page): Promise<Locator> {
   await page.goto("/?deterministic=1&time=400");
   await page.getByLabel(/upload a photo/i).setInputFiles({
@@ -647,6 +665,38 @@ test("places automatic stick joints on the animated overlay", async ({ page }, t
   await openAutomaticStickSkeleton(page, 400);
 });
 
+test("places automatic asymmetric arm joints on the source strokes", async ({ page }, testInfo) => {
+  requireDesktop(testInfo);
+  const preview = await openAutomaticAsymmetricHollowJoints(page);
+  for (const jointName of ["left elbow", "left hand", "right elbow", "right hand"]) {
+    const joint = preview.getByRole("button", { name: `Move ${jointName} joint` });
+    const touchesSourceStroke = await joint.evaluate((element) => {
+      const circle = element as SVGCircleElement;
+      const canvas = circle.closest(".dl-correction-preview")?.querySelector("canvas");
+      const context = canvas?.getContext("2d");
+      if (canvas === null || canvas === undefined || context === null || context === undefined) {
+        return false;
+      }
+      const centerX = Math.round(Number(circle.getAttribute("cx")));
+      const centerY = Math.round(Number(circle.getAttribute("cy")));
+      const radius = 4;
+      const pixels = context.getImageData(
+        Math.max(0, centerX - radius),
+        Math.max(0, centerY - radius),
+        radius * 2 + 1,
+        radius * 2 + 1,
+      ).data;
+      for (let index = 0; index < pixels.length; index += 4) {
+        if ((pixels[index] ?? 255) < 100 && (pixels[index + 1] ?? 255) < 100) {
+          return true;
+        }
+      }
+      return false;
+    });
+    expect(touchesSourceStroke, `${jointName} should touch its source stroke`).toBe(true);
+  }
+});
+
 test(
   "automatic stick skeleton desktop @screenshot",
   { tag: "@screenshot" },
@@ -672,6 +722,17 @@ test(
     await expect(waveStage).toHaveScreenshot(
       "automatic-asymmetric-hollow-wave-skeleton-desktop.png",
     );
+  },
+);
+
+test(
+  "automatic asymmetric hollow joints confirmation desktop @screenshot",
+  { tag: "@screenshot" },
+  async ({ page }, testInfo) => {
+    requireDesktop(testInfo);
+    const preview = await openAutomaticAsymmetricHollowJoints(page);
+    await page.evaluate(() => document.fonts.ready);
+    await expect(preview).toHaveScreenshot("automatic-asymmetric-hollow-joints-desktop.png");
   },
 );
 

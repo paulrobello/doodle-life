@@ -45,6 +45,11 @@ interface HorizontalSpan {
   readonly right: number;
 }
 
+interface VerticalSpan {
+  readonly top: number;
+  readonly bottom: number;
+}
+
 interface PixelPoint {
   readonly x: number;
   readonly y: number;
@@ -53,6 +58,11 @@ interface PixelPoint {
 interface LowerLimbTrace {
   readonly knee: PixelPoint;
   readonly foot: PixelPoint;
+}
+
+interface UpperLimbTrace {
+  readonly elbow: PixelPoint;
+  readonly hand: PixelPoint;
 }
 
 const JOINT_POINTS: readonly NormalizedPoint[] = [
@@ -143,7 +153,7 @@ export async function createAutomaticRig(
     models: {
       detectorVersion: "doodle-life-local-bounds-v1",
       segmentationVersion: `doodle-life-local-${analysis.mode}-v1`,
-      poseVersion: "doodle-life-mask-profile-heuristic-v4",
+      poseVersion: "doodle-life-mask-profile-heuristic-v5",
     },
   } satisfies RigArtifact;
 
@@ -169,6 +179,32 @@ function inferJointPoints(
       ...points[1],
       x: normalizedX(torsoCenterX, bounds),
     };
+
+    const shoulderY = bounds.y + points[3].y * (bounds.height - 1);
+    const leftArm = traceUpperLimb(
+      analysis.visualMask,
+      sourceWidth,
+      bounds,
+      shoulderSpan.left,
+      shoulderY,
+      "left",
+    );
+    if (leftArm !== null) {
+      points[4] = normalizedPoint(leftArm.elbow, bounds);
+      points[5] = normalizedPoint(leftArm.hand, bounds);
+    }
+    const rightArm = traceUpperLimb(
+      analysis.visualMask,
+      sourceWidth,
+      bounds,
+      shoulderSpan.right,
+      shoulderY,
+      "right",
+    );
+    if (rightArm !== null) {
+      points[7] = normalizedPoint(rightArm.elbow, bounds);
+      points[8] = normalizedPoint(rightArm.hand, bounds);
+    }
   }
   const hipSpan = findTorsoSpan(analysis.visualMask, sourceWidth, bounds, 0.66, 0.74);
   if (hipSpan !== null) {
@@ -304,6 +340,73 @@ function traceLowerLimb(
     (left, right) => Math.abs(left.y - targetKneeY) - Math.abs(right.y - targetKneeY),
   )[0];
   return knee === undefined ? null : { knee, foot };
+}
+
+function traceUpperLimb(
+  mask: Uint8ClampedArray,
+  sourceWidth: number,
+  bounds: NonNullable<LocalArtworkAnalysis["bounds"]>,
+  shoulderX: number,
+  shoulderY: number,
+  side: "left" | "right",
+): UpperLimbTrace | null {
+  const direction = side === "left" ? -1 : 1;
+  const finalX = side === "left" ? bounds.x : bounds.x + bounds.width - 1;
+  const maximumRunHeight = Math.max(5, bounds.height * 0.08);
+  const maximumStep = Math.max(4, bounds.height * 0.05);
+  const minimumPathPoints = Math.max(8, Math.floor(bounds.width * 0.08));
+  const points: PixelPoint[] = [{ x: shoulderX, y: shoulderY }];
+  let previousY = shoulderY;
+  let missingColumns = 0;
+
+  for (
+    let x = Math.round(shoulderX) + direction;
+    side === "left" ? x >= finalX : x <= finalX;
+    x += direction
+  ) {
+    const nearbyRuns = foregroundColumnRuns(
+      mask,
+      sourceWidth,
+      x,
+      bounds.y,
+      bounds.y + bounds.height - 1,
+    )
+      .map((run) => ({
+        height: run.bottom - run.top + 1,
+        point: { x, y: (run.top + run.bottom) / 2 },
+      }))
+      .filter((candidate) => Math.abs(candidate.point.y - previousY) <= maximumStep)
+      .sort(
+        (left, right) => Math.abs(left.point.y - previousY) - Math.abs(right.point.y - previousY),
+      );
+    const candidates = nearbyRuns.filter((candidate) => candidate.height <= maximumRunHeight);
+
+    if (candidates.length > 1 && points.length >= minimumPathPoints) {
+      break;
+    }
+    const candidate = candidates[0]?.point;
+    if (candidate === undefined) {
+      missingColumns += 1;
+      if (points.length > 1 && missingColumns >= 4) {
+        break;
+      }
+      continue;
+    }
+
+    points.push(candidate);
+    previousY = candidate.y;
+    missingColumns = 0;
+  }
+
+  const hand = points.at(-1);
+  if (hand === undefined || points.length < minimumPathPoints) {
+    return null;
+  }
+  const targetElbowX = shoulderX + (hand.x - shoulderX) / 2;
+  const elbow = [...points].sort(
+    (left, right) => Math.abs(left.x - targetElbowX) - Math.abs(right.x - targetElbowX),
+  )[0];
+  return elbow === undefined ? null : { elbow, hand };
 }
 
 function findTorsoSpan(
@@ -480,6 +583,27 @@ function foregroundRuns(
       runStart = x;
     } else if (!foreground && runStart !== null) {
       runs.push({ left: runStart, right: x - 1 });
+      runStart = null;
+    }
+  }
+  return runs;
+}
+
+function foregroundColumnRuns(
+  mask: Uint8ClampedArray,
+  sourceWidth: number,
+  x: number,
+  minimumY: number,
+  maximumY: number,
+): readonly VerticalSpan[] {
+  const runs: VerticalSpan[] = [];
+  let runStart: number | null = null;
+  for (let y = minimumY; y <= maximumY + 1; y += 1) {
+    const foreground = y <= maximumY && mask[y * sourceWidth + x] > 0;
+    if (foreground && runStart === null) {
+      runStart = y;
+    } else if (!foreground && runStart !== null) {
+      runs.push({ top: runStart, bottom: y - 1 });
       runStart = null;
     }
   }
