@@ -64,6 +64,33 @@ function requireDesktop(testInfo: TestInfo): void {
   );
 }
 
+async function completeCharacterConfirmation(page: Page): Promise<void> {
+  const confirmation = page.getByRole("region", { name: "Confirm your character" });
+  await expect(confirmation).toBeVisible();
+  await expect(confirmation.getByRole("button", { name: "Frame", exact: true })).toHaveAttribute(
+    "aria-current",
+    "step",
+  );
+  await confirmation.getByRole("button", { name: "Continue to outline" }).click();
+  await expect(confirmation.getByRole("button", { name: "Outline" })).toHaveAttribute(
+    "aria-current",
+    "step",
+  );
+  await expect(
+    confirmation.getByRole("heading", { name: "Keep the marks that belong" }),
+  ).toBeVisible();
+  await confirmation.getByRole("button", { name: "Continue to joints" }).click();
+  await expect(confirmation.getByRole("button", { name: "Joints" })).toHaveAttribute(
+    "aria-current",
+    "step",
+  );
+  await expect(
+    confirmation.getByRole("heading", { name: "Put the dots on the bends" }),
+  ).toBeVisible();
+  await confirmation.getByRole("button", { name: "Bring my character to life" }).click();
+  await expect(confirmation).toHaveCount(0);
+}
+
 async function openFixture(page: Page): Promise<void> {
   await page.goto(FIXTURE_PATH);
   await expect(page.getByRole("heading", { name: "Meet Fixture Friend" })).toBeVisible();
@@ -231,6 +258,7 @@ async function openAutomaticStickSkeleton(page: Page, timeMs = 0): Promise<Locat
     mimeType: "image/png",
     buffer: await browserGeneratedJunctionPng(page),
   });
+  await completeCharacterConfirmation(page);
   const stage = page.locator(".puppet-stage-frame");
   await expect(stage).toHaveAttribute("data-rig-provenance", "automatic-analysis");
   await page.getByRole("button", { name: "Show skeleton overlay" }).click();
@@ -246,6 +274,7 @@ async function openAutomaticAsymmetricHollowSkeleton(page: Page, timeMs = 0): Pr
     mimeType: "image/png",
     buffer: await browserGeneratedAsymmetricHollowPng(page),
   });
+  await completeCharacterConfirmation(page);
   const stage = page.locator(".puppet-stage-frame");
   await expect(stage).toHaveAttribute("data-rig-provenance", "automatic-analysis");
   await page.getByRole("button", { name: "Show skeleton overlay" }).click();
@@ -261,6 +290,7 @@ async function openCorrectedWave(page: Page): Promise<Locator> {
     mimeType: "image/png",
     buffer: await browserGeneratedPng(page),
   });
+  await completeCharacterConfirmation(page);
 
   await page.getByRole("button", { name: "Fix character", exact: true }).click();
   await page.getByRole("tab", { name: "Skeleton" }).click();
@@ -406,6 +436,7 @@ test("turns actual pointer drawing into an automatic reveal", async ({ page }, t
   const animate = page.getByRole("button", { name: "Animate my drawing" });
   await expect(animate).toBeEnabled();
   await animate.click();
+  await completeCharacterConfirmation(page);
   await expect(page.getByRole("heading", { name: "Meet My Doodle" })).toBeVisible();
   await expect(page.getByText("Automatic result accepted with no corrections.")).toBeVisible();
   await expect(
@@ -423,6 +454,7 @@ test("decodes an actual PNG upload into the automatic reveal", async ({ page }, 
     mimeType: "image/png",
     buffer: await browserGeneratedPng(page),
   });
+  await completeCharacterConfirmation(page);
 
   await expect(page.getByRole("heading", { name: "Meet My Doodle" })).toBeVisible();
   await expect(page.getByText("Automatic result accepted with no corrections.")).toBeVisible();
@@ -430,6 +462,46 @@ test("decodes an actual PNG upload into the automatic reveal", async ({ page }, 
     page.getByRole("img", {
       name: "Animated character rendered only from the accepted source artwork",
     }),
+  ).toBeVisible();
+});
+
+test("requires Frame, Outline, and Joints confirmation before the first reveal", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await page.getByLabel(/upload a photo/i).setInputFiles({
+    name: "confirmation-doodle.png",
+    mimeType: "image/png",
+    buffer: await browserGeneratedPng(page),
+  });
+
+  const confirmation = page.getByRole("region", { name: "Confirm your character" });
+  await expect(confirmation).toBeVisible();
+  await expect(
+    page.getByRole("img", {
+      name: "Animated character rendered only from the accepted source artwork",
+    }),
+  ).toHaveCount(0);
+  await expect(confirmation.getByRole("img", { name: "Detected character frame" })).toBeVisible();
+
+  await confirmation.getByRole("button", { name: "Continue to outline" }).click();
+  await expect(
+    confirmation.getByRole("img", { name: "Keep visual mask brush preview" }),
+  ).toBeVisible();
+  await confirmation.getByRole("button", { name: "Continue to joints" }).click();
+
+  const shoulder = confirmation.getByRole("button", { name: "Move right shoulder joint" });
+  await shoulder.press("Shift+ArrowLeft");
+  await confirmation.getByRole("button", { name: "Back to outline" }).click();
+  await confirmation.getByRole("button", { name: "Continue to joints" }).click();
+  await expect(shoulder).toBeVisible();
+
+  await confirmation.getByRole("button", { name: "Bring my character to life" }).click();
+  const stage = page.locator(".puppet-stage-frame");
+  await expect(stage).toHaveAttribute("data-rig-provenance", "guardian-corrected");
+  await expect(page.getByRole("heading", { name: "Meet My Doodle" })).toBeVisible();
+  await expect(
+    page.getByText("Showing your accepted corrections.", { exact: false }),
   ).toBeVisible();
 });
 

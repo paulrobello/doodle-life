@@ -700,13 +700,315 @@ h1 em {
   animation: friendly-wave 1.2s ease-in-out infinite;
 }
 
-.reveal-studio {
+.reveal-studio,
+.character-confirmation {
   display: grid;
   gap: 34px;
 }
 
-.app-shell:has(.reveal-studio) .topbar {
+.app-shell:has(.reveal-studio) .topbar,
+.app-shell:has(.character-confirmation) .topbar {
   margin-bottom: 34px;
+}
+
+.confirmation-heading {
+  display: flex;
+  align-items: end;
+  justify-content: space-between;
+  gap: 28px;
+}
+
+.confirmation-heading h1 {
+  margin: 0;
+  font-size: clamp(48px, 6vw, 78px);
+}
+
+.confirmation-heading p:last-child {
+  max-width: 720px;
+  margin: 14px 0 0;
+  color: var(--muted);
+  font-size: 18px;
+}
+
+.confirmation-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(290px, 350px);
+  gap: clamp(20px, 3vw, 38px);
+  align-items: stretch;
+}
+
+.confirmation-workspace {
+  position: relative;
+  display: grid;
+  min-width: 0;
+  min-height: min(70vh, 760px);
+  place-items: center;
+  overflow: hidden;
+  background:
+    linear-gradient(var(--artwork-grid) 1px, transparent 1px),
+    linear-gradient(90deg, var(--artwork-grid) 1px, transparent 1px), var(--artwork-paper);
+  background-size: 26px 26px;
+  border: 3px solid var(--ink);
+  border-radius: 28px 36px 25px 31px;
+  box-shadow: 8px 9px 0 var(--ink);
+}
+
+.confirmation-frame-preview {
+  display: grid;
+  width: 100%;
+  gap: 18px;
+  place-items: center;
+  padding: clamp(24px, 5vw, 58px);
+}
+
+.confirmation-artwork-sheet {
+  position: relative;
+  display: grid;
+  max-width: min(74%, 560px);
+  max-height: 560px;
+  place-items: center;
+  padding: 16px;
+  background: var(--artwork-paper);
+  border: 2px solid var(--paper-edge);
+  box-shadow: 0 16px 34px var(--paper-shadow);
+  transform: rotate(-0.45deg);
+}
+
+.confirmation-artwork-sheet canvas {
+  display: block;
+  width: auto;
+  max-width: 100%;
+  height: auto;
+  max-height: 520px;
+}
+
+.confirmation-detected-frame {
+  position: absolute;
+  border: 4px dashed var(--tomato);
+  border-radius: 18px 23px 17px 21px;
+  box-shadow:
+    0 0 0 6px color-mix(in srgb, var(--sun) 30%, transparent),
+    inset 0 0 0 2px var(--artwork-paper);
+  pointer-events: none;
+}
+
+.confirmation-frame-preview > p {
+  margin: 0;
+  padding: 10px 14px;
+  color: var(--positive-ink);
+  font-weight: 800;
+  text-align: center;
+  background: var(--positive-paper);
+  border: 2px dashed color-mix(in srgb, var(--positive-ink) 55%, transparent);
+  border-radius: 999px;
+}
+
+.confirmation-workspace .dl-editor-copy {
+  color: var(--artwork-ink);
+}
+
+.confirmation-workspace .dl-editor-copy > p:last-of-type {
+  color: var(--artwork-muted);
+}
+
+.confirmation-sidebar {
+  display: grid;
+  align-content: start;
+  padding: 24px;
+  background: var(--paper);
+  border: 3px solid var(--ink);
+  border-radius: 24px 31px 22px 28px;
+  box-shadow: 6px 7px 0 var(--ink);
+}
+
+.confirmation-steps {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  padding: 0 0 22px;
+  margin: 0;
+  list-style: none;
+  border-bottom: 2px dashed var(--line-soft);
+}
+
+.confirmation-steps button {
+  display: grid;
+  width: 100%;
+  min-height: 70px;
+  place-items: center;
+  gap: 4px;
+  padding: 8px 4px;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 800;
+  background: transparent;
+  border: 0;
+  border-radius: 14px;
+}
+
+.confirmation-steps button span {
+  display: grid;
+  width: 30px;
+  height: 30px;
+  place-items: center;
+  color: var(--accent-ink);
+  background: var(--control);
+  border: 2px solid var(--line-medium);
+  border-radius: 50%;
+}
+
+.confirmation-steps [data-status="current"] button {
+  color: var(--ink);
+  background: var(--paper-soft);
+}
+
+.confirmation-steps [data-status="current"] button span {
+  background: var(--sun);
+  border-color: var(--accent-ink);
+}
+
+.confirmation-steps [data-status="complete"] button {
+  color: var(--positive-ink);
+  cursor: pointer;
+}
+
+.confirmation-steps [data-status="complete"] button span {
+  color: var(--positive-paper);
+  background: var(--positive-ink);
+  border-color: var(--positive-ink);
+}
+
+.confirmation-instructions {
+  display: grid;
+  gap: 10px;
+  padding: 28px 0;
+}
+
+.confirmation-step-icon {
+  display: block;
+  width: 68px;
+  height: 68px;
+  background-color: var(--sky);
+  border: 3px solid var(--ink);
+  border-radius: 48% 52% 43% 57%;
+  box-shadow: 4px 5px 0 var(--ink);
+}
+
+.confirmation-step-icon.is-frame {
+  background:
+    linear-gradient(90deg, transparent 20%, var(--artwork-paper) 20% 80%, transparent 80%),
+    linear-gradient(
+      transparent 20%,
+      var(--tomato) 20% 28%,
+      transparent 28% 72%,
+      var(--tomato) 72% 80%,
+      transparent 80%
+    ),
+    var(--sky);
+}
+
+.confirmation-step-icon.is-outline {
+  background:
+    radial-gradient(circle at 50% 24%, var(--sky) 0 9px, transparent 10px),
+    linear-gradient(90deg, transparent 34%, var(--tomato) 34% 66%, transparent 66%) 50% 60% / 100%
+    24px no-repeat,
+    linear-gradient(90deg, transparent 16%, var(--sun) 16% 84%, transparent 84%) 50% 44% / 100% 7px
+    no-repeat,
+    var(--control);
+}
+
+.confirmation-step-icon.is-joints {
+  background:
+    radial-gradient(circle at 50% 18%, var(--control) 0 5px, var(--ink) 6px 7px, transparent 8px),
+    radial-gradient(circle at 30% 47%, var(--sun) 0 5px, var(--ink) 6px 7px, transparent 8px),
+    radial-gradient(circle at 70% 47%, var(--sun) 0 5px, var(--ink) 6px 7px, transparent 8px),
+    radial-gradient(circle at 38% 78%, var(--mint) 0 5px, var(--ink) 6px 7px, transparent 8px),
+    radial-gradient(circle at 62% 78%, var(--mint) 0 5px, var(--ink) 6px 7px, transparent 8px),
+    var(--control);
+}
+
+.confirmation-step-count {
+  margin: 6px 0 0;
+  color: var(--kicker);
+  font-size: 12px;
+  font-weight: 900;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+.confirmation-instructions h2 {
+  margin: 0;
+  font-family: "Fraunces Variable", serif;
+  font-size: clamp(30px, 3vw, 42px);
+  font-variation-settings: "SOFT" 68;
+  line-height: 1;
+  letter-spacing: -0.035em;
+}
+
+.confirmation-instructions > p:not(.confirmation-step-count) {
+  margin: 0;
+  color: var(--muted);
+  line-height: 1.5;
+}
+
+.confirmation-tip {
+  padding: 11px 13px;
+  background: var(--paper-soft);
+  border-left: 5px solid var(--sun);
+  border-radius: 8px 13px 10px 7px;
+}
+
+.confirmation-actions {
+  display: grid;
+  gap: 10px;
+  margin-top: auto;
+  padding-top: 20px;
+  border-top: 2px dashed var(--line-soft);
+}
+
+.confirmation-actions button {
+  min-height: 50px;
+  justify-content: center;
+}
+
+.confirmation-actions .primary-action {
+  padding: 12px 16px;
+  color: var(--accent-ink);
+  font-weight: 900;
+  background: var(--sun);
+  border: 3px solid var(--accent-ink);
+  border-radius: 15px 19px 14px 17px;
+  box-shadow: 4px 5px 0 var(--accent-ink);
+  cursor: pointer;
+}
+
+.confirmation-actions .primary-action:active {
+  box-shadow: 1px 2px 0 var(--accent-ink);
+  transform: translate(3px, 3px);
+}
+
+.confirmation-actions .secondary-action:disabled {
+  cursor: not-allowed;
+  opacity: 0.4;
+}
+
+.confirmation-editor {
+  width: 100%;
+  margin: 0;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.confirmation-editor .dl-correction-heading,
+.confirmation-editor .dl-correction-tabs,
+.confirmation-editor .dl-correction-footer {
+  display: none;
+}
+
+.confirmation-editor .dl-correction-body {
+  padding: clamp(22px, 4vw, 46px);
 }
 
 .reveal-heading {
@@ -1227,6 +1529,31 @@ h1 em {
     display: grid;
   }
 
+  .confirmation-heading {
+    display: grid;
+  }
+
+  .confirmation-layout {
+    grid-template-columns: 1fr;
+  }
+
+  .confirmation-sidebar {
+    order: -1;
+  }
+
+  .confirmation-instructions {
+    grid-template-columns: auto 1fr;
+    align-items: center;
+  }
+
+  .confirmation-instructions > :not(.confirmation-step-icon) {
+    grid-column: 2;
+  }
+
+  .confirmation-actions {
+    grid-template-columns: minmax(0, 0.7fr) minmax(0, 1.3fr);
+  }
+
   .reveal-heading__actions {
     justify-content: flex-start;
   }
@@ -1254,6 +1581,35 @@ h1 em {
   .topbar {
     align-items: flex-start;
     margin-bottom: 38px;
+  }
+
+  .confirmation-heading h1 {
+    font-size: clamp(44px, 15vw, 64px);
+  }
+
+  .confirmation-workspace {
+    min-height: 520px;
+  }
+
+  .confirmation-sidebar {
+    padding: 18px;
+  }
+
+  .confirmation-instructions {
+    display: grid;
+    grid-template-columns: 1fr;
+  }
+
+  .confirmation-instructions > :not(.confirmation-step-icon) {
+    grid-column: 1;
+  }
+
+  .confirmation-actions {
+    grid-template-columns: 1fr;
+  }
+
+  .confirmation-artwork-sheet {
+    max-width: 92%;
   }
 
   .brand small {

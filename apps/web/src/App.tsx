@@ -98,6 +98,7 @@ export function App() {
           corrections={app.corrections}
           voice={app.voice}
           showCorrections={app.showCorrections}
+          confirmationRequired={app.confirmationRequired}
           savedProjects={app.savedProjects}
           deterministicTimeMs={deterministicTimeMs}
           notice={app.notice}
@@ -109,6 +110,7 @@ export function App() {
           onVoiceChange={app.setVoice}
           onDeleteVoiceRequest={app.requestDeleteVoice}
           onToggleCorrections={app.toggleCorrections}
+          onConfirmationComplete={app.completeConfirmation}
           onSave={() => void app.saveProject()}
           onExportRequest={app.requestExport}
           onOpenProject={(id) => void app.openProject(id)}

@@ -1,13 +1,13 @@
 # Doodle Life Product Requirements Document
 
 - **Status:** Draft for implementation
-- **Version:** 0.1
-- **Date:** 2026-08-11
+- **Version:** 0.2
+- **Date:** 2026-08-12
 - **Product URL:** <https://doodle.pardev.net>
 
 ## 1. Product summary
 
-Doodle Life is a web-based creative tool that turns a child's own person-shaped artwork into an animated 2D puppet. A child can draw in the app or upload a photograph of a drawing, then immediately see that same artwork walk, dance, react, and talk with the child's recorded voice.
+Doodle Life is a web-based creative tool that turns a child's own person-shaped artwork into an animated 2D puppet. A child can draw in the app or upload a photograph of a drawing, confirm the automatic frame, outline, and joints, then see that same artwork walk, dance, react, and talk with the child's recorded voice.
 
 Doodle Life uses computer vision to understand the artwork. It does not use generative image or video models. It never redraws, cleans up, completes, restyles, inpaints, or replaces the character. Every visible mark in the animation must come from artwork supplied by the child.
 
@@ -47,7 +47,7 @@ The interface must work for a child with minimal reading ability while keeping c
 
 1. Turn a supported character into a recognizable animated puppet with no required manual rigging.
 2. Preserve the identity, imperfections, line quality, color, and proportions of the original artwork.
-3. Reveal the automatic animation before offering corrections.
+3. Let the child confirm the automatic frame, outline, and joints before the first animated reveal without requiring any manual edits.
 4. Provide a small, delightful motion library and recorded-voice performance tools.
 5. Work well on current desktop, tablet, and phone browsers.
 6. Make privacy and guardian control foundational rather than post-launch additions.
@@ -112,11 +112,21 @@ Doodle Life automatically:
 - Builds an invisible support mesh and skeleton
 - Prepares an initial animation
 
-The system may show brief progress feedback, but it must not force the user through frame, outline, or joint-confirmation screens when the automatic result is usable.
+The system may show brief progress feedback. When the rig is ready, every new drawing or upload enters a three-step confirmation flow with the automatic predictions already filled in.
 
-### Step 3: Instant reveal
+### Step 3: Confirm the character
 
-The first result is the animated character, not a correction wizard. A short idle or wave animation should begin as soon as the initial rig is ready.
+Before the first animated reveal, the child completes three short checks in order:
+
+- **Frame:** confirm that the detected area contains the whole character.
+- **Outline:** confirm the automatic visible mask and use Keep or Remove only when a mark was missed or page content slipped in.
+- **Joints:** confirm the automatic skeleton and move a joint only when it misses the corresponding bend.
+
+Each step must show the automatic result immediately and allow **Continue** without making an edit. Back and forward navigation must preserve accepted outline and joint corrections. Saved or imported projects that already completed confirmation reopen directly in the animated studio.
+
+### Step 4: Animated reveal
+
+A short idle or wave animation begins after the Joints step is accepted.
 
 The reveal screen provides:
 
@@ -128,9 +138,9 @@ The reveal screen provides:
 - Save or export controls
 - A secondary **Fix character** action
 
-### Optional: Fix character
+### Optional after reveal: Fix character
 
-Correction is available after the reveal and is never presented as mandatory. It can expose:
+The confirmation flow covers the required Frame, Outline, and Joints checks. **Fix character** remains available after the reveal for further correction and is never required to play the animation. It can expose:
 
 - **Cutout:** mark foreground or background to correct the visible mask
 - **Skeleton:** move joints, disable missing limbs, or correct left/right assignments
@@ -327,7 +337,7 @@ Each training example may include:
 
 ### Primary product metric
 
-**No-correction acceptance rate:** the percentage of supported characters whose first automatic animation is accepted without opening **Fix character**, reported overall and separately for every drawing category.
+**No-edit confirmation acceptance rate:** the percentage of supported characters accepted through Frame, Outline, and Joints without changing an automatic prediction or opening **Fix character**, reported overall and separately for every drawing category.
 
 ### Supporting metrics
 
@@ -385,14 +395,15 @@ The product must:
 ### Phase 1: First magic loop
 
 - Draw or upload one supported character.
-- Automatically segment, pose, rig, and reveal an idle or wave animation.
-- Provide the optional cutout and skeleton correction surfaces.
+- Automatically segment, pose, and rig it.
+- Require the prefilled Frame, Outline, and Joints confirmation sequence before revealing an idle or wave animation.
+- Keep cutout and skeleton correction available after the reveal through **Fix character**.
 
 ### Phase 2: Reliable flat artwork
 
 - Improve mask candidate selection and custom pose quality.
 - Add ARAP deformation, limb ordering, and the curated motion library.
-- Meet category-specific no-correction and visual-integrity gates.
+- Meet category-specific no-edit confirmation and visual-integrity gates.
 
 ### Phase 3: Voice and scenes
 
@@ -443,11 +454,12 @@ The product must:
 
 The MVP is complete when:
 
-- A child can draw or upload a supported character and reach an animated result without required manual rigging.
+- A child can draw or upload a supported character, complete the prefilled Frame, Outline, and Joints checks, and reach an animated result without required manual rigging edits.
 - The displayed character uses only the child's source artwork.
 - Walking, dancing, reactions, and recorded-voice performance work in a supported browser.
-- Optional cutout, skeleton, layering, and face corrections are available after the automatic reveal.
+- The Frame preview, real Outline mask editor, and real Joints editor appear before the first reveal, preserve corrections while navigating, and work on desktop, tablet, and phone.
+- Optional cutout, skeleton, layering, and face corrections remain available after the automatic reveal.
 - Local saving and deterministic export work.
-- The evaluation harness reports no-correction acceptance, integrity, quality, and performance by drawing category and device.
+- The evaluation harness reports no-edit confirmation acceptance, integrity, quality, and performance by drawing category and device.
 - Privacy, guardian consent, deletion, and sharing controls are implemented for every enabled data flow.
 - Format, lint, type-check, unit, integration, and headed-browser gates pass.

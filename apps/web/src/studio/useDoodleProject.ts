@@ -71,6 +71,7 @@ export function useDoodleProject() {
   const [backdropBlob, setBackdropBlob] = useState<Blob | null>(null);
   const [savedProjects, setSavedProjects] = useState<readonly DoodleProjectRecord[]>([]);
   const [showCorrections, setShowCorrections] = useState(false);
+  const [confirmationRequired, setConfirmationRequired] = useState(false);
   const [gate, setGate] = useState<GuardianGateState>(LOCKED_GUARDIAN_GATE);
   const [notice, setNotice] = useState<string>();
   const [error, setError] = useState<string>();
@@ -166,7 +167,12 @@ export function useDoodleProject() {
         setSelectedMotion("wave");
         setPlaying(true);
         setShowCorrections(false);
-        setNotice("Automatic wave ready. Your original pixels are unchanged.");
+        setConfirmationRequired(fixture === undefined);
+        setNotice(
+          fixture === undefined
+            ? "Automatic character ready to confirm. Your original pixels are unchanged."
+            : "Automatic wave ready. Your original pixels are unchanged.",
+        );
         setMode("reveal");
       } catch (reason) {
         setProject(null);
@@ -346,6 +352,7 @@ export function useDoodleProject() {
       setSelectedMotion(record.selectedMotion);
       setVoice(restoreVoice(record));
       setShowCorrections(false);
+      setConfirmationRequired(false);
       setPlaying(true);
       setNotice(`Opened “${record.name}” from this browser.`);
       setMode("reveal");
@@ -441,6 +448,7 @@ export function useDoodleProject() {
     setCorrections(createCorrectionState());
     setMode("welcome");
     setShowCorrections(false);
+    setConfirmationRequired(false);
     setStageDiagnostics(undefined);
     setNotice(undefined);
   }, []);
@@ -521,6 +529,7 @@ export function useDoodleProject() {
     voice,
     savedProjects,
     showCorrections,
+    confirmationRequired,
     gate,
     notice,
     error,
@@ -543,6 +552,10 @@ export function useDoodleProject() {
     setVoice,
     handleBackdropFile,
     toggleCorrections: () => setShowCorrections((visible) => !visible),
+    completeConfirmation: () => {
+      setConfirmationRequired(false);
+      setNotice("Character confirmed. Your original pixels are unchanged.");
+    },
     saveProject,
     requestExport,
     openProject,

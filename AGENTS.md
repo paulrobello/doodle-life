@@ -50,16 +50,17 @@ originalTexture × visualMask
 
 The accepted source texture is immutable and content-hashed. A `supportMask` may invisibly stabilize the mesh, but it must never reveal new pixels.
 
-### Automatic first, corrections second
+### Automatic first, guided confirmation before reveal
 
 The normal flow is:
 
 1. Draw or upload.
 2. Analyze and rig automatically.
-3. Reveal the animated result immediately.
-4. Offer **Fix character** as a secondary action.
+3. Confirm the prefilled **Frame**, **Outline**, and **Joints** steps in order.
+4. Reveal the animated result.
+5. Offer **Fix character** as a secondary action for further correction.
 
-Do not turn the frame, outline, joint, layering, or face editors into a required setup wizard. Those controls exist to correct uncommon mistakes after the automatic reveal. The primary product metric is the percentage of supported characters accepted without opening them.
+The three confirmation steps are required after a new drawing or upload, but making an edit is not. Show the automatic prediction immediately, keep **Continue** available, and preserve corrections across Back and Continue navigation. Saved and imported projects that already completed confirmation reopen directly in the animated studio. Layering and face controls remain post-reveal tools under **Fix character**. The primary product metric is the percentage of supported characters accepted through confirmation without editing an automatic prediction or opening **Fix character**.
 
 ### Child-directed privacy
 
@@ -227,7 +228,7 @@ The first build milestone is complete only when:
 Do not begin by training an end-to-end model.
 
 1. Freeze a creator-grouped, license-audited evaluation set spanning tablet, pencil, crayon, marker, paint, hollow outlines, stick limbs, lined paper, shadows, glare, disconnected marks, and overlaps.
-2. Implement the complete-pipeline evaluation harness and the no-correction acceptance metric.
+2. Implement the complete-pipeline evaluation harness and the no-edit confirmation acceptance metric.
 3. Benchmark classical segmentation, SAM 2.1, BiRefNet, and the Meta Animated Drawings baseline on the same fixtures.
 4. Establish pose performance separately with RTMPose/MMPose.
 5. Train compact drawing-specific segmentation and pose models only after the baseline identifies the real failure distribution.
@@ -270,7 +271,7 @@ Use supervised fine-tuning and active learning from reviewed, guardian-consented
 When an implementation choice is unclear:
 
 1. Preserve the child's authorship and original pixels.
-2. Preserve the automatic-first user experience.
+2. Preserve the automatic-first, guided-confirmation user experience.
 3. Prefer the simplest measurable vertical slice.
 4. Keep model stages independently testable until evidence justifies coupling them.
 5. Prefer local processing and reversible changes.

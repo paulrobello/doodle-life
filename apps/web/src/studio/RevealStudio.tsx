@@ -1,7 +1,7 @@
 import type { MotionClip, RigArtifact } from "@doodle-life/rig-format";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
-import type { CanonicalArtwork, LocalArtworkAnalysis } from "../artwork";
+import { type CanonicalArtwork, type LocalArtworkAnalysis, writePixelsToCanvas } from "../artwork";
 import { CorrectionPanel, type CorrectionState, isCorrectionStateDirty } from "../components";
 import type { VoiceSessionState } from "../local/voice";
 import { PuppetStage } from "../renderer/PuppetStage";
@@ -29,6 +29,7 @@ export interface RevealStudioProps {
   readonly corrections: CorrectionState;
   readonly voice: VoiceSessionState;
   readonly showCorrections: boolean;
+  readonly confirmationRequired: boolean;
   readonly savedProjects: readonly SavedProjectSummary[];
   readonly deterministicTimeMs?: number;
   readonly notice?: string;
@@ -40,6 +41,7 @@ export interface RevealStudioProps {
   readonly onVoiceChange: (voice: VoiceSessionState) => void;
   readonly onDeleteVoiceRequest: () => void;
   readonly onToggleCorrections: () => void;
+  readonly onConfirmationComplete: () => void;
   readonly onSave: () => void;
   readonly onExportRequest: () => void;
   readonly onOpenProject: (projectId: string) => void;
@@ -55,6 +57,19 @@ export function RevealStudio(props: RevealStudioProps) {
     () => createSourceOnlyCanvas(props.artwork, props.analysis.visualMask),
     [props.analysis.visualMask, props.artwork],
   );
+  if (props.confirmationRequired) {
+    return (
+      <CharacterConfirmation
+        artwork={props.artwork}
+        analysis={props.analysis}
+        rig={props.rig}
+        corrections={props.corrections}
+        onCorrectionsChange={props.onCorrectionsChange}
+        onComplete={props.onConfirmationComplete}
+        onStartOver={props.onStartOver}
+      />
+    );
+  }
   const clip =
     props.motions.find((motion) => motion.id === props.selectedMotion) ?? props.motions[0];
   if (clip === undefined) {
@@ -198,5 +213,199 @@ export function RevealStudio(props: RevealStudioProps) {
           : "Automatic result accepted with no corrections."}
       </p>
     </section>
+  );
+}
+
+type ConfirmationStep = "frame" | "outline" | "joints";
+
+const CONFIRMATION_STEPS: ReadonlyArray<{
+  readonly id: ConfirmationStep;
+  readonly label: string;
+  readonly title: string;
+  readonly description: string;
+}> = [
+  {
+    id: "frame",
+    label: "Frame",
+    title: "Frame the whole character",
+    description: "Make sure the dotted frame holds the head, hands, body, and both feet.",
+  },
+  {
+    id: "outline",
+    label: "Outline",
+    title: "Check what belongs to the character",
+    description:
+      "The automatic cutout is ready. Paint only if a mark was missed or paper slipped in.",
+  },
+  {
+    id: "joints",
+    label: "Joints",
+    title: "Check where the character bends",
+    description: "Drag a dot only when it misses a shoulder, elbow, hip, knee, or heel.",
+  },
+];
+
+interface CharacterConfirmationProps {
+  readonly artwork: CanonicalArtwork;
+  readonly analysis: LocalArtworkAnalysis;
+  readonly rig: RigArtifact;
+  readonly corrections: CorrectionState;
+  readonly onCorrectionsChange: (corrections: CorrectionState) => void;
+  readonly onComplete: () => void;
+  readonly onStartOver: () => void;
+}
+
+function CharacterConfirmation(props: CharacterConfirmationProps) {
+  const [step, setStep] = useState<ConfirmationStep>("frame");
+  const stepIndex = CONFIRMATION_STEPS.findIndex((candidate) => candidate.id === step);
+  const currentStep = CONFIRMATION_STEPS[stepIndex];
+  if (currentStep === undefined) {
+    throw new Error("Character confirmation requires a known step.");
+  }
+
+  const goBack = (): void => {
+    const previous = CONFIRMATION_STEPS[stepIndex - 1];
+    if (previous !== undefined) {
+      setStep(previous.id);
+    }
+  };
+  const goForward = (): void => {
+    const next = CONFIRMATION_STEPS[stepIndex + 1];
+    if (next === undefined) {
+      props.onComplete();
+    } else {
+      setStep(next.id);
+    }
+  };
+
+  return (
+    <section className="character-confirmation" aria-labelledby="confirmation-title">
+      <header className="confirmation-heading">
+        <div>
+          <p className="eyebrow">Three quick checks</p>
+          <h1 id="confirmation-title">Confirm your character</h1>
+          <p>
+            The computer made its best guess. Check it, fix only what is off, then bring it to life.
+          </p>
+        </div>
+        <button className="secondary-action" type="button" onClick={props.onStartOver}>
+          Start over
+        </button>
+      </header>
+
+      <div className="confirmation-layout">
+        <div className="confirmation-workspace">
+          {step === "frame" ? (
+            <DetectedFramePreview artwork={props.artwork} analysis={props.analysis} />
+          ) : (
+            <CorrectionPanel
+              key={step}
+              className="confirmation-editor"
+              artwork={props.artwork}
+              automaticJoints={correctionJointsFromRig(props.rig, props.artwork)}
+              value={props.corrections}
+              onChange={props.onCorrectionsChange}
+              initialTab={step === "outline" ? "cutout" : "skeleton"}
+            />
+          )}
+        </div>
+
+        <aside className="confirmation-sidebar" aria-label={`${currentStep.label} instructions`}>
+          <ol className="confirmation-steps" aria-label="Character confirmation steps">
+            {CONFIRMATION_STEPS.map((candidate, index) => {
+              const status =
+                index < stepIndex ? "complete" : index === stepIndex ? "current" : "next";
+              return (
+                <li key={candidate.id} data-status={status}>
+                  <button
+                    type="button"
+                    aria-label={candidate.label}
+                    aria-current={status === "current" ? "step" : undefined}
+                    disabled={index > stepIndex}
+                    onClick={() => setStep(candidate.id)}
+                  >
+                    <span aria-hidden="true">{status === "complete" ? "✓" : index + 1}</span>
+                    {candidate.label}
+                  </button>
+                </li>
+              );
+            })}
+          </ol>
+
+          <div className="confirmation-instructions">
+            <span className={`confirmation-step-icon is-${step}`} aria-hidden="true" />
+            <p className="confirmation-step-count">Step {stepIndex + 1} of 3</p>
+            <h2>{currentStep.title}</h2>
+            <p>{currentStep.description}</p>
+            {step === "frame" ? (
+              <p className="confirmation-tip">
+                If any part is outside the frame, start over and include the full character.
+              </p>
+            ) : null}
+          </div>
+
+          <div className="confirmation-actions">
+            <button
+              className="secondary-action"
+              type="button"
+              disabled={stepIndex === 0}
+              onClick={goBack}
+            >
+              {step === "joints" ? "Back to outline" : "Back to frame"}
+            </button>
+            <button className="primary-action" type="button" onClick={goForward}>
+              {step === "frame"
+                ? "Continue to outline"
+                : step === "outline"
+                  ? "Continue to joints"
+                  : "Bring my character to life"}
+            </button>
+          </div>
+        </aside>
+      </div>
+    </section>
+  );
+}
+
+function DetectedFramePreview({
+  artwork,
+  analysis,
+}: {
+  readonly artwork: CanonicalArtwork;
+  readonly analysis: LocalArtworkAnalysis;
+}) {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  useEffect(() => {
+    if (canvasRef.current !== null) {
+      writePixelsToCanvas(canvasRef.current, artwork);
+    }
+  }, [artwork]);
+
+  const bounds = analysis.bounds ?? { x: 0, y: 0, width: artwork.width, height: artwork.height };
+  return (
+    <div className="confirmation-frame-preview">
+      <div className="confirmation-artwork-sheet">
+        <canvas
+          ref={canvasRef}
+          width={artwork.width}
+          height={artwork.height}
+          role="img"
+          aria-label="Detected character frame"
+        />
+        <span
+          className="confirmation-detected-frame"
+          style={{
+            left: `${(bounds.x / artwork.width) * 100}%`,
+            top: `${(bounds.y / artwork.height) * 100}%`,
+            width: `${(bounds.width / artwork.width) * 100}%`,
+            height: `${(bounds.height / artwork.height) * 100}%`,
+          }}
+          aria-hidden="true"
+        />
+      </div>
+      <p>
+        <span aria-hidden="true">✦</span> We found one complete character inside the dotted frame.
+      </p>
+    </div>
   );
 }
