@@ -111,6 +111,64 @@ async function browserGeneratedPng(page: Page): Promise<Buffer> {
   return Buffer.from(bytes);
 }
 
+async function browserGeneratedJunctionPng(page: Page): Promise<Buffer> {
+  const bytes = await page.evaluate(async () => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 96;
+    canvas.height = 144;
+    const context = canvas.getContext("2d");
+    if (context === null) {
+      throw new Error("A 2D canvas is required to make the thin-stick fixture.");
+    }
+    context.strokeStyle = "#272038";
+    context.lineWidth = 7;
+    context.lineCap = "round";
+    context.lineJoin = "round";
+    context.beginPath();
+    context.arc(48, 23, 16, 0, Math.PI * 2);
+    context.stroke();
+    context.beginPath();
+    context.moveTo(48, 39);
+    context.lineTo(48, 110);
+    context.moveTo(48, 52);
+    context.lineTo(13, 86);
+    context.moveTo(48, 52);
+    context.lineTo(83, 86);
+    context.moveTo(48, 110);
+    context.lineTo(35, 138);
+    context.moveTo(48, 110);
+    context.lineTo(61, 138);
+    context.moveTo(35, 138);
+    context.lineTo(23, 138);
+    context.moveTo(61, 138);
+    context.lineTo(73, 138);
+    context.stroke();
+    const blob = await new Promise<Blob>((resolve, reject) => {
+      canvas.toBlob((value) => {
+        if (value === null) reject(new Error("PNG encoding failed."));
+        else resolve(value);
+      }, "image/png");
+    });
+    return Array.from(new Uint8Array(await blob.arrayBuffer()));
+  });
+  return Buffer.from(bytes);
+}
+
+async function openAutomaticStickSkeleton(page: Page, timeMs = 0): Promise<Locator> {
+  await page.goto(`/?deterministic=1&time=${timeMs}`);
+  await page.getByLabel(/upload a photo/i).setInputFiles({
+    name: "automatic-stick.png",
+    mimeType: "image/png",
+    buffer: await browserGeneratedJunctionPng(page),
+  });
+  const stage = page.locator(".puppet-stage-frame");
+  await expect(stage).toHaveAttribute("data-rig-provenance", "automatic-analysis");
+  await page.getByRole("button", { name: "Show skeleton overlay" }).click();
+  await expect(stage).toHaveAttribute("data-skeleton-overlay", "visible");
+  await expect(page.getByText("Automatic result accepted with no corrections.")).toBeVisible();
+  return stage;
+}
+
 async function openCorrectedWave(page: Page): Promise<Locator> {
   await page.goto("/?deterministic=1&time=400");
   await page.getByLabel(/upload a photo/i).setInputFiles({
@@ -294,6 +352,24 @@ test("applies corrected shoulder anchors to the animated overlay", async ({ page
   requireDesktop(testInfo);
   await openCorrectedWave(page);
 });
+
+test("places automatic stick joints on the animated overlay", async ({ page }, testInfo) => {
+  requireDesktop(testInfo);
+  await openAutomaticStickSkeleton(page, 400);
+});
+
+test(
+  "automatic stick skeleton desktop @screenshot",
+  { tag: "@screenshot" },
+  async ({ page }, testInfo) => {
+    requireDesktop(testInfo);
+    const stage = await openAutomaticStickSkeleton(page);
+    await page.evaluate(() => document.fonts.ready);
+    await expect(stage).toHaveScreenshot("automatic-stick-skeleton-desktop.png");
+    const waveStage = await openAutomaticStickSkeleton(page, 400);
+    await expect(waveStage).toHaveScreenshot("automatic-stick-wave-skeleton-desktop.png");
+  },
+);
 
 test(
   "corrected shoulder wave desktop @screenshot",

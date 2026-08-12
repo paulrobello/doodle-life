@@ -78,6 +78,45 @@ describe("automatic puppet rig", () => {
     }
   });
 
+  it("places proximal joints on a thin stick figure's actual torso junctions", async () => {
+    const artwork = await createStickFigureArtwork(96, 144);
+    const analysis = analyzeArtworkLocally(artwork);
+    const rig = await createAutomaticRig(artwork, analysis);
+    if (analysis.bounds === null) {
+      throw new Error("The thin-stick fixture must have foreground bounds.");
+    }
+
+    const leftShoulder = jointPosition(rig, "left-shoulder");
+    const rightShoulder = jointPosition(rig, "right-shoulder");
+    const leftHip = jointPosition(rig, "left-hip");
+    const rightHip = jointPosition(rig, "right-hip");
+    const centerX = analysis.bounds.x + (analysis.bounds.width - 1) / 2;
+
+    expect(rightShoulder[0] - leftShoulder[0]).toBeLessThan(analysis.bounds.width * 0.13);
+    expect(rightHip[0] - leftHip[0]).toBeLessThan(analysis.bounds.width * 0.1);
+    expect(centerX - leftShoulder[0]).toBeCloseTo(rightShoulder[0] - centerX, 1);
+    expect(centerX - leftHip[0]).toBeCloseTo(rightHip[0] - centerX, 1);
+  });
+
+  it("keeps shoulder and hip anchors separated on a hollow torso outline", async () => {
+    const artwork = await createHollowFigureArtwork(96, 144);
+    const analysis = analyzeArtworkLocally(artwork);
+    const rig = await createAutomaticRig(artwork, analysis);
+    if (analysis.bounds === null) {
+      throw new Error("The hollow fixture must have foreground bounds.");
+    }
+
+    const leftShoulder = jointPosition(rig, "left-shoulder");
+    const rightShoulder = jointPosition(rig, "right-shoulder");
+    const leftHip = jointPosition(rig, "left-hip");
+    const rightHip = jointPosition(rig, "right-hip");
+
+    expect(rightShoulder[0] - leftShoulder[0]).toBeGreaterThan(analysis.bounds.width * 0.2);
+    expect(rightHip[0] - leftHip[0]).toBeGreaterThan(analysis.bounds.width * 0.15);
+    expect(leftShoulder[0]).toBeLessThan(rightShoulder[0]);
+    expect(leftHip[0]).toBeLessThan(rightHip[0]);
+  });
+
   it("adapts only valid canonical SHA-256 digests", () => {
     expect(normalizeSourceHash(SOURCE_DIGEST)).toBe(`sha256:${SOURCE_DIGEST}`);
     expect(normalizeSourceHash(`sha256:${SOURCE_DIGEST}`)).toBe(`sha256:${SOURCE_DIGEST}`);
@@ -241,6 +280,151 @@ async function createPersonArtwork(
     }
   }
   return createCanonicalArtwork({ width, height, data });
+}
+
+async function createStickFigureArtwork(width: number, height: number): Promise<CanonicalArtwork> {
+  const data = new Uint8ClampedArray(width * height * 4);
+  const centerX = width * 0.5;
+  const color = [45, 30, 60, 255] as const;
+  drawThickSegment(data, width, height, centerX, height * 0.27, centerX, height * 0.78, 3, color);
+  drawThickSegment(
+    data,
+    width,
+    height,
+    centerX,
+    height * 0.36,
+    width * 0.12,
+    height * 0.58,
+    3,
+    color,
+  );
+  drawThickSegment(
+    data,
+    width,
+    height,
+    centerX,
+    height * 0.36,
+    width * 0.88,
+    height * 0.58,
+    3,
+    color,
+  );
+  drawThickSegment(
+    data,
+    width,
+    height,
+    centerX,
+    height * 0.78,
+    width * 0.35,
+    height * 0.96,
+    3,
+    color,
+  );
+  drawThickSegment(
+    data,
+    width,
+    height,
+    centerX,
+    height * 0.78,
+    width * 0.65,
+    height * 0.96,
+    3,
+    color,
+  );
+  drawRing(data, width, height, centerX, height * 0.16, width * 0.12, 3, color);
+  return createCanonicalArtwork({ width, height, data });
+}
+
+async function createHollowFigureArtwork(width: number, height: number): Promise<CanonicalArtwork> {
+  const data = new Uint8ClampedArray(width * height * 4);
+  const color = [45, 30, 60, 255] as const;
+  const left = width * 0.34;
+  const right = width * 0.66;
+  const top = height * 0.34;
+  const bottom = height * 0.78;
+  drawThickSegment(data, width, height, left, top, left, bottom, 3, color);
+  drawThickSegment(data, width, height, right, top, right, bottom, 3, color);
+  drawThickSegment(data, width, height, left, top, right, top, 3, color);
+  drawThickSegment(data, width, height, left, bottom, right, bottom, 3, color);
+  drawThickSegment(data, width, height, left, top, width * 0.08, height * 0.56, 3, color);
+  drawThickSegment(data, width, height, right, top, width * 0.92, height * 0.56, 3, color);
+  drawThickSegment(data, width, height, left, bottom, width * 0.28, height * 0.97, 3, color);
+  drawThickSegment(data, width, height, right, bottom, width * 0.72, height * 0.97, 3, color);
+  drawRing(data, width, height, width * 0.5, height * 0.16, width * 0.12, 3, color);
+  return createCanonicalArtwork({ width, height, data });
+}
+
+function drawThickSegment(
+  data: Uint8ClampedArray,
+  width: number,
+  height: number,
+  startX: number,
+  startY: number,
+  endX: number,
+  endY: number,
+  radius: number,
+  color: readonly [number, number, number, number],
+): void {
+  const steps = Math.max(1, Math.ceil(Math.hypot(endX - startX, endY - startY) * 2));
+  for (let step = 0; step <= steps; step += 1) {
+    const progress = step / steps;
+    paintCircle(
+      data,
+      width,
+      height,
+      startX + (endX - startX) * progress,
+      startY + (endY - startY) * progress,
+      radius,
+      color,
+    );
+  }
+}
+
+function drawRing(
+  data: Uint8ClampedArray,
+  width: number,
+  height: number,
+  centerX: number,
+  centerY: number,
+  ringRadius: number,
+  strokeRadius: number,
+  color: readonly [number, number, number, number],
+): void {
+  const steps = Math.ceil(ringRadius * Math.PI * 4);
+  for (let step = 0; step < steps; step += 1) {
+    const angle = (step / steps) * Math.PI * 2;
+    paintCircle(
+      data,
+      width,
+      height,
+      centerX + Math.cos(angle) * ringRadius,
+      centerY + Math.sin(angle) * ringRadius,
+      strokeRadius,
+      color,
+    );
+  }
+}
+
+function paintCircle(
+  data: Uint8ClampedArray,
+  width: number,
+  height: number,
+  centerX: number,
+  centerY: number,
+  radius: number,
+  color: readonly [number, number, number, number],
+): void {
+  const minimumX = Math.max(0, Math.floor(centerX - radius));
+  const maximumX = Math.min(width - 1, Math.ceil(centerX + radius));
+  const minimumY = Math.max(0, Math.floor(centerY - radius));
+  const maximumY = Math.min(height - 1, Math.ceil(centerY + radius));
+  for (let y = minimumY; y <= maximumY; y += 1) {
+    for (let x = minimumX; x <= maximumX; x += 1) {
+      if (Math.hypot(x - centerX, y - centerY) <= radius) {
+        data.set(color, (y * width + x) * 4);
+      }
+    }
+  }
 }
 
 function drawFaceMark(

@@ -40,6 +40,11 @@ interface NormalizedPoint {
   readonly y: number;
 }
 
+interface HorizontalSpan {
+  readonly left: number;
+  readonly right: number;
+}
+
 const JOINT_POINTS: readonly NormalizedPoint[] = [
   { x: 0.5, y: 0.7 },
   { x: 0.5, y: 0.39 },
@@ -81,6 +86,7 @@ export async function createAutomaticRig(
     hashMask(artwork.width, artwork.height, analysis.supportMask),
   ]);
   const mesh = createGridMesh(artwork.width, artwork.height, bounds);
+  const jointPoints = inferJointPoints(analysis, artwork.width);
   const confidence = analysis.mode === "source-alpha" ? 0.72 : 0.58;
 
   const candidate = {
@@ -89,7 +95,7 @@ export async function createAutomaticRig(
     provenance: {
       kind: "automatic-analysis",
       description:
-        "Deterministic local mask bounds, grid geometry, and front-facing heuristic joints; no generated imagery or learned pose output.",
+        "Deterministic local mask bounds, grid geometry, and mask-profile heuristic joints; no generated imagery or learned pose output.",
     },
     artifacts: {
       originalTexture: createArtifactReference(
@@ -115,7 +121,7 @@ export async function createAutomaticRig(
     skeleton: {
       jointNames: JOINT_NAMES,
       parentIndices: PARENT_INDICES,
-      restPositions: JOINT_POINTS.flatMap((point) => [
+      restPositions: jointPoints.flatMap((point) => [
         bounds.x + point.x * (bounds.width - 1),
         bounds.y + point.y * (bounds.height - 1),
       ]),
@@ -127,11 +133,118 @@ export async function createAutomaticRig(
     models: {
       detectorVersion: "doodle-life-local-bounds-v1",
       segmentationVersion: `doodle-life-local-${analysis.mode}-v1`,
-      poseVersion: "doodle-life-front-facing-heuristic-v1",
+      poseVersion: "doodle-life-mask-profile-heuristic-v2",
     },
   } satisfies RigArtifact;
 
   return deepFreezeContract(parseRigArtifact(candidate));
+}
+
+function inferJointPoints(
+  analysis: LocalArtworkAnalysis,
+  sourceWidth: number,
+): readonly NormalizedPoint[] {
+  const bounds = analysis.bounds;
+  if (bounds === null) {
+    return JOINT_POINTS;
+  }
+  const points = JOINT_POINTS.map((point) => ({ ...point }));
+  const shoulderSpan = findTorsoSpan(analysis.visualMask, sourceWidth, bounds, 0.41, 0.5);
+  if (shoulderSpan !== null) {
+    points[3] = { ...points[3], x: normalizedX(shoulderSpan.left, bounds) };
+    points[6] = { ...points[6], x: normalizedX(shoulderSpan.right, bounds) };
+    points[1] = {
+      ...points[1],
+      x: normalizedX((shoulderSpan.left + shoulderSpan.right) / 2, bounds),
+    };
+  }
+  const hipSpan = findTorsoSpan(analysis.visualMask, sourceWidth, bounds, 0.66, 0.74);
+  if (hipSpan !== null) {
+    points[9] = { ...points[9], x: normalizedX(hipSpan.left, bounds) };
+    points[12] = { ...points[12], x: normalizedX(hipSpan.right, bounds) };
+    points[0] = {
+      ...points[0],
+      x: normalizedX((hipSpan.left + hipSpan.right) / 2, bounds),
+    };
+  }
+  return points;
+}
+
+function findTorsoSpan(
+  mask: Uint8ClampedArray,
+  sourceWidth: number,
+  bounds: NonNullable<LocalArtworkAnalysis["bounds"]>,
+  minimumNormalizedY: number,
+  maximumNormalizedY: number,
+): HorizontalSpan | null {
+  const minimumY = Math.round(bounds.y + minimumNormalizedY * (bounds.height - 1));
+  const maximumY = Math.round(bounds.y + maximumNormalizedY * (bounds.height - 1));
+  const centerX = bounds.x + (bounds.width - 1) / 2;
+  const searchRadius = Math.max(2, (bounds.width - 1) * 0.22);
+  const minimumX = Math.max(bounds.x, Math.floor(centerX - searchRadius));
+  const maximumX = Math.min(bounds.x + bounds.width - 1, Math.ceil(centerX + searchRadius));
+  const candidates: HorizontalSpan[] = [];
+
+  for (let y = minimumY; y <= maximumY; y += 1) {
+    const runs = foregroundRuns(mask, sourceWidth, y, minimumX, maximumX);
+    const centerRun = runs.find((run) => run.left <= centerX && run.right >= centerX);
+    if (centerRun !== undefined) {
+      if ((centerRun.right - centerRun.left + 1) / bounds.width <= 0.36) {
+        candidates.push(centerRun);
+      }
+      continue;
+    }
+
+    const leftRun = [...runs].reverse().find((run) => run.right < centerX);
+    const rightRun = runs.find((run) => run.left > centerX);
+    if (leftRun !== undefined && rightRun !== undefined) {
+      candidates.push({
+        left: (leftRun.left + leftRun.right) / 2,
+        right: (rightRun.left + rightRun.right) / 2,
+      });
+    }
+  }
+
+  const requiredRows = Math.max(2, Math.ceil((maximumY - minimumY + 1) * 0.35));
+  if (candidates.length < requiredRows) {
+    return null;
+  }
+  const left = median(candidates.map((candidate) => candidate.left));
+  const right = median(candidates.map((candidate) => candidate.right));
+  return left < right ? { left, right } : null;
+}
+
+function foregroundRuns(
+  mask: Uint8ClampedArray,
+  sourceWidth: number,
+  y: number,
+  minimumX: number,
+  maximumX: number,
+): readonly HorizontalSpan[] {
+  const runs: HorizontalSpan[] = [];
+  let runStart: number | null = null;
+  for (let x = minimumX; x <= maximumX + 1; x += 1) {
+    const foreground = x <= maximumX && mask[y * sourceWidth + x] > 0;
+    if (foreground && runStart === null) {
+      runStart = x;
+    } else if (!foreground && runStart !== null) {
+      runs.push({ left: runStart, right: x - 1 });
+      runStart = null;
+    }
+  }
+  return runs;
+}
+
+function normalizedX(x: number, bounds: NonNullable<LocalArtworkAnalysis["bounds"]>): number {
+  return (x - bounds.x) / Math.max(1, bounds.width - 1);
+}
+
+function median(values: readonly number[]): number {
+  const sorted = [...values].sort((left, right) => left - right);
+  const middle = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 0
+    ? ((sorted[middle - 1] ?? 0) + (sorted[middle] ?? 0)) / 2
+    : (sorted[middle] ?? 0);
 }
 
 export function normalizeSourceHash(value: string): SourceHash {
