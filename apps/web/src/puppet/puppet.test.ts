@@ -139,6 +139,27 @@ describe("automatic puppet rig", () => {
     expect(rightShoulder[0] - leftShoulder[0]).toBeGreaterThan(16);
   });
 
+  it("anchors an outstretched reference pose to its anatomical branch points", async () => {
+    const artwork = await createOutstretchedReferenceFigureArtwork(220, 360);
+    const rig = await createAutomaticRig(artwork, analyzeArtworkLocally(artwork));
+
+    expectJointNear(rig, "head", 110, 74, 8);
+    expectJointNear(rig, "torso", 110, 145, 8);
+    expectJointNear(rig, "left-shoulder", 90, 165, 8);
+    expectJointNear(rig, "left-elbow", 50, 175, 8);
+    expectJointNear(rig, "left-hand", 12, 172, 8);
+    expectJointNear(rig, "right-shoulder", 130, 165, 8);
+    expectJointNear(rig, "right-elbow", 170, 158, 8);
+    expectJointNear(rig, "right-hand", 208, 158, 8);
+    expectJointNear(rig, "pelvis", 110, 224, 12);
+    expectJointNear(rig, "left-hip", 100, 245, 8);
+    expectJointNear(rig, "right-hip", 120, 245, 8);
+    expectJointNear(rig, "left-knee", 95, 285, 8);
+    expectJointNear(rig, "left-foot", 93, 328, 8);
+    expectJointNear(rig, "right-knee", 125, 285, 8);
+    expectJointNear(rig, "right-foot", 127, 328, 8);
+  });
+
   it("follows asymmetric leg strokes through the knees to the ankle and heel pivots", async () => {
     const artwork = await createAsymmetricHollowFigureArtwork(160, 200);
     const rig = await createAutomaticRig(artwork, analyzeArtworkLocally(artwork));
@@ -419,6 +440,38 @@ async function createAsymmetricHollowFigureArtwork(
   return createCanonicalArtwork({ width, height, data });
 }
 
+async function createOutstretchedReferenceFigureArtwork(
+  width: number,
+  height: number,
+): Promise<CanonicalArtwork> {
+  const data = new Uint8ClampedArray(width * height * 4);
+  const color = [45, 30, 60, 255] as const;
+  drawRing(data, width, height, 110, 74, 30, 3, color);
+  drawThickSegment(data, width, height, 94, 25, 104, 17, 3, color);
+  drawThickSegment(data, width, height, 104, 17, 114, 27, 3, color);
+  drawThickSegment(data, width, height, 114, 27, 124, 18, 3, color);
+  drawThickSegment(data, width, height, 124, 18, 134, 28, 3, color);
+  drawThickSegment(data, width, height, 110, 104, 110, 145, 3, color);
+  drawThickSegment(data, width, height, 110, 145, 90, 165, 3, color);
+  drawThickSegment(data, width, height, 110, 145, 130, 165, 3, color);
+  drawThickSegment(data, width, height, 90, 165, 88, 225, 3, color);
+  drawThickSegment(data, width, height, 88, 225, 100, 245, 3, color);
+  drawThickSegment(data, width, height, 130, 165, 132, 225, 3, color);
+  drawThickSegment(data, width, height, 132, 225, 120, 245, 3, color);
+  drawThickSegment(data, width, height, 100, 245, 120, 245, 3, color);
+  drawThickSegment(data, width, height, 90, 165, 50, 175, 3, color);
+  drawThickSegment(data, width, height, 50, 175, 12, 172, 3, color);
+  drawThickSegment(data, width, height, 130, 165, 170, 158, 3, color);
+  drawThickSegment(data, width, height, 170, 158, 208, 158, 3, color);
+  drawThickSegment(data, width, height, 100, 245, 95, 285, 3, color);
+  drawThickSegment(data, width, height, 95, 285, 93, 328, 3, color);
+  drawThickSegment(data, width, height, 93, 328, 65, 328, 3, color);
+  drawThickSegment(data, width, height, 120, 245, 125, 285, 3, color);
+  drawThickSegment(data, width, height, 125, 285, 127, 328, 3, color);
+  drawThickSegment(data, width, height, 127, 328, 155, 328, 3, color);
+  return createCanonicalArtwork({ width, height, data });
+}
+
 function drawThickSegment(
   data: Uint8ClampedArray,
   width: number,
@@ -523,7 +576,10 @@ function expectJointNear(
   maximumDistance: number,
 ): void {
   const [x, y] = jointPosition(rig, name);
-  expect(Math.hypot(x - expectedX, y - expectedY)).toBeLessThanOrEqual(maximumDistance);
+  expect(
+    Math.hypot(x - expectedX, y - expectedY),
+    `${name} was (${x.toFixed(1)}, ${y.toFixed(1)}), expected (${expectedX}, ${expectedY})`,
+  ).toBeLessThanOrEqual(maximumDistance);
 }
 
 function expectNormalizedJoint(

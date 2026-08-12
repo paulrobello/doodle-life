@@ -599,22 +599,31 @@
 }
 
 .dl-skeleton-overlay line {
-  stroke: color-mix(in srgb, var(--dl-artwork-ink) 78%, transparent);
+  stroke: var(--dl-focus);
   stroke-linecap: round;
-  stroke-width: 7px;
+  stroke-width: 2px;
   vector-effect: non-scaling-stroke;
 }
 
-.dl-skeleton-overlay circle {
-  fill: var(--dl-sun);
-  stroke: var(--dl-artwork-ink);
-  stroke-width: 3px;
-  vector-effect: non-scaling-stroke;
+.dl-skeleton-overlay .dl-joint-hit-target {
+  fill: transparent;
+  stroke: transparent;
   cursor: grab;
 }
 
-.dl-skeleton-overlay circle:active {
+.dl-skeleton-overlay .dl-joint-marker {
+  fill: var(--dl-sun);
+  stroke: var(--dl-focus);
+  stroke-width: 2px;
+  vector-effect: non-scaling-stroke;
+  pointer-events: none;
+}
+
+.dl-skeleton-overlay .dl-joint-hit-target:active {
   cursor: grabbing;
+}
+
+.dl-skeleton-overlay .dl-joint-hit-target:active + .dl-joint-marker {
   fill: var(--dl-coral);
 }
 

@@ -254,6 +254,79 @@ async function browserGeneratedAsymmetricHollowPng(page: Page): Promise<Buffer> 
   return Buffer.from(bytes);
 }
 
+async function browserGeneratedOutstretchedReferencePng(page: Page): Promise<Buffer> {
+  const bytes = await page.evaluate(async () => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 220;
+    canvas.height = 360;
+    const context = canvas.getContext("2d");
+    if (context === null) {
+      throw new Error("A 2D canvas is required to make the outstretched reference fixture.");
+    }
+    context.fillStyle = "#fffaf0";
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    context.strokeStyle = "#272038";
+    context.lineWidth = 7;
+    context.lineCap = "round";
+    context.lineJoin = "round";
+    context.beginPath();
+    context.ellipse(110, 74, 30, 34, 0, 0, Math.PI * 2);
+    context.moveTo(110, 108);
+    context.lineTo(110, 145);
+    context.lineTo(90, 165);
+    context.lineTo(88, 225);
+    context.lineTo(100, 245);
+    context.lineTo(120, 245);
+    context.lineTo(132, 225);
+    context.lineTo(130, 165);
+    context.lineTo(110, 145);
+    context.moveTo(90, 165);
+    context.lineTo(50, 175);
+    context.lineTo(12, 172);
+    context.moveTo(130, 165);
+    context.lineTo(170, 158);
+    context.lineTo(208, 158);
+    context.moveTo(100, 245);
+    context.lineTo(95, 285);
+    context.lineTo(93, 328);
+    context.lineTo(65, 328);
+    context.moveTo(120, 245);
+    context.lineTo(125, 285);
+    context.lineTo(127, 328);
+    context.lineTo(155, 328);
+    context.stroke();
+
+    context.strokeStyle = "#f7b536";
+    context.lineWidth = 8;
+    context.beginPath();
+    context.moveTo(94, 25);
+    context.lineTo(104, 17);
+    context.lineTo(114, 27);
+    context.lineTo(124, 18);
+    context.lineTo(134, 28);
+    context.stroke();
+    context.fillStyle = "#2b8ac6";
+    context.beginPath();
+    context.arc(101, 73, 3, 0, Math.PI * 2);
+    context.arc(119, 73, 3, 0, Math.PI * 2);
+    context.fill();
+    context.strokeStyle = "#f06455";
+    context.lineWidth = 6;
+    context.beginPath();
+    context.arc(110, 82, 12, 0.25, Math.PI - 0.25);
+    context.stroke();
+
+    const blob = await new Promise<Blob>((resolve, reject) => {
+      canvas.toBlob((value) => {
+        if (value === null) reject(new Error("PNG encoding failed."));
+        else resolve(value);
+      }, "image/png");
+    });
+    return Array.from(new Uint8Array(await blob.arrayBuffer()));
+  });
+  return Buffer.from(bytes);
+}
+
 async function openAutomaticStickSkeleton(page: Page, timeMs = 0): Promise<Locator> {
   await page.goto(`/?deterministic=1&time=${timeMs}`);
   await page.getByLabel(/upload a photo/i).setInputFiles({
@@ -301,6 +374,23 @@ async function openAutomaticAsymmetricHollowJoints(page: Page): Promise<Locator>
     "step",
   );
   await expect(confirmation.locator(".dl-correction-summary strong")).toHaveText("0");
+  return confirmation.locator(".dl-correction-preview");
+}
+
+async function openAutomaticOutstretchedReferenceJoints(page: Page): Promise<Locator> {
+  await page.goto("/?deterministic=1");
+  await page.getByLabel(/upload a photo/i).setInputFiles({
+    name: "automatic-outstretched-reference.png",
+    mimeType: "image/png",
+    buffer: await browserGeneratedOutstretchedReferencePng(page),
+  });
+  const confirmation = page.getByRole("region", { name: "Confirm your character" });
+  await confirmation.getByRole("button", { name: "Continue to outline" }).click();
+  await confirmation.getByRole("button", { name: "Continue to joints" }).click();
+  await expect(confirmation.getByRole("button", { name: "Joints" })).toHaveAttribute(
+    "aria-current",
+    "step",
+  );
   return confirmation.locator(".dl-correction-preview");
 }
 
@@ -744,6 +834,75 @@ test("places automatic asymmetric arm joints on the source strokes", async ({ pa
     });
     expect(touchesSourceStroke, `${jointName} should touch its source stroke`).toBe(true);
   }
+});
+
+test("places the automatic outstretched skeleton at anatomical branch points", async ({
+  page,
+}, testInfo) => {
+  requireDesktop(testInfo);
+  const preview = await openAutomaticOutstretchedReferenceJoints(page);
+  const expected = new Map<string, readonly [number, number]>([
+    ["head", [110, 74]],
+    ["torso", [110, 145]],
+    ["left shoulder", [90, 165]],
+    ["left elbow", [50, 175]],
+    ["left hand", [12, 172]],
+    ["right shoulder", [130, 165]],
+    ["right elbow", [170, 158]],
+    ["right hand", [208, 158]],
+    ["pelvis", [110, 224]],
+    ["left hip", [100, 245]],
+    ["left knee", [95, 285]],
+    ["left foot", [93, 328]],
+    ["right hip", [120, 245]],
+    ["right knee", [125, 285]],
+    ["right foot", [127, 328]],
+  ]);
+  const actual = new Map<string, readonly [number, number]>();
+  for (const [jointName, target] of expected) {
+    const joint = preview.getByRole("button", { name: `Move ${jointName} joint` });
+    const position = await joint.evaluate((element) => {
+      const circle = element as SVGCircleElement;
+      return [Number(circle.getAttribute("cx")), Number(circle.getAttribute("cy"))] as const;
+    });
+    actual.set(jointName, position);
+    expect(
+      Math.hypot(position[0] - target[0], position[1] - target[1]),
+      `${jointName} should stay at its anatomical landmark`,
+    ).toBeLessThanOrEqual(jointName === "pelvis" ? 12 : 10);
+  }
+  const head = actual.get("head") ?? [0, 0];
+  const torso = actual.get("torso") ?? [0, 0];
+  const leftShoulder = actual.get("left shoulder") ?? [0, 0];
+  const rightShoulder = actual.get("right shoulder") ?? [0, 0];
+  const pelvis = actual.get("pelvis") ?? [0, 0];
+  const leftHip = actual.get("left hip") ?? [0, 0];
+  const rightHip = actual.get("right hip") ?? [0, 0];
+  expect(torso[1]).toBeGreaterThan(head[1] + 50);
+  expect(torso[0]).toBeGreaterThan(leftShoulder[0]);
+  expect(torso[0]).toBeLessThan(rightShoulder[0]);
+  expect(leftShoulder[1]).toBeGreaterThan(torso[1]);
+  expect(rightShoulder[1]).toBeGreaterThan(torso[1]);
+  expect(pelvis[1]).toBeGreaterThan(Math.max(leftShoulder[1], rightShoulder[1]) + 45);
+  expect(pelvis[0]).toBeGreaterThan(leftHip[0]);
+  expect(pelvis[0]).toBeLessThan(rightHip[0]);
+  const guideMetrics = await preview.evaluate((element) => ({
+    hitRadii: [...element.querySelectorAll<SVGCircleElement>(".dl-joint-hit-target")].map(
+      (circle) => Number(circle.getAttribute("r")),
+    ),
+    markerRadii: [...element.querySelectorAll<SVGCircleElement>(".dl-joint-marker")].map((circle) =>
+      Number(circle.getAttribute("r")),
+    ),
+    boneStrokeWidths: [...element.querySelectorAll<SVGLineElement>("line")].map(
+      (line) => getComputedStyle(line).strokeWidth,
+    ),
+  }));
+  expect(guideMetrics.hitRadii).toHaveLength(expected.size);
+  expect(guideMetrics.hitRadii.every((radius) => radius >= 8)).toBe(true);
+  expect(guideMetrics.markerRadii).toHaveLength(expected.size);
+  expect(guideMetrics.markerRadii.every((radius) => radius <= 4)).toBe(true);
+  expect(guideMetrics.boneStrokeWidths.every((width) => width === "2px")).toBe(true);
+  await preview.screenshot({ path: testInfo.outputPath("outstretched-reference-joints.png") });
 });
 
 test(

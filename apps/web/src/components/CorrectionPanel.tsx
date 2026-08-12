@@ -526,14 +526,16 @@ function SkeletonEditor({
             if (position === undefined) {
               return null;
             }
-            const radius = Math.max(8, Math.min(artwork.width, artwork.height) * 0.024);
+            const touchRadius = Math.max(8, Math.min(artwork.width, artwork.height) * 0.024);
+            const markerRadius = Math.max(2.5, Math.min(artwork.width, artwork.height) * 0.01);
             return (
               <g key={joint.id}>
                 {/* biome-ignore lint/a11y/useSemanticElements: The draggable joint must stay in SVG coordinates. */}
                 <circle
+                  className="dl-joint-hit-target"
                   cx={position.x * artwork.width}
                   cy={position.y * artwork.height}
-                  r={radius}
+                  r={touchRadius}
                   tabIndex={0}
                   role="button"
                   aria-label={`Move ${joint.label} joint`}
@@ -558,6 +560,12 @@ function SkeletonEditor({
                       });
                     }
                   }}
+                />
+                <circle
+                  className="dl-joint-marker"
+                  cx={position.x * artwork.width}
+                  cy={position.y * artwork.height}
+                  r={markerRadius}
                 />
               </g>
             );

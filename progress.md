@@ -1,15 +1,17 @@
-Original prompt: the blink just squeezes the face towards the middle catching the mouth too instead of just the eyes
+Original prompt: it got worse, how is this passing your tests? another reference image for you
 
 ## Progress
 
-- Reproduced the defect with the exact automatic asymmetric character at peak Blink: the symmetric eye-region scale pulled the lower eye boundary upward and deformed the mouth below it.
-- Changed Blink to close each eye downward while pinning its lower boundary. Vertices assigned to the mouth are explicitly excluded even if a malformed rig overlaps face regions.
-- Strengthened the exact headed Chrome flow so the open and closed captures use the same Wave frame. The regression now compares feature pixels directly rather than accepting any frame difference as proof of a blink.
-- Added browser assertions that the blue eye pixels change while the red mouth, yellow hair, and dark outline remain pixel-for-pixel unchanged.
+- Confirmed the prior browser test was too weak: it checked only that elbows and hands touched dark source pixels, so a malformed torso hierarchy could pass.
+- Added an outstretched hollow reference fixture matching the supplied anatomy: a long head-to-neck span, shoulders at the arm-to-torso branches, a centered pelvis, and separate leg attachments.
+- Replaced fixed whole-character shoulder height with branch detection that requires both a long outward arm trace and continuing torso support below the candidate.
+- Moved hip anchors from the lower torso outline to the narrow strokes where each leg actually emerges.
+- Added exact joint-coordinate and parent-child hierarchy assertions plus a deterministic Joints confirmation screenshot.
+- Matched the supplied reference overlay with thin blue bones and small blue/gold markers while preserving the larger invisible touch and keyboard target around each joint.
 
 ## Verification
 
-- Focused renderer tests pass: 10/10.
-- The exact automatic Blink flow passes in headed desktop Chrome at matching motion phases; only the configured eyes change.
-- `make checkall` passes with exit code 0: format, lint, type-check, 116 unit tests, build, and 44 browser tests with 34 intentional device skips. The gate used isolated port 4222 because the supervised main dev server owns canonical port 4221.
-- After the squash merge, the exact headed Blink check passed against the supervised main server on port 4221.
+- Focused automatic-rig tests pass: 14/14.
+- The exact outstretched reference flow passes two headed desktop Chrome checks: landmark/hierarchy assertions and the deterministic screenshot.
+- `make checkall` passes with exit code 0: format, lint, type-check, 117 unit tests, build, and 45 browser tests with 36 intentional device skips. The gate used isolated port 4222 because the supervised main dev server owns canonical port 4221.
+- After the squash merge, the exact outstretched reference flow passed in headed Chrome against the supervised main server on port 4221.
