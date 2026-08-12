@@ -1,4 +1,9 @@
-import { type MotionClip, type RigArtifact, sampleMotionClip } from "@doodle-life/rig-format";
+import {
+  type FaceControlRegion,
+  type MotionClip,
+  type RigArtifact,
+  sampleMotionClip,
+} from "@doodle-life/rig-format";
 import {
   Application,
   Assets,
@@ -68,9 +73,12 @@ interface Runtime {
   readonly app: Application;
   readonly puppet: Container;
   readonly meshes: ReadonlyMap<string, MeshSimple>;
-  readonly faceMeshes: readonly {
+  readonly faceSprites: readonly {
     readonly name: "left-eye" | "mouth" | "right-eye";
-    readonly mesh: MeshSimple;
+    readonly region: FaceControlRegion;
+    readonly sprite: Sprite;
+    readonly anchorX: number;
+    readonly anchorY: number;
   }[];
   readonly caption: Text;
   readonly shape: Graphics;
@@ -85,6 +93,68 @@ interface Runtime {
   validatedClip: MotionClip;
   clipCompatible: boolean;
   lastDiagnosticAt: number;
+}
+
+interface FacePose {
+  readonly x: number;
+  readonly y: number;
+  readonly rotation: number;
+  readonly scale: number;
+}
+
+function resolveFacePose(
+  rig: RigArtifact,
+  region: FaceControlRegion,
+  vertexPositions: readonly number[],
+  anchorX: number,
+  anchorY: number,
+): FacePose {
+  const indices = region.vertexIndices.filter(
+    (index) =>
+      Number.isInteger(index) &&
+      index >= 0 &&
+      index * 2 + 1 < rig.mesh.restPositions.length &&
+      index * 2 + 1 < vertexPositions.length,
+  );
+  if (indices.length === 0) {
+    return { x: anchorX, y: anchorY, rotation: 0, scale: 1 };
+  }
+
+  const restCenterX =
+    indices.reduce((sum, index) => sum + (rig.mesh.restPositions[index * 2] ?? 0), 0) /
+    indices.length;
+  const restCenterY =
+    indices.reduce((sum, index) => sum + (rig.mesh.restPositions[index * 2 + 1] ?? 0), 0) /
+    indices.length;
+  const currentCenterX =
+    indices.reduce((sum, index) => sum + (vertexPositions[index * 2] ?? 0), 0) / indices.length;
+  const currentCenterY =
+    indices.reduce((sum, index) => sum + (vertexPositions[index * 2 + 1] ?? 0), 0) / indices.length;
+
+  let dot = 0;
+  let cross = 0;
+  let restMagnitude = 0;
+  for (const index of indices) {
+    const restX = (rig.mesh.restPositions[index * 2] ?? restCenterX) - restCenterX;
+    const restY = (rig.mesh.restPositions[index * 2 + 1] ?? restCenterY) - restCenterY;
+    const currentX = (vertexPositions[index * 2] ?? currentCenterX) - currentCenterX;
+    const currentY = (vertexPositions[index * 2 + 1] ?? currentCenterY) - currentCenterY;
+    dot += restX * currentX + restY * currentY;
+    cross += restX * currentY - restY * currentX;
+    restMagnitude += restX * restX + restY * restY;
+  }
+  const rotation = restMagnitude > 1e-6 ? Math.atan2(cross, dot) : 0;
+  const scale = restMagnitude > 1e-6 ? Math.hypot(dot, cross) / restMagnitude : 1;
+  const offsetX = anchorX - restCenterX;
+  const offsetY = anchorY - restCenterY;
+  const cosine = Math.cos(rotation);
+  const sine = Math.sin(rotation);
+  return {
+    x: currentCenterX + scale * (offsetX * cosine - offsetY * sine),
+    y: currentCenterY + scale * (offsetX * sine + offsetY * cosine),
+    rotation,
+    scale,
+  };
 }
 
 function drawStageShape(graphics: Graphics, shape: StageShape): void {
@@ -212,20 +282,25 @@ export function PuppetStage(props: PuppetStageProps) {
         puppet.addChild(mesh);
       }
       const faceTextures: Texture[] = [];
-      const faceMeshes = faceCanvases.layers.map((layer) => {
+      const regionsByName = new Map(
+        (props.rig.faceControlRegions ?? []).map((region) => [region.name, region]),
+      );
+      const faceSprites = faceCanvases.layers.flatMap((layer) => {
+        const region = regionsByName.get(layer.name);
+        if (region === undefined) {
+          return [];
+        }
         const faceTexture = Texture.from(layer.canvas, true);
         faceTextures.push(faceTexture);
-        const mesh = new MeshSimple({
-          texture: faceTexture,
-          vertices: new Float32Array(props.rig.mesh.restPositions),
-          uvs: new Float32Array(props.rig.mesh.textureUVs),
-          indices: new Uint32Array(props.rig.mesh.triangleIndices),
-          topology: "triangle-list",
-        });
-        mesh.label = `face-${layer.name}`;
-        mesh.autoUpdate = true;
-        puppet.addChild(mesh);
-        return { name: layer.name, mesh };
+        const sprite = new Sprite(faceTexture);
+        const closesDownward = layer.name === "left-eye" || layer.name === "right-eye";
+        sprite.anchor.set(0.5, closesDownward ? 1 : 0.5);
+        sprite.label = `face-${layer.name}`;
+        const anchorX = layer.bounds.x + layer.bounds.width / 2;
+        const anchorY = layer.bounds.y + layer.bounds.height * (closesDownward ? 1 : 0.5);
+        sprite.position.set(anchorX, anchorY);
+        puppet.addChild(sprite);
+        return [{ name: layer.name, region, sprite, anchorX, anchorY }];
       });
 
       const shape = new Graphics();
@@ -263,7 +338,7 @@ export function PuppetStage(props: PuppetStageProps) {
         app: nextApp,
         puppet,
         meshes,
-        faceMeshes,
+        faceSprites,
         caption,
         shape,
         skeletonDebug,
@@ -331,11 +406,20 @@ export function PuppetStage(props: PuppetStageProps) {
           mesh.vertices = new Float32Array(sample.vertexPositions);
           mesh.zIndex = resolveBodyGroupDepth(latest.clip, group, latest.layerOverrides);
         }
-        for (const faceMesh of runtime.faceMeshes) {
-          faceMesh.mesh.vertices = new Float32Array(
-            faceMesh.name === "mouth" ? voice.vertexPositions : blink.vertexPositions,
+        for (const faceSprite of runtime.faceSprites) {
+          const pose = resolveFacePose(
+            latest.rig,
+            faceSprite.region,
+            sample.vertexPositions,
+            faceSprite.anchorX,
+            faceSprite.anchorY,
           );
-          faceMesh.mesh.zIndex =
+          const verticalScale =
+            faceSprite.name === "mouth" ? 1 + voiceLevel * 0.14 : 1 - blink.level * 0.92;
+          faceSprite.sprite.position.set(pose.x, pose.y);
+          faceSprite.sprite.rotation = pose.rotation;
+          faceSprite.sprite.scale.set(pose.scale, pose.scale * verticalScale);
+          faceSprite.sprite.zIndex =
             resolveBodyGroupDepth(latest.clip, "head", latest.layerOverrides) + 0.5;
         }
         drawSkeletonDebug(

@@ -46,3 +46,13 @@ Original prompt: it got worse, how is this passing your tests? another reference
 - Focused source-canvas, rig, renderer, voice, and rig-format tests pass (60/60).
 - Headed Chrome passes the full responsive suite: 42 browser paths with 30 intentional device skips. The exact Blink and Talk checks compare changed source-color coordinates and the main Talk screenshot was inspected directly.
 - `make checkall` passes with exit code 0: format, lint, type-check, 122 unit tests, production build, and 49 browser paths with 44 intentional device skips. The gate used isolated port 4222 because the supervised main dev server owns canonical port 4221.
+
+## Blink contour and automatic Face map
+
+- Reproduced the false-green Blink acceptance: the browser test compared only selected feature colors and did not inspect every changed canvas pixel.
+- Replaced full-character face meshes with tight source-pixel sprites. Each eye now closes toward its own lower edge while following the local head pose; Talk uses the same tight mouth layer.
+- Added an all-pixel Blink regression that requires every changed pixel to stay within the detected eye contours and requires zero changed pixels below the open-eye bounds.
+- Face edit now tints the exact active automatic left-eye, right-eye, and mouth source pixels and labels each control as Auto, Edited, or Not found.
+- Headed Chrome passed the supplied reference for both Blink locality and the visible 3-of-3 automatic Face map before manual painting.
+- The required web-game Playwright client produced a headed renderer screenshot that was inspected successfully. Its only console error was the pre-existing `/favicon.ico` 404, already tracked as separate favicon work.
+- `make checkall` passes with exit code 0: format, lint, type-check, 123 unit tests, production build, and 50 browser paths with 46 intentional device skips. The gate used isolated port 4222 because the supervised main dev server owns canonical port 4221.

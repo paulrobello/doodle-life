@@ -739,6 +739,24 @@
   border: 0;
 }
 
+.dl-face-map-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: min(100%, 520px);
+  padding: 9px 12px;
+  margin: 0 auto 10px;
+  color: var(--dl-pencil);
+  font-size: 13px;
+  background: var(--dl-paper-soft);
+  border: 2px dashed var(--dl-line-medium);
+  border-radius: 11px;
+}
+
+.dl-face-map-summary strong {
+  color: var(--dl-ink);
+}
+
 .dl-face-region-picker button,
 .dl-face-actions button {
   min-height: 46px;
@@ -774,6 +792,15 @@
 
 .dl-face-label {
   min-width: 0;
+}
+
+.dl-face-source {
+  padding: 2px 5px;
+  color: var(--dl-pencil);
+  font-size: 10px;
+  line-height: 1;
+  background: var(--dl-paper-soft);
+  border-radius: 999px;
 }
 
 .dl-face-check {

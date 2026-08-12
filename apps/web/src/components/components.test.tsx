@@ -161,6 +161,11 @@ describe("CorrectionPanel", () => {
     const markup = renderToStaticMarkup(
       <CorrectionPanel
         artwork={ARTWORK}
+        automaticFaceRegions={[
+          { name: "left-eye", vertexIndices: [0], sourcePixelIndices: [0] },
+          { name: "right-eye", vertexIndices: [0], sourcePixelIndices: [1] },
+          { name: "mouth", vertexIndices: [0], sourcePixelIndices: [2] },
+        ]}
         value={createCorrectionState()}
         onChange={vi.fn()}
         initialTab="face"
@@ -168,7 +173,11 @@ describe("CorrectionPanel", () => {
     );
 
     expect(markup).toContain("Paint over what is already there");
-    expect(markup).toContain("Paint the existing left eye");
+    expect(markup).toContain("Automatic face map");
+    expect(markup).toContain("3 of 3 found");
+    expect(markup).toContain("Automatic face map and brush for left eye");
+    expect(markup).toContain('data-face-source="automatic"');
+    expect(markup).toContain('data-face-pixel-count="1"');
     expect(markup).toContain("Face brush size");
     expect(markup).toContain("<output>12px</output>");
     expect(markup).toContain('aria-label="Face brush size"');

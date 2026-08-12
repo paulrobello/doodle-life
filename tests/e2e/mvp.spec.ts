@@ -158,6 +158,124 @@ async function readFeaturePixels(
   }, feature);
 }
 
+async function captureBlinkPixelBaseline(page: Page): Promise<void> {
+  await page.locator(".puppet-canvas").evaluate((element) => {
+    if (!(element instanceof HTMLCanvasElement)) {
+      throw new Error("Blink acceptance requires the rendered canvas.");
+    }
+    const snapshot = document.createElement("canvas");
+    snapshot.width = element.width;
+    snapshot.height = element.height;
+    const snapshotContext = snapshot.getContext("2d");
+    if (snapshotContext === null) {
+      throw new Error("Blink acceptance requires a 2D canvas snapshot.");
+    }
+    snapshotContext.drawImage(element, 0, 0);
+    const pixels = snapshotContext.getImageData(0, 0, element.width, element.height).data;
+    const eyePixels: number[] = [];
+    for (let dataIndex = 0; dataIndex < pixels.length; dataIndex += 4) {
+      const red = pixels[dataIndex] ?? 0;
+      const green = pixels[dataIndex + 1] ?? 0;
+      const blue = pixels[dataIndex + 2] ?? 0;
+      if (blue > 120 && blue > red + 40 && blue > green + 20) {
+        eyePixels.push(dataIndex / 4);
+      }
+    }
+    if (eyePixels.length === 0) {
+      throw new Error("Blink acceptance requires detected eye pixels in the open frame.");
+    }
+    (
+      globalThis as typeof globalThis & {
+        __doodleBlinkBaseline?: {
+          readonly pixels: Uint8ClampedArray;
+          readonly eyePixels: readonly number[];
+          readonly width: number;
+          readonly height: number;
+        };
+      }
+    ).__doodleBlinkBaseline = {
+      pixels,
+      eyePixels,
+      width: element.width,
+      height: element.height,
+    };
+  });
+}
+
+async function readBlinkPixelDiff(page: Page): Promise<{
+  readonly changedPixels: number;
+  readonly changedOutsideEyeMarks: number;
+  readonly changedBelowEyes: number;
+}> {
+  return page.locator(".puppet-canvas").evaluate((element) => {
+    if (!(element instanceof HTMLCanvasElement)) {
+      throw new Error("Blink acceptance requires the rendered canvas.");
+    }
+    const baseline = (
+      globalThis as typeof globalThis & {
+        __doodleBlinkBaseline?: {
+          readonly pixels: Uint8ClampedArray;
+          readonly eyePixels: readonly number[];
+          readonly width: number;
+          readonly height: number;
+        };
+      }
+    ).__doodleBlinkBaseline;
+    if (baseline === undefined) {
+      throw new Error("Blink acceptance requires an open-eye baseline.");
+    }
+    const snapshot = document.createElement("canvas");
+    snapshot.width = element.width;
+    snapshot.height = element.height;
+    const context = snapshot.getContext("2d");
+    if (context === null) {
+      throw new Error("Blink acceptance requires a 2D canvas snapshot.");
+    }
+    context.drawImage(element, 0, 0);
+    const current = context.getImageData(0, 0, element.width, element.height).data;
+    const allowed = new Uint8Array(baseline.width * baseline.height);
+    let maximumEyeY = 0;
+    for (const eyePixel of baseline.eyePixels) {
+      const eyeX = eyePixel % baseline.width;
+      const eyeY = Math.floor(eyePixel / baseline.width);
+      maximumEyeY = Math.max(maximumEyeY, eyeY);
+      for (let offsetY = -2; offsetY <= 2; offsetY += 1) {
+        for (let offsetX = -2; offsetX <= 2; offsetX += 1) {
+          const x = eyeX + offsetX;
+          const y = eyeY + offsetY;
+          if (x >= 0 && x < baseline.width && y >= 0 && y < baseline.height) {
+            allowed[y * baseline.width + x] = 1;
+          }
+        }
+      }
+    }
+
+    let changedPixels = 0;
+    let changedOutsideEyeMarks = 0;
+    let changedBelowEyes = 0;
+    for (let dataIndex = 0; dataIndex < current.length; dataIndex += 4) {
+      const changed = [0, 1, 2, 3].some(
+        (channel) =>
+          Math.abs(
+            (current[dataIndex + channel] ?? 0) - (baseline.pixels[dataIndex + channel] ?? 0),
+          ) > 6,
+      );
+      if (!changed) {
+        continue;
+      }
+      const pixelIndex = dataIndex / 4;
+      changedPixels += 1;
+      if (allowed[pixelIndex] === 0) {
+        changedOutsideEyeMarks += 1;
+      }
+      if (Math.floor(pixelIndex / baseline.width) > maximumEyeY) {
+        changedBelowEyes += 1;
+      }
+    }
+    return { changedPixels, changedOutsideEyeMarks, changedBelowEyes };
+  });
+}
+
 async function browserGeneratedPng(page: Page): Promise<Buffer> {
   const bytes = await page.evaluate(async () => {
     const canvas = document.createElement("canvas");
@@ -659,7 +777,7 @@ test("colors face corrections on desktop, tablet, and phone", async ({ page }) =
 
   await leftEyeButton.press("Enter");
   await paintFeature(
-    faceEditor.getByRole("img", { name: "Paint the existing left eye" }),
+    faceEditor.getByRole("img", { name: "Automatic face map and brush for left eye" }),
     [0.41, 0.15],
     [0.45, 0.15],
   );
@@ -667,17 +785,18 @@ test("colors face corrections on desktop, tablet, and phone", async ({ page }) =
 
   await rightEyeButton.press("Enter");
   await paintFeature(
-    faceEditor.getByRole("img", { name: "Paint the existing right eye" }),
+    faceEditor.getByRole("img", { name: "Automatic face map and brush for right eye" }),
     [0.55, 0.15],
     [0.59, 0.15],
   );
   await mouthButton.press("Enter");
   await paintFeature(
-    faceEditor.getByRole("img", { name: "Paint the existing mouth" }),
+    faceEditor.getByRole("img", { name: "Automatic face map and brush for mouth" }),
     [0.42, 0.22],
     [0.58, 0.22],
   );
   await expect(faceEditor.locator(".dl-correction-summary strong")).toHaveText("3");
+  await expect(mouthButton).toHaveAttribute("data-face-source", "edited");
   await faceEditor.getByRole("button", { name: "Clear selected" }).press("Enter");
   await expect(faceEditor.locator(".dl-correction-summary strong")).toHaveText("2");
 });
@@ -771,6 +890,7 @@ test("blinks configured eyes at seeded intervals while motion is paused", async 
   const openFrame = await stage.screenshot({
     path: testInfo.outputPath("configured-face-open.png"),
   });
+  await captureBlinkPixelBaseline(page);
   await setDeterministicTime(peakBlinkTimeMs, 1);
   const closedEyes = await readFeaturePixels(page, "eyes");
   const closedMouth = await readFeaturePixels(page, "mouth");
@@ -779,8 +899,12 @@ test("blinks configured eyes at seeded intervals while motion is paused", async 
   const blinkFrame = await stage.screenshot({
     path: testInfo.outputPath("configured-face-blink.png"),
   });
+  const pixelDiff = await readBlinkPixelDiff(page);
 
   expect(blinkFrame).not.toEqual(openFrame);
+  expect(pixelDiff.changedPixels).toBeGreaterThan(0);
+  expect(pixelDiff.changedOutsideEyeMarks).toBe(0);
+  expect(pixelDiff.changedBelowEyes).toBe(0);
   expect(closedEyes).not.toEqual(openEyes);
   expect(closedMouth).toEqual(openMouth);
   expect(closedHair).toEqual(openHair);
@@ -934,6 +1058,32 @@ test("defaults the Face brush to 12 px", async ({ page }, testInfo) => {
 
   await expect(page.getByRole("slider", { name: "Face brush size" })).toHaveValue("12");
   await expect(page.locator(".dl-face-size output")).toHaveText("12px");
+});
+
+test("shows automatic eye and mouth classifications in Face edit", async ({ page }, testInfo) => {
+  requireDesktop(testInfo);
+  await page.goto("/?deterministic=1&time=0");
+  await page.getByLabel(/upload a photo/i).setInputFiles({
+    name: "automatic-face-map.png",
+    mimeType: "image/png",
+    buffer: await browserGeneratedAsymmetricHollowPng(page),
+  });
+  await completeCharacterConfirmation(page);
+  await page.getByRole("button", { name: "Fix character", exact: true }).click();
+  await page.getByRole("tab", { name: "Face" }).click();
+
+  const faceEditor = page.getByRole("region", { name: "Fix character" });
+  await expect(faceEditor.locator(".dl-face-map-summary")).toContainText("3 of 3 found");
+  for (const label of ["Left eye", "Right eye", "Mouth"] as const) {
+    const region = faceEditor.getByRole("button", { name: label, exact: true });
+    await expect(region).toHaveAttribute("data-face-source", "automatic");
+    const pixelCount = Number(await region.getAttribute("data-face-pixel-count"));
+    expect(pixelCount, `${label} must expose its classified source pixels`).toBeGreaterThan(0);
+  }
+  await expect(
+    faceEditor.getByRole("img", { name: "Automatic face map and brush for left eye" }),
+  ).toBeVisible();
+  await faceEditor.screenshot({ path: testInfo.outputPath("automatic-face-map.png") });
 });
 
 test("places automatic asymmetric arm joints on the source strokes", async ({ page }, testInfo) => {

@@ -1,3 +1,4 @@
+import type { FaceControlRegion } from "@doodle-life/rig-format";
 import { type KeyboardEvent, type PointerEvent, useEffect, useId, useRef, useState } from "react";
 
 import { type CanonicalArtwork, writePixelsToCanvas } from "../artwork";
@@ -54,6 +55,7 @@ export interface CorrectionState {
 export interface CorrectionPanelProps {
   readonly artwork: CanonicalArtwork;
   readonly automaticJoints?: readonly CorrectionJoint[];
+  readonly automaticFaceRegions?: readonly FaceControlRegion[];
   readonly value: CorrectionState;
   readonly onChange: (next: CorrectionState) => void;
   readonly onReset?: () => void;
@@ -89,6 +91,18 @@ const FACE_COLORS: Readonly<Record<FaceRegionName, string>> = {
   leftEye: "#4f9cdb",
   rightEye: "#57ad77",
   mouth: "#e66f9c",
+};
+
+const FACE_COLOR_CHANNELS: Readonly<Record<FaceRegionName, readonly [number, number, number]>> = {
+  leftEye: [79, 156, 219],
+  rightEye: [87, 173, 119],
+  mouth: [230, 111, 156],
+};
+
+const FACE_REGION_NAMES: Readonly<Record<FaceControlRegion["name"], FaceRegionName>> = {
+  "left-eye": "leftEye",
+  "right-eye": "rightEye",
+  mouth: "mouth",
 };
 
 const DEFAULT_FACE_BRUSH_SIZE = 12;
@@ -581,12 +595,14 @@ function SkeletonEditor({
 
 function FaceEditor({
   artwork,
+  automaticFaceRegions,
   state,
   region,
   setRegion,
   commit,
 }: {
   readonly artwork: CanonicalArtwork;
+  readonly automaticFaceRegions: readonly FaceControlRegion[];
   readonly state: CorrectionState;
   readonly region: FaceRegionName;
   readonly setRegion: (region: FaceRegionName) => void;
@@ -608,6 +624,33 @@ function FaceEditor({
     if (context === null) {
       return;
     }
+
+    const pixels = context.getImageData(0, 0, artwork.width, artwork.height);
+    for (const automaticRegion of automaticFaceRegions) {
+      const regionName = FACE_REGION_NAMES[automaticRegion.name];
+      const color = FACE_COLOR_CHANNELS[regionName];
+      for (const pixelIndex of automaticRegion.sourcePixelIndices ?? []) {
+        if (
+          !Number.isInteger(pixelIndex) ||
+          pixelIndex < 0 ||
+          pixelIndex >= artwork.width * artwork.height
+        ) {
+          continue;
+        }
+        const dataIndex = pixelIndex * 4;
+        const tintAlpha = 0.68;
+        pixels.data[dataIndex] = Math.round(
+          (pixels.data[dataIndex] ?? 0) * (1 - tintAlpha) + color[0] * tintAlpha,
+        );
+        pixels.data[dataIndex + 1] = Math.round(
+          (pixels.data[dataIndex + 1] ?? 0) * (1 - tintAlpha) + color[1] * tintAlpha,
+        );
+        pixels.data[dataIndex + 2] = Math.round(
+          (pixels.data[dataIndex + 2] ?? 0) * (1 - tintAlpha) + color[2] * tintAlpha,
+        );
+      }
+    }
+    context.putImageData(pixels, 0, 0);
 
     context.save();
     context.globalAlpha = 0.72;
@@ -659,7 +702,7 @@ function FaceEditor({
       }
     }
     context.restore();
-  }, [artwork, state.facePaintStrokes, state.faceRegions]);
+  }, [artwork, automaticFaceRegions, state.facePaintStrokes, state.faceRegions]);
 
   const pointFromEvent = (event: PointerEvent<HTMLCanvasElement>): NormalizedPoint =>
     normalizedPointInPreview(
@@ -668,30 +711,50 @@ function FaceEditor({
       event.currentTarget.getBoundingClientRect(),
     );
 
+  const automaticRegions = new Map(
+    automaticFaceRegions.map((automaticRegion) => [
+      FACE_REGION_NAMES[automaticRegion.name],
+      automaticRegion,
+    ]),
+  );
+  const detectedCount = [...automaticRegions.values()].filter(
+    (automaticRegion) => (automaticRegion.sourcePixelIndices?.length ?? 0) > 0,
+  ).length;
+
   return (
     <div>
+      <div className="dl-face-map-summary">
+        <strong>Automatic face map</strong>
+        <span>{detectedCount} of 3 found</span>
+      </div>
       <fieldset className="dl-face-region-picker">
         <legend className="sr-only">Face region to mark</legend>
-        {(Object.keys(FACE_LABELS) as FaceRegionName[]).map((faceRegion) => (
-          <button
-            type="button"
-            key={faceRegion}
-            aria-pressed={region === faceRegion}
-            onClick={() => setRegion(faceRegion)}
-          >
-            <span
-              className="dl-face-color"
-              style={{ backgroundColor: FACE_COLORS[faceRegion] }}
-              aria-hidden="true"
-            />
-            <span className="dl-face-label">{FACE_LABELS[faceRegion]}</span>
-            {state.faceRegions[faceRegion] !== undefined ? (
-              <span className="dl-face-check" aria-hidden="true">
-                ✓
+        {(Object.keys(FACE_LABELS) as FaceRegionName[]).map((faceRegion) => {
+          const automaticRegion = automaticRegions.get(faceRegion);
+          const automaticPixelCount = automaticRegion?.sourcePixelIndices?.length ?? 0;
+          const edited = state.faceRegions[faceRegion] !== undefined;
+          return (
+            <button
+              type="button"
+              key={faceRegion}
+              aria-label={FACE_LABELS[faceRegion]}
+              aria-pressed={region === faceRegion}
+              data-face-source={edited ? "edited" : automaticPixelCount > 0 ? "automatic" : "none"}
+              data-face-pixel-count={automaticPixelCount}
+              onClick={() => setRegion(faceRegion)}
+            >
+              <span
+                className="dl-face-color"
+                style={{ backgroundColor: FACE_COLORS[faceRegion] }}
+                aria-hidden="true"
+              />
+              <span className="dl-face-label">{FACE_LABELS[faceRegion]}</span>
+              <span className="dl-face-source">
+                {edited ? "Edited" : automaticPixelCount > 0 ? "Auto" : "Not found"}
               </span>
-            ) : null}
-          </button>
-        ))}
+            </button>
+          );
+        })}
       </fieldset>
       <label className="dl-size-control dl-face-size">
         <span>
@@ -714,7 +777,7 @@ function FaceEditor({
           width={artwork.width}
           height={artwork.height}
           role="img"
-          aria-label={`Paint the existing ${FACE_LABELS[region].toLowerCase()}`}
+          aria-label={`Automatic face map and brush for ${FACE_LABELS[region].toLowerCase()}`}
           onPointerDown={(event) => {
             if (event.pointerType === "mouse" && event.button !== 0) {
               return;
@@ -777,6 +840,7 @@ function FaceEditor({
 export function CorrectionPanel({
   artwork,
   automaticJoints = [],
+  automaticFaceRegions = [],
   value,
   onChange,
   onReset,
@@ -980,6 +1044,7 @@ export function CorrectionPanel({
             </div>
             <FaceEditor
               artwork={artwork}
+              automaticFaceRegions={automaticFaceRegions}
               state={value}
               region={faceRegion}
               setRegion={setFaceRegionSelection}

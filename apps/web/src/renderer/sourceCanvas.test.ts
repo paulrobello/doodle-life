@@ -63,6 +63,24 @@ describe("source-only canvas", () => {
     expect(Array.from(partitioned.layers[1]?.pixels.data ?? [])).toEqual([
       0, 0, 0, 0, 0, 0, 0, 0, 230, 70, 60, 255, 0, 0, 0, 0,
     ]);
+    expect(partitioned.layers.map((layer) => layer.bounds)).toEqual([
+      { x: 0, y: 0, width: 1, height: 1 },
+      { x: 2, y: 0, width: 1, height: 1 },
+    ]);
+  });
+
+  it("tracks a tight source-pixel bound for disconnected face marks", () => {
+    const source = {
+      width: 5,
+      height: 4,
+      data: new Uint8ClampedArray(5 * 4 * 4).fill(255),
+    };
+
+    const partitioned = partitionFacePixels(source, [
+      { name: "left-eye", vertexIndices: [0], sourcePixelIndices: [6, 8, 16, 18] },
+    ]);
+
+    expect(partitioned.layers[0]?.bounds).toEqual({ x: 1, y: 1, width: 3, height: 3 });
   });
 
   it("zeroes invisible output without accepting a support mask", () => {

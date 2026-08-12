@@ -31,6 +31,14 @@ const SOURCE_ONLY_CANVAS_PROVENANCE = new WeakMap<HTMLCanvasElement, SourceOnlyC
 export interface FacePixelLayer {
   readonly name: FaceControlRegion["name"];
   readonly pixels: RgbaPixels;
+  readonly bounds: FacePixelBounds;
+}
+
+export interface FacePixelBounds {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
 }
 
 export interface FacePixelPartition {
@@ -43,6 +51,7 @@ export interface FaceTextureCanvases {
   readonly layers: readonly {
     readonly name: FaceControlRegion["name"];
     readonly canvas: HTMLCanvasElement;
+    readonly bounds: FacePixelBounds;
   }[];
 }
 
@@ -58,6 +67,10 @@ export function partitionFacePixels(
   for (const region of regions) {
     const layer = new Uint8ClampedArray(source.data.length);
     let copied = 0;
+    let minimumX = source.width;
+    let maximumX = -1;
+    let minimumY = source.height;
+    let maximumY = -1;
     for (const pixelIndex of region.sourcePixelIndices ?? []) {
       if (
         !Number.isInteger(pixelIndex) ||
@@ -71,12 +84,24 @@ export function partitionFacePixels(
       const dataIndex = pixelIndex * 4;
       layer.set(source.data.subarray(dataIndex, dataIndex + 4), dataIndex);
       base[dataIndex + 3] = 0;
+      const x = pixelIndex % source.width;
+      const y = Math.floor(pixelIndex / source.width);
+      minimumX = Math.min(minimumX, x);
+      maximumX = Math.max(maximumX, x);
+      minimumY = Math.min(minimumY, y);
+      maximumY = Math.max(maximumY, y);
       copied += 1;
     }
     if (copied > 0) {
       layers.push({
         name: region.name,
         pixels: { width: source.width, height: source.height, data: layer },
+        bounds: {
+          x: minimumX,
+          y: minimumY,
+          width: maximumX - minimumX + 1,
+          height: maximumY - minimumY + 1,
+        },
       });
     }
   }
@@ -97,10 +122,20 @@ export function createFaceTextureCanvases(
   writePixelsToCanvas(base, partition.base);
   const layers = partition.layers.map((layer) => {
     const canvas = canvasFactory();
-    writePixelsToCanvas(canvas, layer.pixels);
-    return { name: layer.name, canvas };
+    writePixelsToCanvas(canvas, cropPixels(layer.pixels, layer.bounds));
+    return { name: layer.name, canvas, bounds: layer.bounds };
   });
   return { base, layers };
+}
+
+function cropPixels(pixels: RgbaPixels, bounds: FacePixelBounds): RgbaPixels {
+  const data = new Uint8ClampedArray(bounds.width * bounds.height * 4);
+  for (let y = 0; y < bounds.height; y += 1) {
+    const sourceStart = ((bounds.y + y) * pixels.width + bounds.x) * 4;
+    const sourceEnd = sourceStart + bounds.width * 4;
+    data.set(pixels.data.subarray(sourceStart, sourceEnd), y * bounds.width * 4);
+  }
+  return { width: bounds.width, height: bounds.height, data };
 }
 
 /**
