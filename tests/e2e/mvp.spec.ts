@@ -154,12 +154,97 @@ async function browserGeneratedJunctionPng(page: Page): Promise<Buffer> {
   return Buffer.from(bytes);
 }
 
+async function browserGeneratedAsymmetricHollowPng(page: Page): Promise<Buffer> {
+  const bytes = await page.evaluate(async () => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 270;
+    canvas.height = 356;
+    const context = canvas.getContext("2d");
+    if (context === null) {
+      throw new Error("A 2D canvas is required to make the asymmetric hollow fixture.");
+    }
+    context.fillStyle = "#fffaf0";
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    context.strokeStyle = "#272038";
+    context.lineWidth = 7;
+    context.lineCap = "round";
+    context.lineJoin = "round";
+    context.beginPath();
+    context.ellipse(112, 94, 25, 31, 0, 0, Math.PI * 2);
+    context.moveTo(112, 125);
+    context.lineTo(112, 139);
+    context.moveTo(102, 139);
+    context.lineTo(99, 218);
+    context.quadraticCurveTo(108, 238, 116, 242);
+    context.quadraticCurveTo(126, 235, 131, 218);
+    context.lineTo(130, 141);
+    context.moveTo(102, 139);
+    context.lineTo(50, 184);
+    context.moveTo(130, 141);
+    context.lineTo(205, 202);
+    context.moveTo(109, 238);
+    context.lineTo(98, 289);
+    context.lineTo(76, 286);
+    context.moveTo(124, 238);
+    context.lineTo(142, 301);
+    context.lineTo(171, 296);
+    context.stroke();
+
+    context.strokeStyle = "#f7b536";
+    context.lineWidth = 8;
+    context.beginPath();
+    context.moveTo(88, 74);
+    context.lineTo(98, 51);
+    context.lineTo(105, 72);
+    context.lineTo(113, 48);
+    context.lineTo(119, 73);
+    context.lineTo(132, 57);
+    context.lineTo(135, 82);
+    context.stroke();
+
+    context.fillStyle = "#2b8ac6";
+    context.beginPath();
+    context.arc(104, 92, 3, 0, Math.PI * 2);
+    context.arc(120, 93, 3, 0, Math.PI * 2);
+    context.fill();
+    context.strokeStyle = "#f06455";
+    context.lineWidth = 6;
+    context.beginPath();
+    context.arc(112, 101, 11, 0.25, Math.PI - 0.25);
+    context.stroke();
+
+    const blob = await new Promise<Blob>((resolve, reject) => {
+      canvas.toBlob((value) => {
+        if (value === null) reject(new Error("PNG encoding failed."));
+        else resolve(value);
+      }, "image/png");
+    });
+    return Array.from(new Uint8Array(await blob.arrayBuffer()));
+  });
+  return Buffer.from(bytes);
+}
+
 async function openAutomaticStickSkeleton(page: Page, timeMs = 0): Promise<Locator> {
   await page.goto(`/?deterministic=1&time=${timeMs}`);
   await page.getByLabel(/upload a photo/i).setInputFiles({
     name: "automatic-stick.png",
     mimeType: "image/png",
     buffer: await browserGeneratedJunctionPng(page),
+  });
+  const stage = page.locator(".puppet-stage-frame");
+  await expect(stage).toHaveAttribute("data-rig-provenance", "automatic-analysis");
+  await page.getByRole("button", { name: "Show skeleton overlay" }).click();
+  await expect(stage).toHaveAttribute("data-skeleton-overlay", "visible");
+  await expect(page.getByText("Automatic result accepted with no corrections.")).toBeVisible();
+  return stage;
+}
+
+async function openAutomaticAsymmetricHollowSkeleton(page: Page, timeMs = 0): Promise<Locator> {
+  await page.goto(`/?deterministic=1&time=${timeMs}`);
+  await page.getByLabel(/upload a photo/i).setInputFiles({
+    name: "automatic-asymmetric-hollow.png",
+    mimeType: "image/png",
+    buffer: await browserGeneratedAsymmetricHollowPng(page),
   });
   const stage = page.locator(".puppet-stage-frame");
   await expect(stage).toHaveAttribute("data-rig-provenance", "automatic-analysis");
@@ -368,6 +453,21 @@ test(
     await expect(stage).toHaveScreenshot("automatic-stick-skeleton-desktop.png");
     const waveStage = await openAutomaticStickSkeleton(page, 400);
     await expect(waveStage).toHaveScreenshot("automatic-stick-wave-skeleton-desktop.png");
+  },
+);
+
+test(
+  "automatic asymmetric hollow skeleton desktop @screenshot",
+  { tag: "@screenshot" },
+  async ({ page }, testInfo) => {
+    requireDesktop(testInfo);
+    const stage = await openAutomaticAsymmetricHollowSkeleton(page);
+    await page.evaluate(() => document.fonts.ready);
+    await expect(stage).toHaveScreenshot("automatic-asymmetric-hollow-skeleton-desktop.png");
+    const waveStage = await openAutomaticAsymmetricHollowSkeleton(page, 400);
+    await expect(waveStage).toHaveScreenshot(
+      "automatic-asymmetric-hollow-wave-skeleton-desktop.png",
+    );
   },
 );
 

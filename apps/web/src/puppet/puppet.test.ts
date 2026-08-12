@@ -117,6 +117,28 @@ describe("automatic puppet rig", () => {
     expect(leftHip[0]).toBeLessThan(rightHip[0]);
   });
 
+  it("centers an asymmetric hollow figure from its head and torso instead of its arm span", async () => {
+    const artwork = await createAsymmetricHollowFigureArtwork(160, 200);
+    const analysis = analyzeArtworkLocally(artwork);
+    const rig = await createAutomaticRig(artwork, analysis);
+    if (analysis.bounds === null) {
+      throw new Error("The asymmetric hollow fixture must have foreground bounds.");
+    }
+
+    const head = jointPosition(rig, "head");
+    const torso = jointPosition(rig, "torso");
+    const leftShoulder = jointPosition(rig, "left-shoulder");
+    const rightShoulder = jointPosition(rig, "right-shoulder");
+    const boundsCenterX = analysis.bounds.x + (analysis.bounds.width - 1) / 2;
+
+    expect(Math.abs(head[0] - 60)).toBeLessThan(4);
+    expect(Math.abs(head[0] - torso[0])).toBeLessThan(6);
+    expect(Math.abs(head[0] - boundsCenterX)).toBeGreaterThan(12);
+    expect(leftShoulder[0]).toBeLessThan(60);
+    expect(rightShoulder[0]).toBeGreaterThan(70);
+    expect(rightShoulder[0] - leftShoulder[0]).toBeGreaterThan(16);
+  });
+
   it("adapts only valid canonical SHA-256 digests", () => {
     expect(normalizeSourceHash(SOURCE_DIGEST)).toBe(`sha256:${SOURCE_DIGEST}`);
     expect(normalizeSourceHash(`sha256:${SOURCE_DIGEST}`)).toBe(`sha256:${SOURCE_DIGEST}`);
@@ -351,6 +373,27 @@ async function createHollowFigureArtwork(width: number, height: number): Promise
   drawThickSegment(data, width, height, left, bottom, width * 0.28, height * 0.97, 3, color);
   drawThickSegment(data, width, height, right, bottom, width * 0.72, height * 0.97, 3, color);
   drawRing(data, width, height, width * 0.5, height * 0.16, width * 0.12, 3, color);
+  return createCanonicalArtwork({ width, height, data });
+}
+
+async function createAsymmetricHollowFigureArtwork(
+  width: number,
+  height: number,
+): Promise<CanonicalArtwork> {
+  const data = new Uint8ClampedArray(width * height * 4);
+  const color = [45, 30, 60, 255] as const;
+  drawRing(data, width, height, 60, 32, 19, 3, color);
+  drawThickSegment(data, width, height, 60, 51, 64, 67, 3, color);
+  drawThickSegment(data, width, height, 53, 68, 55, 143, 3, color);
+  drawThickSegment(data, width, height, 75, 68, 74, 143, 3, color);
+  drawThickSegment(data, width, height, 53, 68, 75, 68, 3, color);
+  drawThickSegment(data, width, height, 55, 143, 74, 143, 3, color);
+  drawThickSegment(data, width, height, 53, 68, 8, 104, 3, color);
+  drawThickSegment(data, width, height, 75, 68, 146, 112, 3, color);
+  drawThickSegment(data, width, height, 55, 143, 48, 194, 3, color);
+  drawThickSegment(data, width, height, 74, 143, 82, 194, 3, color);
+  drawThickSegment(data, width, height, 48, 194, 34, 194, 3, color);
+  drawThickSegment(data, width, height, 82, 194, 97, 194, 3, color);
   return createCanonicalArtwork({ width, height, data });
 }
 

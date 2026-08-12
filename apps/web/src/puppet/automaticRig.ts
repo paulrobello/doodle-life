@@ -133,7 +133,7 @@ export async function createAutomaticRig(
     models: {
       detectorVersion: "doodle-life-local-bounds-v1",
       segmentationVersion: `doodle-life-local-${analysis.mode}-v1`,
-      poseVersion: "doodle-life-mask-profile-heuristic-v2",
+      poseVersion: "doodle-life-mask-profile-heuristic-v3",
     },
   } satisfies RigArtifact;
 
@@ -149,13 +149,15 @@ function inferJointPoints(
     return JOINT_POINTS;
   }
   const points = JOINT_POINTS.map((point) => ({ ...point }));
+  let torsoCenterX = bounds.x + (bounds.width - 1) / 2;
   const shoulderSpan = findTorsoSpan(analysis.visualMask, sourceWidth, bounds, 0.41, 0.5);
   if (shoulderSpan !== null) {
+    torsoCenterX = (shoulderSpan.left + shoulderSpan.right) / 2;
     points[3] = { ...points[3], x: normalizedX(shoulderSpan.left, bounds) };
     points[6] = { ...points[6], x: normalizedX(shoulderSpan.right, bounds) };
     points[1] = {
       ...points[1],
-      x: normalizedX((shoulderSpan.left + shoulderSpan.right) / 2, bounds),
+      x: normalizedX(torsoCenterX, bounds),
     };
   }
   const hipSpan = findTorsoSpan(analysis.visualMask, sourceWidth, bounds, 0.66, 0.74);
@@ -167,6 +169,11 @@ function inferJointPoints(
       x: normalizedX((hipSpan.left + hipSpan.right) / 2, bounds),
     };
   }
+  const headCenterX = findHeadCenter(analysis.visualMask, sourceWidth, bounds, torsoCenterX);
+  points[2] = {
+    ...points[2],
+    x: normalizedX(headCenterX ?? torsoCenterX, bounds),
+  };
   return points;
 }
 
@@ -183,6 +190,20 @@ function findTorsoSpan(
   const searchRadius = Math.max(2, (bounds.width - 1) * 0.22);
   const minimumX = Math.max(bounds.x, Math.floor(centerX - searchRadius));
   const maximumX = Math.min(bounds.x + bounds.width - 1, Math.ceil(centerX + searchRadius));
+  const rowCount = maximumY - minimumY + 1;
+  const persistentRuns = verticallyPersistentRuns(
+    mask,
+    sourceWidth,
+    minimumY,
+    maximumY,
+    minimumX,
+    maximumX,
+    Math.max(2, Math.ceil(rowCount * 0.55)),
+  );
+  const persistentPair = closestOutlinePair(persistentRuns, centerX, bounds.width);
+  if (persistentPair !== null) {
+    return persistentPair;
+  }
   const candidates: HorizontalSpan[] = [];
 
   for (let y = minimumY; y <= maximumY; y += 1) {
@@ -212,6 +233,107 @@ function findTorsoSpan(
   const left = median(candidates.map((candidate) => candidate.left));
   const right = median(candidates.map((candidate) => candidate.right));
   return left < right ? { left, right } : null;
+}
+
+function verticallyPersistentRuns(
+  mask: Uint8ClampedArray,
+  sourceWidth: number,
+  minimumY: number,
+  maximumY: number,
+  minimumX: number,
+  maximumX: number,
+  minimumRows: number,
+): readonly HorizontalSpan[] {
+  const runs: HorizontalSpan[] = [];
+  let runStart: number | null = null;
+  for (let x = minimumX; x <= maximumX + 1; x += 1) {
+    let foregroundRows = 0;
+    if (x <= maximumX) {
+      for (let y = minimumY; y <= maximumY; y += 1) {
+        if (mask[y * sourceWidth + x] > 0) {
+          foregroundRows += 1;
+        }
+      }
+    }
+    const persistent = foregroundRows >= minimumRows;
+    if (persistent && runStart === null) {
+      runStart = x;
+    } else if (!persistent && runStart !== null) {
+      runs.push({ left: runStart, right: x - 1 });
+      runStart = null;
+    }
+  }
+  return runs;
+}
+
+function closestOutlinePair(
+  runs: readonly HorizontalSpan[],
+  centerX: number,
+  boundsWidth: number,
+): HorizontalSpan | null {
+  let best: { readonly span: HorizontalSpan; readonly score: number } | null = null;
+  for (let leftIndex = 0; leftIndex < runs.length - 1; leftIndex += 1) {
+    const leftRun = runs[leftIndex];
+    if (leftRun === undefined) {
+      continue;
+    }
+    for (let rightIndex = leftIndex + 1; rightIndex < runs.length; rightIndex += 1) {
+      const rightRun = runs[rightIndex];
+      if (rightRun === undefined) {
+        continue;
+      }
+      const left = (leftRun.left + leftRun.right) / 2;
+      const right = (rightRun.left + rightRun.right) / 2;
+      const spanWidth = right - left;
+      const gapWidth = rightRun.left - leftRun.right - 1;
+      const leftWidth = leftRun.right - leftRun.left + 1;
+      const rightWidth = rightRun.right - rightRun.left + 1;
+      const widthSimilarity = Math.min(leftWidth, rightWidth) / Math.max(leftWidth, rightWidth);
+      if (
+        gapWidth < Math.max(2, boundsWidth * 0.04) ||
+        spanWidth > boundsWidth * 0.36 ||
+        widthSimilarity < 0.5
+      ) {
+        continue;
+      }
+      const score = spanWidth + Math.abs((left + right) / 2 - centerX) * 0.5;
+      if (best === null || score < best.score) {
+        best = { span: { left, right }, score };
+      }
+    }
+  }
+  return best?.span ?? null;
+}
+
+function findHeadCenter(
+  mask: Uint8ClampedArray,
+  sourceWidth: number,
+  bounds: NonNullable<LocalArtworkAnalysis["bounds"]>,
+  torsoCenterX: number,
+): number | null {
+  const minimumY = Math.round(bounds.y + 0.04 * (bounds.height - 1));
+  const maximumY = Math.round(bounds.y + 0.3 * (bounds.height - 1));
+  const searchRadius = Math.max(3, (bounds.width - 1) * 0.28);
+  const minimumX = Math.max(bounds.x, Math.floor(torsoCenterX - searchRadius));
+  const maximumX = Math.min(bounds.x + bounds.width - 1, Math.ceil(torsoCenterX + searchRadius));
+  const centers: number[] = [];
+
+  for (let y = minimumY; y <= maximumY; y += 1) {
+    const runs = foregroundRuns(mask, sourceWidth, y, minimumX, maximumX);
+    const first = runs[0];
+    const last = runs.at(-1);
+    if (first === undefined || last === undefined) {
+      continue;
+    }
+    const spanWidth = last.right - first.left + 1;
+    const normalizedWidth = spanWidth / bounds.width;
+    if (normalizedWidth >= 0.1 && normalizedWidth <= 0.55) {
+      centers.push((first.left + last.right) / 2);
+    }
+  }
+
+  const requiredRows = Math.max(3, Math.ceil((maximumY - minimumY + 1) * 0.2));
+  return centers.length >= requiredRows ? median(centers) : null;
 }
 
 function foregroundRuns(
