@@ -570,8 +570,11 @@ async function browserGeneratedFilledFacePng(page: Page): Promise<Buffer> {
   return Buffer.from(bytes);
 }
 
-async function browserGeneratedOutstretchedReferencePng(page: Page): Promise<Buffer> {
-  const bytes = await page.evaluate(async () => {
+async function browserGeneratedOutstretchedReferencePng(
+  page: Page,
+  includeHands = false,
+): Promise<Buffer> {
+  const bytes = await page.evaluate(async (withHands) => {
     const canvas = document.createElement("canvas");
     canvas.width = 220;
     canvas.height = 360;
@@ -612,6 +615,15 @@ async function browserGeneratedOutstretchedReferencePng(page: Page): Promise<Buf
     context.lineTo(155, 328);
     context.stroke();
 
+    if (withHands) {
+      context.beginPath();
+      context.moveTo(12, 158);
+      context.lineTo(12, 186);
+      context.moveTo(208, 144);
+      context.lineTo(208, 172);
+      context.stroke();
+    }
+
     context.strokeStyle = "#f7b536";
     context.lineWidth = 8;
     context.beginPath();
@@ -639,7 +651,7 @@ async function browserGeneratedOutstretchedReferencePng(page: Page): Promise<Buf
       }, "image/png");
     });
     return Array.from(new Uint8Array(await blob.arrayBuffer()));
-  });
+  }, includeHands);
   return Buffer.from(bytes);
 }
 
@@ -740,6 +752,22 @@ async function openAutomaticOutstretchedReferenceJoints(page: Page): Promise<Loc
     "step",
   );
   return confirmation.locator(".dl-correction-preview");
+}
+
+async function openAutomaticCrossHandWave(page: Page, timeMs: number): Promise<Locator> {
+  await page.goto(`/?deterministic=1&time=${timeMs}`);
+  await page.getByLabel(/upload a photo/i).setInputFiles({
+    name: "automatic-cross-hand-reference.png",
+    mimeType: "image/png",
+    buffer: await browserGeneratedOutstretchedReferencePng(page, true),
+  });
+  await completeCharacterConfirmation(page);
+  const stage = page.locator(".puppet-stage-frame");
+  await expect(stage).toHaveAttribute("data-rig-provenance", "automatic-analysis");
+  await expect(page.getByRole("button", { name: "Wave" })).toHaveAttribute("aria-pressed", "true");
+  await page.getByRole("button", { name: "Show skeleton overlay" }).click();
+  await expect(stage).toHaveAttribute("data-skeleton-overlay", "visible");
+  return stage;
 }
 
 async function openCorrectedWave(page: Page): Promise<Locator> {
@@ -1325,6 +1353,23 @@ test("places the automatic outstretched skeleton at anatomical branch points", a
   expect(guideMetrics.markerRadii.every((radius) => radius <= 4)).toBe(true);
   expect(guideMetrics.boneStrokeWidths.every((width) => width === "2px")).toBe(true);
   await preview.screenshot({ path: testInfo.outputPath("outstretched-reference-joints.png") });
+});
+
+test("rotates a cross-shaped hand around its attached wrist during Wave", async ({
+  page,
+}, testInfo) => {
+  requireDesktop(testInfo);
+  const clockwiseStage = await openAutomaticCrossHandWave(page, 400);
+  await page.evaluate(() => document.fonts.ready);
+  const clockwise = await clockwiseStage.screenshot({
+    path: testInfo.outputPath("cross-hand-wave-clockwise.png"),
+  });
+  const counterclockwiseStage = await openAutomaticCrossHandWave(page, 1200);
+  const counterclockwise = await counterclockwiseStage.screenshot({
+    path: testInfo.outputPath("cross-hand-wave-counterclockwise.png"),
+  });
+
+  expect(clockwise.equals(counterclockwise)).toBe(false);
 });
 
 test(

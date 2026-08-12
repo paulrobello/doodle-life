@@ -53,6 +53,7 @@ interface NormalizedPose {
   readonly rootX?: number;
   readonly rootY?: number;
   readonly groupOffsets?: Readonly<Record<string, readonly [number, number]>>;
+  readonly wristRotations?: Readonly<Record<string, number>>;
 }
 
 const SPECIFICATIONS: Readonly<Record<CuratedMotionId, MotionSpecification>> = {
@@ -211,6 +212,10 @@ function applyPose(
       const deformationWeight = groupDeformationWeight(rig, influence.group, restX, restY);
       offsetX += groupOffset[0] * bounds.width * deformationWeight * influence.weight;
       offsetY += groupOffset[1] * bounds.height * deformationWeight * influence.weight;
+      const wristRotation = pose.wristRotations?.[influence.group] ?? 0;
+      const wristOffset = rotateAroundWrist(rig, influence.group, restX, restY, wristRotation);
+      offsetX += wristOffset[0] * influence.weight;
+      offsetY += wristOffset[1] * influence.weight;
     }
     positions.push(
       centerX +
@@ -225,6 +230,52 @@ function applyPose(
     );
   }
   return positions;
+}
+
+function rotateAroundWrist(
+  rig: RigArtifact,
+  group: string,
+  vertexX: number,
+  vertexY: number,
+  radians: number,
+): readonly [number, number] {
+  if (Math.abs(radians) < 1e-8 || (group !== "left-arm" && group !== "right-arm")) {
+    return [0, 0];
+  }
+  const chain = jointChain(rig, group);
+  const elbow = chain.at(-2);
+  const wrist = chain.at(-1);
+  if (elbow === undefined || wrist === undefined) {
+    return [0, 0];
+  }
+  const forearmX = wrist[0] - elbow[0];
+  const forearmY = wrist[1] - elbow[1];
+  const forearmLengthSquared = forearmX * forearmX + forearmY * forearmY;
+  if (forearmLengthSquared < 1e-8) {
+    return [0, 0];
+  }
+  const forearmLength = Math.sqrt(forearmLengthSquared);
+  const wristX = vertexX - wrist[0];
+  const wristY = vertexY - wrist[1];
+  const forearmProgress =
+    ((vertexX - elbow[0]) * forearmX + (vertexY - elbow[1]) * forearmY) / forearmLengthSquared;
+  const longitudinalWeight = smoothstep((forearmProgress - 0.68) / 0.24);
+  const rotationRadius = Math.max(12, forearmLength * 0.55);
+  const radialWeight = 1 - smoothstep((Math.hypot(wristX, wristY) / rotationRadius - 0.7) / 0.3);
+  const weight = longitudinalWeight * radialWeight;
+  if (weight <= 0) {
+    return [0, 0];
+  }
+  const cosine = Math.cos(radians);
+  const sine = Math.sin(radians);
+  const rotatedX = wristX * cosine - wristY * sine;
+  const rotatedY = wristX * sine + wristY * cosine;
+  return [(rotatedX - wristX) * weight, (rotatedY - wristY) * weight];
+}
+
+function smoothstep(value: number): number {
+  const clamped = Math.max(0, Math.min(1, value));
+  return clamped * clamped * (3 - 2 * clamped);
 }
 
 const GROUP_JOINT_CHAINS: Readonly<Record<string, readonly string[]>> = {
@@ -365,6 +416,7 @@ function poseFor(id: CuratedMotionId, phase: number): NormalizedPose {
     case "wave":
       return {
         lean: -0.02 * pulse,
+        wristRotations: { "right-arm": 0.95 * cycle },
         groupOffsets: {
           head: [-0.012 * pulse, -0.01 * pulse],
           "right-arm": [0.07 * cycle, -0.2 * pulse],

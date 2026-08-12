@@ -182,6 +182,7 @@ Corrections must preserve both the automatic prediction and the accepted result 
 
 - Launch with a curated library containing at least idle, walk, run, wave, jump, happy dance, surprise, bow, sway, and rest motions.
 - Transfer joint angles while retaining the character's original limb lengths and proportions.
+- Rotate existing hand artwork around the detected terminal wrist joint in motions such as Wave, keeping the hand attached to the forearm and never adding visible pixels.
 - Support root movement, looping, foot-contact metadata, and front/back limb ordering.
 - Keep the first animation available immediately after rigging; load or prepare additional clips on demand.
 

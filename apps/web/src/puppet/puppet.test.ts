@@ -10,6 +10,7 @@ import { describe, expect, it } from "vitest";
 
 import { analyzeArtworkLocally } from "../artwork/analysis";
 import { type CanonicalArtwork, createCanonicalArtwork } from "../artwork/core";
+import { bindSkeletonToMesh, resolveSkeletonJointPositions } from "../renderer/stageModel";
 import { createAutomaticRig, normalizeSourceHash } from "./automaticRig";
 import { CURATED_MOTION_IDS, createCuratedMotionLibrary } from "./motionLibrary";
 
@@ -414,6 +415,74 @@ describe("curated puppet motions", () => {
     expect(outerLift - innerLift).toBeLessThan(18);
   });
 
+  it("rotates the complete hand around its attached wrist during Wave", async () => {
+    const artwork = await createOutstretchedReferenceFigureArtwork(220, 360, true);
+    const rig = await createAutomaticRig(artwork, analyzeArtworkLocally(artwork));
+    const wave = clipById(createCuratedMotionLibrary(rig), "wave");
+    const clockwiseFrame = wave.frames[1]?.vertexPositions;
+    const counterclockwiseFrame = wave.frames[3]?.vertexPositions;
+    if (clockwiseFrame === undefined || counterclockwiseFrame === undefined) {
+      throw new Error("Wave needs both wrist-rotation phases.");
+    }
+
+    const bindings = bindSkeletonToMesh(rig);
+    const restJoints = resolveSkeletonJointPositions(bindings, rig.mesh.restPositions);
+    const clockwiseJoints = resolveSkeletonJointPositions(bindings, clockwiseFrame);
+    const counterclockwiseJoints = resolveSkeletonJointPositions(bindings, counterclockwiseFrame);
+    const wristIndex = rig.skeleton.jointNames.indexOf("right-hand");
+    const elbow = jointPosition(rig, "right-elbow");
+    const restWrist = jointFromPositions(restJoints, wristIndex);
+    const clockwiseWrist = jointFromPositions(clockwiseJoints, wristIndex);
+    const counterclockwiseWrist = jointFromPositions(counterclockwiseJoints, wristIndex);
+    const rightArmVertices = bodyGroupVertices(rig, "right-arm");
+    const handTipVertex = closestVertex(rig, rightArmVertices, [restWrist[0], restWrist[1] - 13]);
+    const forearmVertex = closestVertex(rig, rightArmVertices, [
+      elbow[0] + (restWrist[0] - elbow[0]) * 0.3,
+      elbow[1] + (restWrist[1] - elbow[1]) * 0.3,
+    ]);
+
+    const clockwiseHandTurn = angleChangeAroundPivot(
+      rig.mesh.restPositions,
+      restWrist,
+      clockwiseFrame,
+      clockwiseWrist,
+      handTipVertex,
+    );
+    const counterclockwiseHandTurn = angleChangeAroundPivot(
+      rig.mesh.restPositions,
+      restWrist,
+      counterclockwiseFrame,
+      counterclockwiseWrist,
+      handTipVertex,
+    );
+    const clockwiseForearmTurn = angleChangeAroundPivot(
+      rig.mesh.restPositions,
+      restWrist,
+      clockwiseFrame,
+      clockwiseWrist,
+      forearmVertex,
+    );
+    const counterclockwiseForearmTurn = angleChangeAroundPivot(
+      rig.mesh.restPositions,
+      restWrist,
+      counterclockwiseFrame,
+      counterclockwiseWrist,
+      forearmVertex,
+    );
+
+    expect(clockwiseHandTurn).toBeGreaterThan(0.35);
+    expect(counterclockwiseHandTurn).toBeLessThan(-0.35);
+    expect(clockwiseHandTurn - clockwiseForearmTurn).toBeGreaterThan(0.3);
+    expect(counterclockwiseHandTurn - counterclockwiseForearmTurn).toBeLessThan(-0.3);
+    expect(radiusFromPivot(clockwiseFrame, clockwiseWrist, handTipVertex)).toBeCloseTo(
+      radiusFromPivot(rig.mesh.restPositions, restWrist, handTipVertex),
+      0,
+    );
+    expect(
+      radiusFromPivot(counterclockwiseFrame, counterclockwiseWrist, handTipVertex),
+    ).toBeCloseTo(radiusFromPivot(rig.mesh.restPositions, restWrist, handTipVertex), 0);
+  });
+
   it("emits only references, geometry, and metadata—not RGB payloads", async () => {
     const rig = await createRig(40, 60);
     const clips = createCuratedMotionLibrary(rig);
@@ -595,6 +664,7 @@ async function createAsymmetricHollowFigureArtwork(
 async function createOutstretchedReferenceFigureArtwork(
   width: number,
   height: number,
+  includeHands = false,
 ): Promise<CanonicalArtwork> {
   const data = new Uint8ClampedArray(width * height * 4);
   const color = [45, 30, 60, 255] as const;
@@ -615,6 +685,10 @@ async function createOutstretchedReferenceFigureArtwork(
   drawThickSegment(data, width, height, 50, 175, 12, 172, 3, color);
   drawThickSegment(data, width, height, 130, 165, 170, 158, 3, color);
   drawThickSegment(data, width, height, 170, 158, 208, 158, 3, color);
+  if (includeHands) {
+    drawThickSegment(data, width, height, 12, 158, 12, 186, 3, color);
+    drawThickSegment(data, width, height, 208, 144, 208, 172, 3, color);
+  }
   drawThickSegment(data, width, height, 100, 245, 95, 285, 3, color);
   drawThickSegment(data, width, height, 95, 285, 93, 328, 3, color);
   drawThickSegment(data, width, height, 93, 328, 65, 328, 3, color);
@@ -868,6 +942,45 @@ function vertexDisplacement(
   return Math.hypot(
     (posed[vertexIndex * 2] ?? 0) - (rig.mesh.restPositions[vertexIndex * 2] ?? 0),
     (posed[vertexIndex * 2 + 1] ?? 0) - (rig.mesh.restPositions[vertexIndex * 2 + 1] ?? 0),
+  );
+}
+
+function jointFromPositions(
+  positions: readonly number[],
+  jointIndex: number,
+): readonly [number, number] {
+  if (jointIndex < 0) {
+    throw new Error("Expected the wrist joint in the resolved skeleton.");
+  }
+  return [positions[jointIndex * 2] ?? 0, positions[jointIndex * 2 + 1] ?? 0];
+}
+
+function angleChangeAroundPivot(
+  restPositions: readonly number[],
+  restPivot: readonly [number, number],
+  posedPositions: readonly number[],
+  posedPivot: readonly [number, number],
+  vertexIndex: number,
+): number {
+  const restAngle = Math.atan2(
+    (restPositions[vertexIndex * 2 + 1] ?? 0) - restPivot[1],
+    (restPositions[vertexIndex * 2] ?? 0) - restPivot[0],
+  );
+  const posedAngle = Math.atan2(
+    (posedPositions[vertexIndex * 2 + 1] ?? 0) - posedPivot[1],
+    (posedPositions[vertexIndex * 2] ?? 0) - posedPivot[0],
+  );
+  return Math.atan2(Math.sin(posedAngle - restAngle), Math.cos(posedAngle - restAngle));
+}
+
+function radiusFromPivot(
+  positions: readonly number[],
+  pivot: readonly [number, number],
+  vertexIndex: number,
+): number {
+  return Math.hypot(
+    (positions[vertexIndex * 2] ?? 0) - pivot[0],
+    (positions[vertexIndex * 2 + 1] ?? 0) - pivot[1],
   );
 }
 

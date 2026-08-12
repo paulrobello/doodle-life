@@ -71,3 +71,13 @@ Original prompt: it got worse, how is this passing your tests? another reference
 - Added a dedicated 16 px crop so the face, raised arms, and gold spark remain identifiable at browser-tab scale; 32 px retains the complete jumping character.
 - Added a same-origin web app manifest with the required name, start URL, standalone display mode, theme/background colors, 192 px and 512 px icons, and a maskable 512 px icon.
 - Headed Chrome parses the manifest without errors, validates each declared image dimension, loads the local favicon and Apple touch icon, and reports no failed resource requests. A persistent non-incognito Chrome profile reports zero installability errors.
+
+## Wrist articulation
+
+- Added terminal wrist rotation to the geometry-only motion pose so the right-hand source region turns around the detected right-hand joint during Wave.
+- Wrist rotation fades in only near the end of the forearm, preserving attachment at the pivot and keeping the proximal arm outside the added angular deformation.
+- Added a cross-shaped hand fixture matching the reported failure mode, with deterministic clockwise and counterclockwise Wave phases for geometry and headed-browser verification.
+- The focused motion suite passes 19/19, including opposite-direction relative hand rotation and constant hand-to-wrist radius assertions.
+- The exact cross-hand upload passed headed desktop Chrome; direct inspection of enlarged deterministic Wave frames confirmed that the hand changes angle while the gold wrist marker remains attached.
+- The required live web-game client produced a clean renderer frame with no console-error artifact.
+- `make checkall` passes: format, lint, type-check, 125 unit tests, production build, and 55 browser paths with 50 intentional device skips. The gate used isolated port 4222 because the supervised main dev server owns canonical port 4221.
