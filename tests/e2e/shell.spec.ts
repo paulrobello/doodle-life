@@ -1,4 +1,23 @@
-import { expect, test } from "@playwright/test";
+import { expect, type Page, test } from "@playwright/test";
+
+interface ThemeState {
+  readonly backgroundColor: string;
+  readonly color: string;
+  readonly colorScheme: string;
+  readonly prefersDark: boolean;
+}
+
+async function readThemeState(page: Page): Promise<ThemeState> {
+  return page.evaluate(() => {
+    const rootStyle = getComputedStyle(document.documentElement);
+    return {
+      backgroundColor: rootStyle.backgroundColor,
+      color: rootStyle.color,
+      colorScheme: rootStyle.colorScheme,
+      prefersDark: window.matchMedia("(prefers-color-scheme: dark)").matches,
+    };
+  });
+}
 
 test.beforeEach(async ({ context }) => {
   await context.route(/^https?:\/\//u, async (route) => {
@@ -22,6 +41,76 @@ test("presents upload and drawing entries", async ({ page }) => {
   );
   await expect(page.getByRole("button", { name: /draw it here/i })).toBeVisible();
   await expect(page.getByText(/stays in this browser/i)).toBeVisible();
+});
+
+test("follows live system color-scheme changes without touching artwork pixels", async ({
+  page,
+}) => {
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.goto("/");
+
+  await expect
+    .poll(() => readThemeState(page))
+    .toEqual({
+      backgroundColor: "rgb(247, 239, 220)",
+      color: "rgb(23, 50, 77)",
+      colorScheme: "light",
+      prefersDark: false,
+    });
+
+  const navigationCount = await page.evaluate(
+    () => performance.getEntriesByType("navigation").length,
+  );
+  await page.emulateMedia({ colorScheme: "dark" });
+
+  await expect
+    .poll(() => readThemeState(page))
+    .toEqual({
+      backgroundColor: "rgb(15, 25, 35)",
+      color: "rgb(237, 245, 246)",
+      colorScheme: "dark",
+      prefersDark: true,
+    });
+  expect(await page.evaluate(() => performance.getEntriesByType("navigation").length)).toBe(
+    navigationCount,
+  );
+
+  await page.getByRole("button", { name: /draw it here/i }).click();
+  const canvas = page.getByRole("img", { name: "Transparent drawing canvas" });
+  await expect(canvas).toBeVisible();
+  expect(
+    await canvas.evaluate((element) => {
+      const context = (element as HTMLCanvasElement).getContext("2d");
+      if (context === null) {
+        throw new Error("The drawing surface must expose its transparent RGBA pixels.");
+      }
+      return Array.from(context.getImageData(0, 0, 1, 1).data);
+    }),
+  ).toEqual([0, 0, 0, 0]);
+});
+
+test("styles reveal actions in both system color schemes", async ({ page }) => {
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.goto("/?fixture=1&deterministic=1&time=500");
+
+  const startOver = page.getByRole("button", { name: /start over/i });
+  const fixCharacter = page.getByRole("button", { name: "Fix character", exact: true });
+  await expect(startOver).toHaveCSS("background-color", "rgb(43, 64, 80)");
+  await expect(startOver).toHaveCSS("border-top-width", "2px");
+  await expect(startOver).toHaveCSS("font-weight", "800");
+  await expect(fixCharacter).toHaveCSS("background-color", "rgb(244, 185, 66)");
+  await expect(fixCharacter).toHaveCSS("font-weight", "800");
+
+  await startOver.focus();
+  await expect(startOver).toHaveCSS("outline-width", "4px");
+  await fixCharacter.hover();
+  await expect
+    .poll(() => fixCharacter.evaluate((element) => getComputedStyle(element).transform))
+    .not.toBe("none");
+
+  await page.emulateMedia({ colorScheme: "light" });
+  await expect(startOver).toHaveCSS("background-color", "rgb(255, 255, 255)");
+  await expect(fixCharacter).toHaveCSS("background-color", "rgb(244, 185, 66)");
 });
 
 test("keeps the page stationary when a drawing stroke starts", async ({ page }, testInfo) => {
