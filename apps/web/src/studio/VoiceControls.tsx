@@ -336,6 +336,11 @@ export function VoiceControls({
       emit(cancelVoiceRecording(valueRef.current));
       updateOperation("idle");
     }
+    const current = valueRef.current;
+    if (current.status === "ready" && current.playback !== "stopped") {
+      audioRef.current?.pause();
+      emit(setVoicePlayback(current, "stopped"));
+    }
     onContinue();
   };
 

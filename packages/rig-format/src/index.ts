@@ -48,6 +48,7 @@ export interface SkeletonContract {
 export interface FaceControlRegion {
   readonly name: "left-eye" | "mouth" | "right-eye";
   readonly vertexIndices: readonly number[];
+  readonly sourcePixelIndices?: readonly number[];
 }
 
 export interface ModelVersions {
@@ -430,6 +431,7 @@ function validateSkeleton(value: unknown, path: string, issues: ValidationIssue[
 function validateFaceControlRegions(
   value: unknown,
   vertexCount: number,
+  sourcePixelCount: number | null,
   path: string,
   issues: ValidationIssue[],
 ): void {
@@ -480,6 +482,44 @@ function validateFaceControlRegions(
         seenVertices.add(vertexIndex);
       }
     });
+
+    if (region.sourcePixelIndices === undefined) {
+      return;
+    }
+    if (!Array.isArray(region.sourcePixelIndices) || region.sourcePixelIndices.length === 0) {
+      addIssue(
+        issues,
+        `${regionPath}.sourcePixelIndices`,
+        "must be a non-empty array when present",
+      );
+      return;
+    }
+    const seenPixels = new Set<number>();
+    region.sourcePixelIndices.forEach((pixelIndex: unknown, index: number) => {
+      if (
+        typeof pixelIndex !== "number" ||
+        !Number.isInteger(pixelIndex) ||
+        pixelIndex < 0 ||
+        sourcePixelCount === null ||
+        pixelIndex >= sourcePixelCount
+      ) {
+        addIssue(
+          issues,
+          `${regionPath}.sourcePixelIndices[${index}]`,
+          sourcePixelCount === null
+            ? "requires valid original-texture dimensions"
+            : `must be an integer source pixel index in 0..${sourcePixelCount - 1}`,
+        );
+      } else if (seenPixels.has(pixelIndex)) {
+        addIssue(
+          issues,
+          `${regionPath}.sourcePixelIndices[${index}]`,
+          "must be unique within the region",
+        );
+      } else {
+        seenPixels.add(pixelIndex);
+      }
+    });
   });
 }
 
@@ -498,6 +538,7 @@ function validateModelVersions(value: unknown, path: string, issues: ValidationI
 
 export function validateRigArtifact(value: unknown): ValidationResult<RigArtifact> {
   const issues: ValidationIssue[] = [];
+  let sourcePixelCount: number | null = null;
   if (!isRecord(value)) {
     return { success: false, issues: [{ path: "$", message: "must be an object" }] };
   }
@@ -528,6 +569,9 @@ export function validateRigArtifact(value: unknown): ValidationResult<RigArtifac
       "$.artifacts.originalTexture",
       issues,
     );
+    if (originalValid) {
+      sourcePixelCount = originalTexture.width * originalTexture.height;
+    }
     const visualValid = validateArtifactReference(
       visualMask,
       "visual-mask",
@@ -567,6 +611,7 @@ export function validateRigArtifact(value: unknown): ValidationResult<RigArtifac
     validateFaceControlRegions(
       value.faceControlRegions,
       vertexCount,
+      sourcePixelCount,
       "$.faceControlRegions",
       issues,
     );

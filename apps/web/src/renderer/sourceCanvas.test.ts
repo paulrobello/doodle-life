@@ -4,6 +4,7 @@ import {
   applyVisualMask,
   assertSourceOnlyCanvasMatchesRig,
   createSourceOnlyCanvas,
+  partitionFacePixels,
   type SourceOnlyCanvas,
 } from "./sourceCanvas";
 
@@ -37,6 +38,31 @@ describe("source-only canvas", () => {
 
     expect(Array.from(masked.data)).toEqual([10, 20, 30, 128, 40, 50, 60, 128]);
     expect(Array.from(sourceData)).toEqual([10, 20, 30, 255, 40, 50, 60, 128]);
+  });
+
+  it("extracts only declared face pixels from the base texture", () => {
+    const source = {
+      width: 4,
+      height: 1,
+      data: new Uint8ClampedArray([
+        20, 80, 220, 255, 30, 30, 30, 255, 230, 70, 60, 255, 250, 190, 40, 255,
+      ]),
+    };
+
+    const partitioned = partitionFacePixels(source, [
+      { name: "left-eye", vertexIndices: [0], sourcePixelIndices: [0] },
+      { name: "mouth", vertexIndices: [0], sourcePixelIndices: [2] },
+    ]);
+
+    expect(Array.from(partitioned.base.data)).toEqual([
+      20, 80, 220, 0, 30, 30, 30, 255, 230, 70, 60, 0, 250, 190, 40, 255,
+    ]);
+    expect(Array.from(partitioned.layers[0]?.pixels.data ?? [])).toEqual([
+      20, 80, 220, 255, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    ]);
+    expect(Array.from(partitioned.layers[1]?.pixels.data ?? [])).toEqual([
+      0, 0, 0, 0, 0, 0, 0, 0, 230, 70, 60, 255, 0, 0, 0, 0,
+    ]);
   });
 
   it("zeroes invisible output without accepting a support mask", () => {

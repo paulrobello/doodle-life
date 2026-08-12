@@ -155,7 +155,7 @@ test("toggles an animated skeleton debug overlay without changing the default re
 
   await showOverlay.click();
   await expect(stage).toHaveAttribute("data-skeleton-overlay", "visible");
-  await expect(page.getByText(/skeleton debug overlay/i)).toBeVisible();
+  await expect(page.locator(".reveal-studio .renderer-badge")).toHaveCount(0);
   await expect
     .poll(() => canvas.evaluate((element: HTMLCanvasElement) => element.toDataURL("image/png")))
     .not.toBe(sourceOnlyFrame);

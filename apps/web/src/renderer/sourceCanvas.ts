@@ -1,8 +1,13 @@
-import { createSourceOnlyRenderBinding, type RigArtifact } from "@doodle-life/rig-format";
+import {
+  createSourceOnlyRenderBinding,
+  type FaceControlRegion,
+  type RigArtifact,
+} from "@doodle-life/rig-format";
 import {
   assertValidPixels,
   type CanonicalArtwork,
   canonicalizePixels,
+  readCanvasPixels,
   type RgbaPixels,
   writePixelsToCanvas,
 } from "../artwork/core";
@@ -22,6 +27,81 @@ interface SourceOnlyCanvasProvenance {
 }
 
 const SOURCE_ONLY_CANVAS_PROVENANCE = new WeakMap<HTMLCanvasElement, SourceOnlyCanvasProvenance>();
+
+export interface FacePixelLayer {
+  readonly name: FaceControlRegion["name"];
+  readonly pixels: RgbaPixels;
+}
+
+export interface FacePixelPartition {
+  readonly base: RgbaPixels;
+  readonly layers: readonly FacePixelLayer[];
+}
+
+export interface FaceTextureCanvases {
+  readonly base: HTMLCanvasElement;
+  readonly layers: readonly {
+    readonly name: FaceControlRegion["name"];
+    readonly canvas: HTMLCanvasElement;
+  }[];
+}
+
+export function partitionFacePixels(
+  source: RgbaPixels,
+  regions: readonly FaceControlRegion[],
+): FacePixelPartition {
+  assertValidPixels(source);
+  const base = new Uint8ClampedArray(source.data);
+  const claimed = new Set<number>();
+  const layers: FacePixelLayer[] = [];
+
+  for (const region of regions) {
+    const layer = new Uint8ClampedArray(source.data.length);
+    let copied = 0;
+    for (const pixelIndex of region.sourcePixelIndices ?? []) {
+      if (
+        !Number.isInteger(pixelIndex) ||
+        pixelIndex < 0 ||
+        pixelIndex >= source.width * source.height ||
+        claimed.has(pixelIndex)
+      ) {
+        continue;
+      }
+      claimed.add(pixelIndex);
+      const dataIndex = pixelIndex * 4;
+      layer.set(source.data.subarray(dataIndex, dataIndex + 4), dataIndex);
+      base[dataIndex + 3] = 0;
+      copied += 1;
+    }
+    if (copied > 0) {
+      layers.push({
+        name: region.name,
+        pixels: { width: source.width, height: source.height, data: layer },
+      });
+    }
+  }
+
+  return {
+    base: { width: source.width, height: source.height, data: base },
+    layers,
+  };
+}
+
+export function createFaceTextureCanvases(
+  sourceCanvas: SourceOnlyCanvas,
+  regions: readonly FaceControlRegion[],
+  canvasFactory: SourceCanvasFactory = createBrowserCanvas,
+): FaceTextureCanvases {
+  const partition = partitionFacePixels(readCanvasPixels(sourceCanvas), regions);
+  const base = canvasFactory();
+  writePixelsToCanvas(base, partition.base);
+  const layers = partition.layers.map((layer) => {
+    const canvas = canvasFactory();
+    writePixelsToCanvas(canvas, layer.pixels);
+    return { name: layer.name, canvas };
+  });
+  return { base, layers };
+}
 
 /**
  * Applies the visible cutout to an owned copy of the accepted artwork. RGB

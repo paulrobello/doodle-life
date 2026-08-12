@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 
 import { type CanonicalArtwork, type LocalArtworkAnalysis, writePixelsToCanvas } from "../artwork";
 import { CorrectionPanel, type CorrectionState, isCorrectionStateDirty } from "../components";
-import type { VoiceSessionState } from "../local/voice";
+import { setVoicePlayback, type VoiceSessionState } from "../local/voice";
 import { PuppetStage } from "../renderer/PuppetStage";
 import { createSourceOnlyCanvas } from "../renderer/sourceCanvas";
 import type { StageDiagnostics } from "../renderer/stageModel";
@@ -80,15 +80,85 @@ export function RevealStudio(props: RevealStudioProps) {
   const [showSkeletonDebug, setShowSkeletonDebug] = useState(false);
   const [showVoiceWorkspace, setShowVoiceWorkspace] = useState(false);
   const [voiceExpression, setVoiceExpression] = useState<VoiceExpression>("rest");
+  const [voicePlaybackError, setVoicePlaybackError] = useState<string | null>(null);
+  const mainVoiceAudioRef = useRef<HTMLAudioElement | null>(null);
+  const voiceRef = useRef(props.voice);
+  const onVoiceChangeRef = useRef(props.onVoiceChange);
+  voiceRef.current = props.voice;
+  onVoiceChangeRef.current = props.onVoiceChange;
   const sourceCanvas = useMemo(
     () => createSourceOnlyCanvas(props.artwork, props.analysis.visualMask),
     [props.analysis.visualMask, props.artwork],
   );
+  const recordingBlob = props.voice.status === "ready" ? props.voice.recording.blob : null;
+
+  useEffect(() => {
+    if (recordingBlob === null) {
+      mainVoiceAudioRef.current = null;
+      return;
+    }
+
+    const sourceUrl = URL.createObjectURL(recordingBlob);
+    const audio = new Audio(sourceUrl);
+    audio.onended = () => {
+      const current = voiceRef.current;
+      if (current.status === "ready") {
+        onVoiceChangeRef.current(setVoicePlayback(current, "stopped"));
+      }
+    };
+    mainVoiceAudioRef.current = audio;
+
+    return () => {
+      audio.onended = null;
+      audio.pause();
+      if (mainVoiceAudioRef.current === audio) {
+        mainVoiceAudioRef.current = null;
+      }
+      URL.revokeObjectURL(sourceUrl);
+    };
+  }, [recordingBlob]);
+
   useEffect(() => {
     if (showVoiceWorkspace) {
       window.scrollTo({ top: 0, left: 0 });
     }
   }, [showVoiceWorkspace]);
+
+  const toggleMainVoicePlayback = async (): Promise<void> => {
+    const current = voiceRef.current;
+    const audio = mainVoiceAudioRef.current;
+    if (current.status !== "ready" || audio === null) {
+      return;
+    }
+
+    setVoicePlaybackError(null);
+    if (current.playback === "playing") {
+      audio.pause();
+      props.onVoiceChange(setVoicePlayback(current, "paused"));
+      return;
+    }
+
+    if (current.playback === "stopped") {
+      audio.currentTime = 0;
+    }
+    try {
+      await audio.play();
+      props.onVoiceChange(setVoicePlayback(current, "playing"));
+    } catch (error) {
+      setVoicePlaybackError(error instanceof Error ? error.message : "Voice playback failed");
+    }
+  };
+
+  const openVoiceWorkspace = (): void => {
+    const current = voiceRef.current;
+    mainVoiceAudioRef.current?.pause();
+    if (current.status === "ready" && current.playback !== "stopped") {
+      props.onVoiceChange(setVoicePlayback(current, "stopped"));
+    }
+    setVoicePlaybackError(null);
+    setShowVoiceWorkspace(true);
+  };
+
   if (props.confirmationRequired) {
     return (
       <CharacterConfirmation
@@ -196,6 +266,7 @@ export function RevealStudio(props: RevealStudioProps) {
             layerOverrides={props.corrections.armLayering}
             voiceLevel={voiceLevel}
             showSkeletonDebug={showSkeletonDebug}
+            showRendererBadge={false}
             onCanvasReady={props.onCanvasReady}
             onDiagnostics={props.onDiagnostics}
           />
@@ -210,7 +281,11 @@ export function RevealStudio(props: RevealStudioProps) {
             onShowSkeletonDebugChange={setShowSkeletonDebug}
           />
 
-          <div className="voice-launcher studio-card">
+          <div
+            className={`voice-launcher studio-card${
+              props.voice.status === "ready" ? " voice-launcher--ready" : ""
+            }`}
+          >
             <div className="voice-launcher__copy">
               <span className="voice-launcher__icon" aria-hidden="true">
                 ●
@@ -225,9 +300,25 @@ export function RevealStudio(props: RevealStudioProps) {
                 </p>
               </div>
             </div>
-            <button type="button" onClick={() => setShowVoiceWorkspace(true)}>
-              {props.voice.status === "ready" ? "Edit voice take" : "Open voice step"}
-            </button>
+            {props.voice.status === "ready" ? (
+              <div className="voice-launcher__actions">
+                <button type="button" onClick={toggleMainVoicePlayback}>
+                  {props.voice.playback === "playing" ? "Pause voice" : "Play voice"}
+                </button>
+                <button type="button" onClick={openVoiceWorkspace}>
+                  Edit voice take
+                </button>
+              </div>
+            ) : (
+              <button type="button" onClick={openVoiceWorkspace}>
+                Open voice step
+              </button>
+            )}
+            {voicePlaybackError === null ? null : (
+              <p className="voice-launcher__error" role="alert">
+                {voicePlaybackError}
+              </p>
+            )}
           </div>
 
           <div className="project-actions studio-card">

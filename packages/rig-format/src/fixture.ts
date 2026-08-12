@@ -125,7 +125,16 @@ export const HAND_AUTHORED_FIXTURE_RIG = deepFreezeContract({
     ],
     enabledFlags: [true, true, true, true, true, true, true, true, true, true, true],
   },
-  faceControlRegions: [{ name: "mouth", vertexIndices: [0, 1, 2, 3] }],
+  faceControlRegions: [
+    {
+      name: "mouth",
+      vertexIndices: [0, 1, 2, 3],
+      sourcePixelIndices: [
+        1307, 1308, 1309, 1315, 1316, 1317, 1372, 1373, 1374, 1375, 1376, 1377, 1378, 1379, 1380,
+        1438, 1439, 1440, 1441, 1442, 1504,
+      ],
+    },
+  ],
   models: {
     detectorVersion: null,
     segmentationVersion: null,

@@ -330,6 +330,7 @@ describe("VoiceControls", () => {
 
     await act(async () => button(view, "Continue").click());
     expect(onContinue).toHaveBeenCalledTimes(1);
+    expect(current.playback).toBe("stopped");
 
     await act(async () => {
       button(view, "Record again").click();

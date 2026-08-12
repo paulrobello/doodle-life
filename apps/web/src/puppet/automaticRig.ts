@@ -1019,6 +1019,7 @@ function findExistingFaceRegions(
       ] as const);
   const headColor = medianColor(headPixels, artwork.data);
   const candidates: Array<{ readonly index: number; readonly x: number; readonly y: number }> = [];
+  const claimedFeaturePixels = new Set<number>();
   for (let index = 0; index < mesh.restPositions.length; index += 2) {
     const x = mesh.restPositions[index];
     const y = mesh.restPositions[index + 1];
@@ -1029,7 +1030,7 @@ function findExistingFaceRegions(
   }
 
   return targets.flatMap((target): readonly FaceControlRegion[] => {
-    const featurePixels = collectVisiblePixels(
+    const candidatePixels = collectVisiblePixels(
       artwork,
       analysis,
       faceBounds,
@@ -1050,9 +1051,21 @@ function findExistingFaceRegions(
         ) >= 36
       );
     });
+    const expectedX =
+      faceBounds.x + ((target.minimumX + target.maximumX) / 2) * (faceBounds.width - 1);
+    const expectedY =
+      faceBounds.y + ((target.minimumY + target.maximumY) / 2) * (faceBounds.height - 1);
+    const featurePixels = (
+      sparseLineArtwork
+        ? nearestConnectedPixels(candidatePixels, artwork.width, expectedX, expectedY)
+        : candidatePixels
+    ).filter((pixelIndex) => !claimedFeaturePixels.has(pixelIndex));
     if (featurePixels.length === 0) {
       return [];
     }
+    featurePixels.forEach((pixelIndex) => {
+      claimedFeaturePixels.add(pixelIndex);
+    });
     const targetX =
       featurePixels.reduce((total, pixelIndex) => total + (pixelIndex % artwork.width), 0) /
       featurePixels.length;
@@ -1069,8 +1082,72 @@ function findExistingFaceRegions(
       })
       .slice(0, 4)
       .map((candidate) => candidate.index);
-    return nearest.length === 0 ? [] : [{ name: target.name, vertexIndices: nearest }];
+    return nearest.length === 0
+      ? []
+      : [{ name: target.name, vertexIndices: nearest, sourcePixelIndices: featurePixels }];
   });
+}
+
+function nearestConnectedPixels(
+  pixelIndices: readonly number[],
+  sourceWidth: number,
+  expectedX: number,
+  expectedY: number,
+): readonly number[] {
+  if (pixelIndices.length === 0) {
+    return [];
+  }
+  const remaining = new Set(pixelIndices);
+  const components: number[][] = [];
+  for (const start of pixelIndices) {
+    if (!remaining.delete(start)) {
+      continue;
+    }
+    const component = [start];
+    const pending = [start];
+    while (pending.length > 0) {
+      const current = pending.pop();
+      if (current === undefined) {
+        break;
+      }
+      const x = current % sourceWidth;
+      const y = Math.floor(current / sourceWidth);
+      for (let offsetY = -1; offsetY <= 1; offsetY += 1) {
+        for (let offsetX = -1; offsetX <= 1; offsetX += 1) {
+          if (offsetX === 0 && offsetY === 0) {
+            continue;
+          }
+          const neighborX = x + offsetX;
+          const neighbor = (y + offsetY) * sourceWidth + neighborX;
+          if (neighborX < 0 || neighborX >= sourceWidth || !remaining.delete(neighbor)) {
+            continue;
+          }
+          component.push(neighbor);
+          pending.push(neighbor);
+        }
+      }
+    }
+    components.push(component);
+  }
+
+  const normalization = Math.max(1, Math.sqrt(pixelIndices.length));
+  return (
+    components.sort((left, right) => {
+      const score = (component: readonly number[]): number => {
+        const centerX =
+          component.reduce((sum, pixelIndex) => sum + (pixelIndex % sourceWidth), 0) /
+          component.length;
+        const centerY =
+          component.reduce((sum, pixelIndex) => sum + Math.floor(pixelIndex / sourceWidth), 0) /
+          component.length;
+        return (
+          Math.hypot(centerX - expectedX, centerY - expectedY) / normalization +
+          Math.sqrt(component.length) / normalization / 4
+        );
+      };
+      return score(left) - score(right) || (left[0] ?? 0) - (right[0] ?? 0);
+    })[0] ?? []
+  );
 }
 
 function collectVisiblePixels(

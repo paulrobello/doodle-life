@@ -35,3 +35,14 @@ Original prompt: it got worse, how is this passing your tests? another reference
 - Full headed Chrome passes: 48 browser paths, with 42 intentional device skips.
 - `make checkall` passes with exit code 0: format, lint, type-check, 120 unit tests, production build, and the same 48 browser paths with 42 intentional skips.
 - The Playwright server command now honors its configured port, so isolated worktree gates no longer target the canonical 4221 server accidentally.
+
+## Face locality and studio audio
+
+- Reproduced the face-locality gap in code: eye and mouth labels selected mesh vertices, but every source pixel attached to adjacent triangles moved with them.
+- Added red acceptance for source-pixel face layers, exact automatic feature-pixel ownership, mouth-only Talk rendering, and main-studio play/pause/replay controls.
+- Automatic face regions now retain the selected source pixel indices, and the renderer partitions those pixels into independent source-only layers before deforming them.
+- Blink and Talk now animate transparent layers containing only the selected original eye or mouth pixels; neighboring face, hair, and outline pixels remain on the undeformed base texture.
+- The main studio plays, pauses, and replays the saved local voice take, and its technical PixiJS/source-pixel badge is no longer shown.
+- Focused source-canvas, rig, renderer, voice, and rig-format tests pass (60/60).
+- Headed Chrome passes the full responsive suite: 42 browser paths with 30 intentional device skips. The exact Blink and Talk checks compare changed source-color coordinates and the main Talk screenshot was inspected directly.
+- `make checkall` passes with exit code 0: format, lint, type-check, 122 unit tests, production build, and 49 browser paths with 44 intentional device skips. The gate used isolated port 4222 because the supervised main dev server owns canonical port 4221.

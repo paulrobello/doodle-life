@@ -10,7 +10,11 @@ import {
   Texture,
 } from "pixi.js";
 import { useEffect, useId, useRef, useState } from "react";
-import { assertSourceOnlyCanvasMatchesRig, type SourceOnlyCanvas } from "./sourceCanvas";
+import {
+  assertSourceOnlyCanvasMatchesRig,
+  createFaceTextureCanvases,
+  type SourceOnlyCanvas,
+} from "./sourceCanvas";
 import {
   applyBlinkDeformation,
   applyVoiceDeformation,
@@ -48,6 +52,7 @@ export interface PuppetStageProps {
   readonly layerOverrides: StageLayerOverrides;
   readonly voiceLevel?: number;
   readonly showSkeletonDebug?: boolean;
+  readonly showRendererBadge?: boolean;
   readonly onCanvasReady?: (canvas: HTMLCanvasElement | null) => void;
   readonly onDiagnostics?: (diagnostics: StageDiagnostics) => void;
 }
@@ -63,10 +68,15 @@ interface Runtime {
   readonly app: Application;
   readonly puppet: Container;
   readonly meshes: ReadonlyMap<string, MeshSimple>;
+  readonly faceMeshes: readonly {
+    readonly name: "left-eye" | "mouth" | "right-eye";
+    readonly mesh: MeshSimple;
+  }[];
   readonly caption: Text;
   readonly shape: Graphics;
   readonly skeletonDebug: Graphics;
   texture: Texture;
+  readonly faceTextures: readonly Texture[];
   backdrop: BackdropAsset | null;
   playbackClock: ReturnType<typeof createPlaybackClock>;
   readonly blinkStartedAtMs: number;
@@ -181,7 +191,11 @@ export function PuppetStage(props: PuppetStageProps) {
         return;
       }
 
-      const texture = Texture.from(props.sourceCanvas, true);
+      const faceCanvases = createFaceTextureCanvases(
+        props.sourceCanvas,
+        props.rig.faceControlRegions ?? [],
+      );
+      const texture = Texture.from(faceCanvases.base, true);
       const puppet = new Container({ sortableChildren: true });
       const meshes = new Map<string, MeshSimple>();
       for (const group of groupRigTriangles(props.rig)) {
@@ -197,6 +211,22 @@ export function PuppetStage(props: PuppetStageProps) {
         meshes.set(group.name, mesh);
         puppet.addChild(mesh);
       }
+      const faceTextures: Texture[] = [];
+      const faceMeshes = faceCanvases.layers.map((layer) => {
+        const faceTexture = Texture.from(layer.canvas, true);
+        faceTextures.push(faceTexture);
+        const mesh = new MeshSimple({
+          texture: faceTexture,
+          vertices: new Float32Array(props.rig.mesh.restPositions),
+          uvs: new Float32Array(props.rig.mesh.textureUVs),
+          indices: new Uint32Array(props.rig.mesh.triangleIndices),
+          topology: "triangle-list",
+        });
+        mesh.label = `face-${layer.name}`;
+        mesh.autoUpdate = true;
+        puppet.addChild(mesh);
+        return { name: layer.name, mesh };
+      });
 
       const shape = new Graphics();
       shape.label = "scene-shape";
@@ -233,10 +263,12 @@ export function PuppetStage(props: PuppetStageProps) {
         app: nextApp,
         puppet,
         meshes,
+        faceMeshes,
         caption,
         shape,
         skeletonDebug,
         texture,
+        faceTextures,
         backdrop: null,
         playbackClock: createPlaybackClock(initialClip.id),
         blinkStartedAtMs: performance.now(),
@@ -292,17 +324,24 @@ export function PuppetStage(props: PuppetStageProps) {
         }
         const blink = applyBlinkDeformation(
           latest.rig,
-          voice.vertexPositions,
+          sample.vertexPositions,
           sampleBlinkLevel(runtime.blinkCycle, blinkTimeMs),
         );
         for (const [group, mesh] of runtime.meshes) {
-          mesh.vertices = new Float32Array(blink.vertexPositions);
+          mesh.vertices = new Float32Array(sample.vertexPositions);
           mesh.zIndex = resolveBodyGroupDepth(latest.clip, group, latest.layerOverrides);
+        }
+        for (const faceMesh of runtime.faceMeshes) {
+          faceMesh.mesh.vertices = new Float32Array(
+            faceMesh.name === "mouth" ? voice.vertexPositions : blink.vertexPositions,
+          );
+          faceMesh.mesh.zIndex =
+            resolveBodyGroupDepth(latest.clip, "head", latest.layerOverrides) + 0.5;
         }
         drawSkeletonDebug(
           runtime.skeletonDebug,
           latest.rig,
-          resolveSkeletonJointPositions(skeletonBindings, voice.vertexPositions),
+          resolveSkeletonJointPositions(skeletonBindings, sample.vertexPositions),
           latest.showSkeletonDebug ?? false,
         );
 
@@ -388,6 +427,9 @@ export function PuppetStage(props: PuppetStageProps) {
           runtime.backdrop = null;
         }
         runtime.texture.destroy(false);
+        runtime.faceTextures.forEach((texture) => {
+          texture.destroy(false);
+        });
         runtime.app.destroy(true, true);
         runtimeRef.current = null;
       } else if (initialized) {
@@ -464,10 +506,12 @@ export function PuppetStage(props: PuppetStageProps) {
       <span className="sr-only" id={captionDescriptionId}>
         {props.caption.trim().length === 0 ? "" : `Scene caption: ${props.caption}`}
       </span>
-      <p className="renderer-badge" aria-live="polite">
-        <span aria-hidden="true">◆</span> {rendererName} · source pixels only
-        {props.showSkeletonDebug ? " · skeleton debug overlay" : ""}
-      </p>
+      {props.showRendererBadge === false ? null : (
+        <p className="renderer-badge" aria-live="polite">
+          <span aria-hidden="true">◆</span> {rendererName} · source pixels only
+          {props.showSkeletonDebug ? " · skeleton debug overlay" : ""}
+        </p>
+      )}
       {backdropError === undefined ? null : (
         <p className="renderer-error" role="alert">
           {backdropError}

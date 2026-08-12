@@ -13,6 +13,7 @@ import {
 import {
   type CorrectionJoint,
   type CorrectionState,
+  type FacePaintStroke,
   isCorrectionStateDirty,
   type NormalizedRect,
   type VisualMaskEdit,
@@ -188,12 +189,86 @@ function correctedFaceRegions(
   for (const [key, rect] of Object.entries(corrections.faceRegions) as Array<
     [keyof typeof FACE_REGION_NAMES, NormalizedRect]
   >) {
+    const regionName = FACE_REGION_NAMES[key];
+    const strokes = corrections.facePaintStrokes.filter((stroke) => stroke.region === key);
     regions.set(FACE_REGION_NAMES[key], {
-      name: FACE_REGION_NAMES[key],
+      name: regionName,
       vertexIndices: verticesInsideRect(rig, artwork, rect),
+      sourcePixelIndices:
+        strokes.length === 0
+          ? sourcePixelsInsideRect(artwork, rect)
+          : sourcePixelsInsideStrokes(artwork, strokes),
     });
   }
   return regions.size === 0 ? undefined : [...regions.values()];
+}
+
+function sourcePixelsInsideRect(
+  artwork: Pick<CanonicalArtwork, "width" | "height">,
+  rect: NormalizedRect,
+): readonly number[] {
+  const minimumX = Math.max(0, Math.floor(rect.x * artwork.width));
+  const maximumX = Math.min(artwork.width - 1, Math.ceil((rect.x + rect.width) * artwork.width));
+  const minimumY = Math.max(0, Math.floor(rect.y * artwork.height));
+  const maximumY = Math.min(artwork.height - 1, Math.ceil((rect.y + rect.height) * artwork.height));
+  const indices: number[] = [];
+  for (let y = minimumY; y <= maximumY; y += 1) {
+    for (let x = minimumX; x <= maximumX; x += 1) {
+      indices.push(y * artwork.width + x);
+    }
+  }
+  return indices;
+}
+
+function sourcePixelsInsideStrokes(
+  artwork: Pick<CanonicalArtwork, "width" | "height">,
+  strokes: readonly FacePaintStroke[],
+): readonly number[] {
+  const indices = new Set<number>();
+  for (const stroke of strokes) {
+    const radius = Math.max(1, stroke.radius * Math.min(artwork.width, artwork.height));
+    for (let pointIndex = 0; pointIndex < stroke.points.length; pointIndex += 1) {
+      const start = stroke.points[Math.max(0, pointIndex - 1)];
+      const end = stroke.points[pointIndex];
+      if (start === undefined || end === undefined) {
+        continue;
+      }
+      const startX = start.x * artwork.width;
+      const startY = start.y * artwork.height;
+      const endX = end.x * artwork.width;
+      const endY = end.y * artwork.height;
+      const minimumX = Math.max(0, Math.floor(Math.min(startX, endX) - radius));
+      const maximumX = Math.min(artwork.width - 1, Math.ceil(Math.max(startX, endX) + radius));
+      const minimumY = Math.max(0, Math.floor(Math.min(startY, endY) - radius));
+      const maximumY = Math.min(artwork.height - 1, Math.ceil(Math.max(startY, endY) + radius));
+      for (let y = minimumY; y <= maximumY; y += 1) {
+        for (let x = minimumX; x <= maximumX; x += 1) {
+          if (distanceToSegment(x, y, startX, startY, endX, endY) <= radius) {
+            indices.add(y * artwork.width + x);
+          }
+        }
+      }
+    }
+  }
+  return [...indices].sort((left, right) => left - right);
+}
+
+function distanceToSegment(
+  x: number,
+  y: number,
+  startX: number,
+  startY: number,
+  endX: number,
+  endY: number,
+): number {
+  const deltaX = endX - startX;
+  const deltaY = endY - startY;
+  const lengthSquared = deltaX * deltaX + deltaY * deltaY;
+  const progress =
+    lengthSquared === 0
+      ? 0
+      : Math.max(0, Math.min(1, ((x - startX) * deltaX + (y - startY) * deltaY) / lengthSquared));
+  return Math.hypot(x - (startX + deltaX * progress), y - (startY + deltaY * progress));
 }
 
 function verticesInsideRect(

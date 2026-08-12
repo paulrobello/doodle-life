@@ -1305,6 +1305,10 @@ h1 em {
   gap: 20px;
 }
 
+.voice-launcher--ready {
+  flex-wrap: wrap;
+}
+
 .voice-launcher__copy {
   display: flex;
   align-items: center;
@@ -1333,9 +1337,15 @@ h1 em {
   border-radius: 50%;
 }
 
-.voice-launcher > button {
-  min-height: 48px;
+.voice-launcher__actions {
+  display: flex;
   flex: 0 0 auto;
+  gap: 10px;
+}
+
+.voice-launcher > button,
+.voice-launcher__actions > button {
+  min-height: 48px;
   padding: 10px 16px;
   color: var(--accent-ink);
   font-weight: 800;
@@ -1344,6 +1354,17 @@ h1 em {
   border-radius: 13px 17px 12px 15px;
   box-shadow: 3px 3px 0 var(--accent-ink);
   cursor: pointer;
+}
+
+.voice-launcher__actions > button + button {
+  background: var(--control);
+}
+
+.voice-launcher__error {
+  width: 100%;
+  margin: 0;
+  color: var(--danger-ink);
+  font-weight: 700;
 }
 
 .voice-workspace {
@@ -1982,8 +2003,14 @@ h1 em {
     flex-direction: column;
   }
 
-  .voice-launcher > button {
+  .voice-launcher > button,
+  .voice-launcher__actions,
+  .voice-launcher__actions > button {
     width: 100%;
+  }
+
+  .voice-launcher__actions {
+    flex-direction: column;
   }
 
   .voice-workspace__artwork {

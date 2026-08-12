@@ -94,6 +94,26 @@ async function completeCharacterConfirmation(page: Page): Promise<void> {
   await expect(confirmation).toHaveCount(0);
 }
 
+async function installAudibleTestMicrophone(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator.mediaDevices, "getUserMedia", {
+      configurable: true,
+      value: async () => {
+        const context = new AudioContext();
+        const oscillator = context.createOscillator();
+        const gain = context.createGain();
+        const destination = context.createMediaStreamDestination();
+        oscillator.frequency.value = 440;
+        gain.gain.value = 0.35;
+        oscillator.connect(gain);
+        gain.connect(destination);
+        oscillator.start();
+        return destination.stream;
+      },
+    });
+  });
+}
+
 async function openFixture(page: Page): Promise<void> {
   await page.goto(FIXTURE_PATH);
   await expect(page.getByRole("heading", { name: "Meet Fixture Friend" })).toBeVisible();
@@ -102,7 +122,40 @@ async function openFixture(page: Page): Promise<void> {
       name: "Animated character rendered only from the accepted source artwork",
     }),
   ).toBeVisible();
-  await expect(page.getByText(/PixiJS 8 \/ webgl · source pixels only/i)).toBeVisible();
+  await expect(page.locator(".reveal-studio .renderer-badge")).toHaveCount(0);
+}
+
+async function readFeaturePixels(
+  page: Page,
+  feature: "eyes" | "mouth" | "hair" | "outline",
+): Promise<readonly string[]> {
+  return page.locator(".puppet-canvas").evaluate((canvas, target) => {
+    const snapshot = document.createElement("canvas");
+    snapshot.width = canvas.width;
+    snapshot.height = canvas.height;
+    const context = snapshot.getContext("2d");
+    if (context === null) {
+      throw new Error("Face acceptance requires a 2D canvas snapshot.");
+    }
+    context.drawImage(canvas, 0, 0);
+    const pixels = context.getImageData(0, 0, canvas.width, canvas.height).data;
+    const matches: string[] = [];
+    for (let pixelIndex = 0; pixelIndex < pixels.length; pixelIndex += 4) {
+      const red = pixels[pixelIndex] ?? 0;
+      const green = pixels[pixelIndex + 1] ?? 0;
+      const blue = pixels[pixelIndex + 2] ?? 0;
+      const isTarget =
+        (target === "eyes" && blue > 120 && blue > red + 40 && blue > green + 20) ||
+        (target === "mouth" && red > 150 && red > green + 60 && Math.abs(green - blue) < 70) ||
+        (target === "hair" && red > 170 && green > 120 && red > green + 30 && green > blue + 50) ||
+        (target === "outline" && red < 110 && green < 110 && blue < 120);
+      if (isTarget) {
+        const coordinate = pixelIndex / 4;
+        matches.push(`${coordinate % canvas.width},${Math.floor(coordinate / canvas.width)}`);
+      }
+    }
+    return matches;
+  }, feature);
 }
 
 async function browserGeneratedPng(page: Page): Promise<Buffer> {
@@ -707,57 +760,22 @@ test("blinks configured eyes at seeded intervals while motion is paused", async 
     await expect.poll(async () => (await readRenderer()).blinkLevel).toBe(expectedLevel);
   };
 
-  const readFeaturePixels = async (
-    feature: "eyes" | "mouth" | "hair" | "outline",
-  ): Promise<readonly string[]> =>
-    page.locator(".puppet-canvas").evaluate((canvas, target) => {
-      const snapshot = document.createElement("canvas");
-      snapshot.width = canvas.width;
-      snapshot.height = canvas.height;
-      const context = snapshot.getContext("2d");
-      if (context === null) {
-        throw new Error("Blink acceptance requires a 2D canvas snapshot.");
-      }
-      context.drawImage(canvas, 0, 0);
-      const pixels = context.getImageData(0, 0, canvas.width, canvas.height).data;
-      const matches: string[] = [];
-      for (let pixelIndex = 0; pixelIndex < pixels.length; pixelIndex += 4) {
-        const red = pixels[pixelIndex] ?? 0;
-        const green = pixels[pixelIndex + 1] ?? 0;
-        const blue = pixels[pixelIndex + 2] ?? 0;
-        const isTarget =
-          (target === "eyes" && blue > 120 && blue > red + 40 && blue > green + 20) ||
-          (target === "mouth" && red > 150 && red > green + 60 && Math.abs(green - blue) < 70) ||
-          (target === "hair" &&
-            red > 170 &&
-            green > 120 &&
-            red > green + 30 &&
-            green > blue + 50) ||
-          (target === "outline" && red < 110 && green < 110 && blue < 120);
-        if (isTarget) {
-          const coordinate = pixelIndex / 4;
-          matches.push(`${coordinate % canvas.width},${Math.floor(coordinate / canvas.width)}`);
-        }
-      }
-      return matches;
-    }, feature);
-
   const peakBlinkTimeMs = firstBlinkStartMs + 80;
   const matchingOpenMotionTimeMs = peakBlinkTimeMs % 1600;
   await setDeterministicTime(matchingOpenMotionTimeMs, 0);
   const stage = page.locator(".puppet-stage-frame");
-  const openEyes = await readFeaturePixels("eyes");
-  const openMouth = await readFeaturePixels("mouth");
-  const openHair = await readFeaturePixels("hair");
-  const openOutline = await readFeaturePixels("outline");
+  const openEyes = await readFeaturePixels(page, "eyes");
+  const openMouth = await readFeaturePixels(page, "mouth");
+  const openHair = await readFeaturePixels(page, "hair");
+  const openOutline = await readFeaturePixels(page, "outline");
   const openFrame = await stage.screenshot({
     path: testInfo.outputPath("configured-face-open.png"),
   });
   await setDeterministicTime(peakBlinkTimeMs, 1);
-  const closedEyes = await readFeaturePixels("eyes");
-  const closedMouth = await readFeaturePixels("mouth");
-  const closedHair = await readFeaturePixels("hair");
-  const closedOutline = await readFeaturePixels("outline");
+  const closedEyes = await readFeaturePixels(page, "eyes");
+  const closedMouth = await readFeaturePixels(page, "mouth");
+  const closedHair = await readFeaturePixels(page, "hair");
+  const closedOutline = await readFeaturePixels(page, "outline");
   const blinkFrame = await stage.screenshot({
     path: testInfo.outputPath("configured-face-blink.png"),
   });
@@ -1132,6 +1150,12 @@ test("records the real microphone stream and drives local voice performance", as
   await expect(page.getByText("Voice take ready")).toBeVisible();
   await expect(page.locator(".voice-waveform__bar")).toHaveCount(32);
   await page.getByRole("button", { name: "Continue", exact: true }).click();
+  await page.getByRole("button", { name: "Play voice", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Pause voice", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Pause voice", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Play voice", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Play voice", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Pause voice", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Save in this browser" }).click();
   await expect(page.getByText("Saved “Fixture Friend” in this browser.")).toBeVisible();
   await page.getByRole("button", { name: "Edit voice take" }).click();
@@ -1153,6 +1177,50 @@ test("records the real microphone stream and drives local voice performance", as
   await savedProject.getByRole("button", { name: "Open" }).click();
   await page.getByRole("button", { name: "Open voice step" }).click();
   await expect(page.getByText("Microphone is off")).toBeVisible();
+});
+
+test("moves only mouth pixels while the main studio plays the recorded voice", async ({
+  page,
+}, testInfo) => {
+  requireDesktop(testInfo);
+  await installAudibleTestMicrophone(page);
+  await page.goto("/?deterministic=1&time=0");
+  await page.getByLabel(/upload a photo/i).setInputFiles({
+    name: "talk-doodle.png",
+    mimeType: "image/png",
+    buffer: await browserGeneratedAsymmetricHollowPng(page),
+  });
+  await completeCharacterConfirmation(page);
+  await page.getByRole("button", { name: "Pause animation" }).click();
+
+  const restingEyes = await readFeaturePixels(page, "eyes");
+  const restingMouth = await readFeaturePixels(page, "mouth");
+  const restingHair = await readFeaturePixels(page, "hair");
+  const restingOutline = await readFeaturePixels(page, "outline");
+
+  await page.getByRole("button", { name: "Open voice step" }).click();
+  await page.getByRole("button", { name: "Record voice" }).click();
+  const stop = page.getByRole("button", { name: "Stop recording" });
+  await expect(stop).toBeVisible();
+  await page.waitForTimeout(400);
+  await stop.click();
+  await expect(page.getByText("Voice take ready")).toBeVisible();
+  await expect(page.locator(".voice-waveform")).not.toHaveAttribute(
+    "aria-label",
+    /peak 0 percent/u,
+  );
+  await page.getByRole("button", { name: "Continue", exact: true }).click();
+
+  const playVoice = page.getByRole("button", { name: "Play voice", exact: true });
+  await expect(playVoice).toBeVisible();
+  await playVoice.click();
+  await expect(page.getByRole("button", { name: "Pause voice", exact: true })).toBeVisible();
+
+  expect(await readFeaturePixels(page, "mouth")).not.toEqual(restingMouth);
+  expect(await readFeaturePixels(page, "eyes")).toEqual(restingEyes);
+  expect(await readFeaturePixels(page, "hair")).toEqual(restingHair);
+  expect(await readFeaturePixels(page, "outline")).toEqual(restingOutline);
+  await page.screenshot({ path: testInfo.outputPath("main-studio-talking.png"), fullPage: true });
 });
 
 test("fits the focused voice step to each device in light and dark mode", async ({ page }) => {

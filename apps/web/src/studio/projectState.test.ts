@@ -60,9 +60,9 @@ describe("accepted project corrections", () => {
     expect(accepted.rig.skeleton.restPositions.slice(headIndex * 2, headIndex * 2 + 2)).toEqual([
       3.2, 2,
     ]);
-    expect(
-      accepted.rig.faceControlRegions?.find((region) => region.name === "mouth"),
-    ).toBeDefined();
+    const mouth = accepted.rig.faceControlRegions?.find((region) => region.name === "mouth");
+    expect(mouth).toBeDefined();
+    expect(mouth?.sourcePixelIndices?.length ?? 0).toBeGreaterThan(0);
     expect(correctionJointsFromRig(accepted.rig, source)).toHaveLength(15);
   });
 

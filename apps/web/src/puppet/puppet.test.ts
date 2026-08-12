@@ -71,11 +71,15 @@ describe("automatic puppet rig", () => {
 
     for (const region of first.faceControlRegions ?? []) {
       expect(region.vertexIndices).toHaveLength(4);
+      expect(region.sourcePixelIndices?.length ?? 0).toBeGreaterThan(0);
       for (const vertexIndex of region.vertexIndices) {
         expect(vertexIndex).toBeGreaterThanOrEqual(0);
         expect(vertexIndex).toBeLessThan(first.mesh.restPositions.length / 2);
       }
     }
+    const facePixels =
+      first.faceControlRegions?.flatMap((region) => region.sourcePixelIndices) ?? [];
+    expect(new Set(facePixels)).toHaveLength(facePixels.length);
   });
 
   it("places proximal joints on a thin stick figure's actual torso junctions", async () => {

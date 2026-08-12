@@ -109,6 +109,26 @@ describe("rig artifact contract", () => {
     );
   });
 
+  it("rejects duplicate and out-of-range face source pixels", () => {
+    const candidate = jsonClone(HAND_AUTHORED_FIXTURE_RIG) as unknown as {
+      artifacts: { originalTexture: { width: number; height: number } };
+      faceControlRegions: Array<{ sourcePixelIndices: number[] }>;
+    };
+    const sourcePixelCount =
+      candidate.artifacts.originalTexture.width * candidate.artifacts.originalTexture.height;
+    requiredEntry(candidate.faceControlRegions, 0).sourcePixelIndices = [0, 0, sourcePixelCount];
+
+    const result = validateRigArtifact(candidate);
+
+    expect(result.success).toBe(false);
+    expect(issuePaths(result)).toEqual(
+      expect.arrayContaining([
+        "$.faceControlRegions[0].sourcePixelIndices[1]",
+        "$.faceControlRegions[0].sourcePixelIndices[2]",
+      ]),
+    );
+  });
+
   it("throws a structured error when parsing invalid input", () => {
     expect(() => parseRigArtifact({})).toThrow(ContractValidationError);
   });
