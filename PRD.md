@@ -138,6 +138,8 @@ The reveal screen provides:
 - Save or export controls
 - A secondary **Fix character** action
 
+Voice recording opens from the reveal as an optional **Make them talk** workspace rather than another required creation step. It pairs a large, face-focused view of the source-only animated puppet with a compact control panel for expression, recording, playback, replacement, removal, and return to the studio. The preview must remain `originalTexture × visualMask`; its close-up may use only viewport, motion, and deterministic geometric transforms.
+
 ### Optional after reveal: Fix character
 
 The confirmation flow covers the required Frame, Outline, and Joints checks. **Fix character** remains available after the reveal for further correction and is never required to play the animation. It can expose:
@@ -186,7 +188,9 @@ Corrections must preserve both the automatic prediction and the accepted result 
 ### FR-5: Voice and facial performance
 
 - Record the child's actual voice through the browser with guardian-visible microphone permission.
-- Provide playback, rerecord, and delete controls.
+- Open microphone permission only from an explicit **Record voice** action.
+- Provide a waveform from the real local amplitude envelope, duration, playback or pause, **Record again**, parent-gated **Remove voice**, and **Continue** controls.
+- Offer labeled Rest and Happy preview modes without manufacturing a facial expression: Rest holds the motion clip while voice deformation plays, and Happy keeps the selected motion playing.
 - Derive an audio-amplitude envelope locally.
 - Animate only existing face or body regions using deterministic geometric deformation.
 - If no mouth is present, use head and body movement rather than adding one.

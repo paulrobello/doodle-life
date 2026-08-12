@@ -9,7 +9,7 @@ import { createSourceOnlyCanvas } from "../renderer/sourceCanvas";
 import type { StageDiagnostics } from "../renderer/stageModel";
 import { correctionJointsFromRig } from "./projectState";
 import { MotionControls, type SceneSettings, StudioControls } from "./StudioControls";
-import { VoiceControls } from "./VoiceControls";
+import { VoiceControls, type VoiceExpression } from "./VoiceControls";
 
 export interface SavedProjectSummary {
   readonly id: string;
@@ -51,12 +51,44 @@ export interface RevealStudioProps {
   readonly onDiagnostics: (diagnostics: StageDiagnostics) => void;
 }
 
+const VOICE_PREVIEW_STAGE_SIZE = 720;
+
+export function voicePreviewTransform(
+  rig: RigArtifact,
+  sceneTransform: SceneSettings["characterTransform"],
+): SceneSettings["characterTransform"] {
+  const headIndex = rig.skeleton.jointNames.indexOf("head");
+  const sourceWidth = rig.artifacts.originalTexture.width;
+  const sourceHeight = rig.artifacts.originalTexture.height;
+  const headX = rig.skeleton.restPositions[headIndex * 2] ?? sourceWidth / 2;
+  const headY = rig.skeleton.restPositions[headIndex * 2 + 1] ?? sourceHeight * 0.25;
+  const baseScale = Math.min(
+    (VOICE_PREVIEW_STAGE_SIZE * 0.68) / sourceWidth,
+    (VOICE_PREVIEW_STAGE_SIZE * 0.68) / sourceHeight,
+  );
+  const scale = Math.min(3.8, Math.max(2.8, sceneTransform.scale * 3.4));
+
+  return {
+    x: -(headX - sourceWidth / 2) * baseScale * scale,
+    y: -(headY - sourceHeight / 2) * baseScale * scale,
+    scale,
+    rotationDegrees: 0,
+  };
+}
+
 export function RevealStudio(props: RevealStudioProps) {
   const [showSkeletonDebug, setShowSkeletonDebug] = useState(false);
+  const [showVoiceWorkspace, setShowVoiceWorkspace] = useState(false);
+  const [voiceExpression, setVoiceExpression] = useState<VoiceExpression>("rest");
   const sourceCanvas = useMemo(
     () => createSourceOnlyCanvas(props.artwork, props.analysis.visualMask),
     [props.analysis.visualMask, props.artwork],
   );
+  useEffect(() => {
+    if (showVoiceWorkspace) {
+      window.scrollTo({ top: 0, left: 0 });
+    }
+  }, [showVoiceWorkspace]);
   if (props.confirmationRequired) {
     return (
       <CharacterConfirmation
@@ -79,6 +111,48 @@ export function RevealStudio(props: RevealStudioProps) {
     props.voice.status === "ready" && props.voice.playback === "playing"
       ? props.voice.recording.envelope.peak
       : 0;
+  const focusedVoiceTransform = voicePreviewTransform(props.rig, props.scene.characterTransform);
+
+  if (showVoiceWorkspace) {
+    return (
+      <section className="voice-workspace" aria-label="Make them talk">
+        <div className="voice-workspace__preview">
+          <div className="voice-workspace__artwork">
+            <PuppetStage
+              rig={props.rig}
+              clip={clip}
+              sourceCanvas={sourceCanvas}
+              playing={voiceExpression === "happy" && props.playing}
+              deterministicTimeMs={props.deterministicTimeMs}
+              backgroundColor={props.scene.backgroundColor}
+              backdropTransform={props.scene.backdropTransform}
+              caption=""
+              shape="none"
+              transform={focusedVoiceTransform}
+              layerOverrides={props.corrections.armLayering}
+              voiceLevel={voiceLevel}
+              onCanvasReady={props.onCanvasReady}
+              onDiagnostics={props.onDiagnostics}
+            />
+          </div>
+          <p className="voice-workspace__original-note">
+            <span aria-hidden="true">✦</span> Original artwork close-up · no new pixels
+          </p>
+        </div>
+
+        <aside className="voice-workspace__panel">
+          <VoiceControls
+            value={props.voice}
+            onChange={props.onVoiceChange}
+            onDeleteRequest={props.onDeleteVoiceRequest}
+            onContinue={() => setShowVoiceWorkspace(false)}
+            onExpressionChange={setVoiceExpression}
+            notice={props.notice?.toLowerCase().includes("voice") ? props.notice : undefined}
+          />
+        </aside>
+      </section>
+    );
+  }
 
   return (
     <section className="reveal-studio" aria-labelledby="reveal-title">
@@ -136,6 +210,26 @@ export function RevealStudio(props: RevealStudioProps) {
             onShowSkeletonDebugChange={setShowSkeletonDebug}
           />
 
+          <div className="voice-launcher studio-card">
+            <div className="voice-launcher__copy">
+              <span className="voice-launcher__icon" aria-hidden="true">
+                ●
+              </span>
+              <div>
+                <p className="eyebrow">Real voice</p>
+                <h2>Make them talk</h2>
+                <p>
+                  {props.voice.status === "ready"
+                    ? `${Math.max(1, Math.round(props.voice.recording.durationMs / 1000))} second take ready in this project.`
+                    : "Record a sound and preview it on your character’s original face."}
+                </p>
+              </div>
+            </div>
+            <button type="button" onClick={() => setShowVoiceWorkspace(true)}>
+              {props.voice.status === "ready" ? "Edit voice take" : "Open voice step"}
+            </button>
+          </div>
+
           <div className="project-actions studio-card">
             <div>
               <p className="eyebrow">Keep the magic</p>
@@ -156,12 +250,6 @@ export function RevealStudio(props: RevealStudioProps) {
               </p>
             )}
           </div>
-
-          <VoiceControls
-            value={props.voice}
-            onChange={props.onVoiceChange}
-            onDeleteRequest={props.onDeleteVoiceRequest}
-          />
         </div>
 
         <div className="controls-column">

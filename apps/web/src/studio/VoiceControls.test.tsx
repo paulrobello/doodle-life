@@ -106,11 +106,15 @@ function ControlledVoice({
   dependencies,
   onState,
   onDeleteRequest,
+  onContinue,
+  onExpressionChange,
 }: {
   readonly initial: VoiceSessionState;
   readonly dependencies: VoiceControlDependencies;
   readonly onState: (state: VoiceSessionState) => void;
   readonly onDeleteRequest: (recording: VoiceRecording) => void;
+  readonly onContinue: () => void;
+  readonly onExpressionChange: (expression: "rest" | "happy") => void;
 }) {
   const [voice, setVoice] = useState(initial);
   return (
@@ -122,6 +126,8 @@ function ControlledVoice({
         setVoice(next);
       }}
       onDeleteRequest={onDeleteRequest}
+      onContinue={onContinue}
+      onExpressionChange={onExpressionChange}
     />
   );
 }
@@ -149,6 +155,8 @@ async function renderControlledVoice(
   rig: TestRig,
   onState: (state: VoiceSessionState) => void,
   onDeleteRequest = vi.fn(),
+  onContinue = vi.fn(),
+  onExpressionChange = vi.fn(),
 ): Promise<HTMLDivElement> {
   container = document.createElement("div");
   document.body.append(container);
@@ -160,6 +168,8 @@ async function renderControlledVoice(
         dependencies={rig.dependencies}
         onState={onState}
         onDeleteRequest={onDeleteRequest}
+        onContinue={onContinue}
+        onExpressionChange={onExpressionChange}
       />,
     );
   });
@@ -167,6 +177,28 @@ async function renderControlledVoice(
 }
 
 describe("VoiceControls", () => {
+  it("presents the focused talk workspace and changes the preview expression", async () => {
+    const rig = createTestRig();
+    const onExpressionChange = vi.fn();
+    const view = await renderControlledVoice(
+      EMPTY_VOICE_SESSION,
+      rig,
+      () => undefined,
+      vi.fn(),
+      vi.fn(),
+      onExpressionChange,
+    );
+
+    expect(view.querySelector("h2")?.textContent).toBe("Make them talk");
+    expect(button(view, "Rest").getAttribute("aria-pressed")).toBe("true");
+    expect(button(view, "Happy").getAttribute("aria-pressed")).toBe("false");
+
+    await act(async () => button(view, "Happy").click());
+
+    expect(button(view, "Happy").getAttribute("aria-pressed")).toBe("true");
+    expect(onExpressionChange).toHaveBeenCalledWith("happy");
+  });
+
   it("keeps an explicit recording alive through React Strict Mode effect checks", async () => {
     const rig = createTestRig();
     container = document.createElement("div");
@@ -180,6 +212,8 @@ describe("VoiceControls", () => {
             dependencies={rig.dependencies}
             onState={() => undefined}
             onDeleteRequest={() => undefined}
+            onContinue={() => undefined}
+            onExpressionChange={() => undefined}
           />
         </StrictMode>,
       );
@@ -256,7 +290,7 @@ describe("VoiceControls", () => {
     expect(view.textContent).toContain("Amplitude is analyzed locally");
   });
 
-  it("plays, pauses, rerecords, and delegates deletion without deleting state", async () => {
+  it("plays, pauses, records again, removes, and continues without deleting state", async () => {
     const rig = createTestRig();
     const ready: VoiceSessionState = {
       status: "ready",
@@ -265,6 +299,7 @@ describe("VoiceControls", () => {
     };
     let current = ready;
     const onDeleteRequest = vi.fn();
+    const onContinue = vi.fn();
     const view = await renderControlledVoice(
       ready,
       rig,
@@ -272,7 +307,11 @@ describe("VoiceControls", () => {
         current = next as typeof ready;
       },
       onDeleteRequest,
+      onContinue,
     );
+
+    expect(view.textContent).toContain("0:02 kept");
+    expect(view.textContent).toContain("0:02 take");
 
     await act(async () => {
       button(view, "Play").click();
@@ -285,12 +324,15 @@ describe("VoiceControls", () => {
     expect(rig.pause).toHaveBeenCalled();
     expect(current.playback).toBe("paused");
 
-    await act(async () => button(view, "Delete").click());
+    await act(async () => button(view, "Remove voice").click());
     expect(onDeleteRequest).toHaveBeenCalledWith(RECORDING);
     expect(current.status).toBe("ready");
 
+    await act(async () => button(view, "Continue").click());
+    expect(onContinue).toHaveBeenCalledTimes(1);
+
     await act(async () => {
-      button(view, "Rerecord").click();
+      button(view, "Record again").click();
       await Promise.resolve();
     });
     expect(rig.captureStart).toHaveBeenCalledTimes(1);

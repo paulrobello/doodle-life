@@ -45,10 +45,15 @@ export interface VoiceControlDependencies {
   readonly revokeObjectUrl: (sourceUrl: string) => void;
 }
 
+export type VoiceExpression = "rest" | "happy";
+
 export interface VoiceControlsProps {
   readonly value: VoiceSessionState;
   readonly onChange: (next: VoiceSessionState) => void;
   readonly onDeleteRequest: (recording: VoiceRecording) => void;
+  readonly onContinue: () => void;
+  readonly onExpressionChange: (expression: VoiceExpression) => void;
+  readonly notice?: string;
   readonly dependencies?: VoiceControlDependencies;
   readonly className?: string;
 }
@@ -157,6 +162,9 @@ export function VoiceControls({
   value,
   onChange,
   onDeleteRequest,
+  onContinue,
+  onExpressionChange,
+  notice,
   dependencies = BROWSER_DEPENDENCIES,
   className = "",
 }: VoiceControlsProps) {
@@ -169,6 +177,7 @@ export function VoiceControls({
   const onChangeRef = useRef(onChange);
   const [operation, setOperation] = useState<VoiceControlStatus>("idle");
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [expression, setExpression] = useState<VoiceExpression>("rest");
   valueRef.current = value;
   onChangeRef.current = onChange;
 
@@ -314,8 +323,24 @@ export function VoiceControls({
     }
   };
 
+  const chooseExpression = (next: VoiceExpression): void => {
+    setExpression(next);
+    onExpressionChange(next);
+  };
+
+  const leaveWorkspace = (): void => {
+    const capture = captureRef.current;
+    if (capture !== null) {
+      captureRef.current = null;
+      capture.cancel();
+      emit(cancelVoiceRecording(valueRef.current));
+      updateOperation("idle");
+    }
+    onContinue();
+  };
+
   const copy = operationCopy(operation, value);
-  const classes = ["studio-card", "voice-controls", className].filter(Boolean).join(" ");
+  const classes = ["voice-controls", className].filter(Boolean).join(" ");
   const isBusy =
     operation === "requesting-permission" || operation === "stopping" || operation === "analyzing";
   const amplitudeBars =
@@ -324,15 +349,112 @@ export function VoiceControls({
   return (
     <section className={classes} aria-labelledby={titleId}>
       <header className="voice-controls__heading">
-        <span className="voice-controls__icon" aria-hidden="true">
-          ◉
-        </span>
-        <div>
-          <p className="eyebrow">Real voice</p>
-          <h3 id={titleId}>Give your character a voice</h3>
-          <p>Record a sound you make. There is no speech recognition or synthesized voice.</p>
-        </div>
+        <button className="voice-controls__back" type="button" onClick={leaveWorkspace}>
+          <span aria-hidden="true">←</span>
+          <span className="sr-only">Back to the animated studio</span>
+        </button>
+        <h2 id={titleId}>Make them talk</h2>
+        <button className="voice-controls__close" type="button" onClick={leaveWorkspace}>
+          <span aria-hidden="true">×</span>
+          <span className="sr-only">Close voice step</span>
+        </button>
       </header>
+
+      <fieldset className="voice-expressions">
+        <legend>Expression</legend>
+        <div className="voice-expressions__choices">
+          <button
+            className="voice-expression"
+            type="button"
+            aria-pressed={expression === "rest"}
+            onClick={() => chooseExpression("rest")}
+          >
+            <span className="voice-expression__portrait" data-expression="rest" aria-hidden="true">
+              <span className="voice-expression__eyes" />
+              <span className="voice-expression__mouth" />
+            </span>
+            <span>Rest</span>
+          </button>
+          <button
+            className="voice-expression"
+            type="button"
+            aria-pressed={expression === "happy"}
+            onClick={() => chooseExpression("happy")}
+          >
+            <span className="voice-expression__portrait" data-expression="happy" aria-hidden="true">
+              <span className="voice-expression__eyes" />
+              <span className="voice-expression__mouth" />
+            </span>
+            <span>Happy</span>
+          </button>
+        </div>
+      </fieldset>
+
+      <p className="voice-controls__prompt">
+        Use your real voice. Your character moves with the sound.
+      </p>
+
+      <div className="voice-take">
+        {value.status === "ready" ? (
+          <button
+            className="voice-take__play"
+            type="button"
+            disabled={isBusy}
+            aria-label={value.playback === "playing" ? "Pause voice" : "Play voice"}
+            onClick={() => void togglePlayback()}
+          >
+            <span aria-hidden="true">{value.playback === "playing" ? "Ⅱ" : "▶"}</span>
+            <span className="sr-only">{value.playback === "playing" ? "Pause" : "Play"}</span>
+          </button>
+        ) : (
+          <span className="voice-take__record-dot" aria-hidden="true">
+            ●
+          </span>
+        )}
+
+        <div className="voice-take__timeline">
+          {value.status === "ready" ? (
+            <div
+              className="voice-waveform"
+              role="img"
+              aria-label={`Deterministic local amplitude envelope, peak ${Math.round(value.recording.envelope.peak * 100)} percent`}
+            >
+              {AMPLITUDE_BAR_IDS.map((barId, index) => {
+                const level = amplitudeBars[index] ?? 0;
+                return (
+                  <span
+                    key={barId}
+                    className="voice-waveform__bar"
+                    style={
+                      {
+                        "--voice-level": level,
+                        height: `${Math.round(12 + level * 88)}%`,
+                      } as CSSProperties
+                    }
+                  />
+                );
+              })}
+            </div>
+          ) : (
+            <div className="voice-waveform voice-waveform--quiet" aria-hidden="true">
+              {QUIET_BAR_IDS.map((barId) => (
+                <span key={barId} className="voice-waveform__bar" />
+              ))}
+            </div>
+          )}
+
+          <div className="voice-take__timing" aria-hidden={value.status !== "ready"}>
+            <strong>
+              {value.status === "ready" ? formatVoiceDuration(value.recording.durationMs) : "0:00"}{" "}
+              kept
+            </strong>
+            <span>
+              {value.status === "ready" ? formatVoiceDuration(value.recording.durationMs) : "0:00"}{" "}
+              take
+            </span>
+          </div>
+        </div>
+      </div>
 
       <div className="voice-status" data-status={operation} role="status" aria-live="polite">
         <span className="voice-status__light" aria-hidden="true" />
@@ -342,34 +464,10 @@ export function VoiceControls({
         </span>
       </div>
 
-      {value.status === "ready" ? (
-        <div
-          className="voice-waveform"
-          role="img"
-          aria-label={`Deterministic local amplitude envelope, peak ${Math.round(value.recording.envelope.peak * 100)} percent`}
-        >
-          {AMPLITUDE_BAR_IDS.map((barId, index) => {
-            const level = amplitudeBars[index] ?? 0;
-            return (
-              <span
-                key={barId}
-                className="voice-waveform__bar"
-                style={
-                  {
-                    "--voice-level": level,
-                    height: `${Math.round(12 + level * 88)}%`,
-                  } as CSSProperties
-                }
-              />
-            );
-          })}
-        </div>
-      ) : (
-        <div className="voice-waveform voice-waveform--quiet" aria-hidden="true">
-          {QUIET_BAR_IDS.map((barId) => (
-            <span key={barId} className="voice-waveform__bar" />
-          ))}
-        </div>
+      {notice === undefined ? null : (
+        <p className="voice-workspace__notice" role="status">
+          {notice}
+        </p>
       )}
 
       <div className="voice-actions">
@@ -397,21 +495,12 @@ export function VoiceControls({
         {value.status === "ready" ? (
           <>
             <button
-              className="voice-action voice-action--play"
-              type="button"
-              disabled={isBusy}
-              onClick={() => void togglePlayback()}
-            >
-              <span aria-hidden="true">{value.playback === "playing" ? "Ⅱ" : "▶"}</span>
-              {value.playback === "playing" ? "Pause" : "Play"}
-            </button>
-            <button
               className="voice-action voice-action--rerecord"
               type="button"
               disabled={isBusy}
               onClick={() => void startRecording()}
             >
-              ↺ Rerecord
+              <span aria-hidden="true">↺</span> Record again
             </button>
             <button
               className="voice-action voice-action--delete"
@@ -419,7 +508,7 @@ export function VoiceControls({
               disabled={isBusy}
               onClick={() => onDeleteRequest(value.recording)}
             >
-              Delete
+              <span aria-hidden="true">×</span> Remove voice
             </button>
           </>
         ) : null}
@@ -427,8 +516,12 @@ export function VoiceControls({
 
       <p className="voice-privacy-note">
         <span aria-hidden="true">✦</span> Amplitude is analyzed locally for movement. Voice is never
-        training data.
+        training data or sent for speech recognition.
       </p>
+
+      <button className="voice-continue" type="button" onClick={leaveWorkspace}>
+        Continue
+      </button>
     </section>
   );
 }

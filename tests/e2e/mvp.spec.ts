@@ -654,6 +654,19 @@ test("records the real microphone stream and drives local voice performance", as
   requireDesktop(testInfo);
   await openFixture(page);
 
+  await page.getByRole("button", { name: "Open voice step" }).click();
+  const voiceWorkspace = page.locator(".voice-workspace");
+  await expect(voiceWorkspace).toBeVisible();
+  await expect(voiceWorkspace.getByText("Original artwork close-up · no new pixels")).toBeVisible();
+  await expect(voiceWorkspace.getByRole("button", { name: "Rest" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await voiceWorkspace.getByRole("button", { name: "Happy" }).click();
+  await expect(voiceWorkspace.getByRole("button", { name: "Happy" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
   await expect(page.getByText("Microphone is off")).toBeVisible();
   await page.getByRole("button", { name: "Record voice" }).click();
   const stop = page.getByRole("button", { name: "Stop recording" });
@@ -663,24 +676,72 @@ test("records the real microphone stream and drives local voice performance", as
 
   await expect(page.getByText("Voice take ready")).toBeVisible();
   await expect(page.locator(".voice-waveform__bar")).toHaveCount(32);
+  await page.getByRole("button", { name: "Continue", exact: true }).click();
   await page.getByRole("button", { name: "Save in this browser" }).click();
   await expect(page.getByText("Saved “Fixture Friend” in this browser.")).toBeVisible();
-  await page.getByRole("button", { name: "Play", exact: true }).click();
-  await expect(page.getByRole("button", { name: "Pause", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Edit voice take" }).click();
+  await page.getByRole("button", { name: "Play voice", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Pause voice", exact: true })).toBeVisible();
   await expect(page.getByText(/Voice is never training data/)).toBeVisible();
 
-  await page.locator(".voice-controls").getByRole("button", { name: "Delete" }).click();
+  await page.locator(".voice-controls").getByRole("button", { name: "Remove voice" }).click();
   const dialog = page.getByRole("dialog", { name: "Grown-up check" });
   await dialog.getByRole("textbox", { name: "What is 7 + 5?" }).fill("12");
   await dialog.getByRole("button", { name: "Continue as grown-up" }).click();
   await expect(page.getByText("The voice recording was deleted from this project.")).toBeVisible();
   await expect(page.getByText("Microphone is off")).toBeVisible();
+  await page.getByRole("button", { name: "Continue", exact: true }).click();
+  await page.getByRole("button", { name: "Save in this browser" }).click();
 
   await page.goto("/");
   const savedProject = page.getByRole("listitem").filter({ hasText: "Fixture Friend" });
   await savedProject.getByRole("button", { name: "Open" }).click();
+  await page.getByRole("button", { name: "Open voice step" }).click();
   await expect(page.getByText("Microphone is off")).toBeVisible();
 });
+
+test("fits the focused voice step to each device in light and dark mode", async ({ page }) => {
+  await openFixture(page);
+  await page.getByRole("button", { name: "Open voice step" }).click();
+  const workspace = page.locator(".voice-workspace");
+  const panelColors: string[] = [];
+
+  for (const colorScheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme });
+    await expect(workspace).toBeVisible();
+    await expect(workspace.getByRole("heading", { name: "Make them talk" })).toBeVisible();
+    await expect(workspace.getByRole("button", { name: "Continue", exact: true })).toBeVisible();
+
+    const box = await workspace.boundingBox();
+    const viewport = page.viewportSize();
+    expect(box).not.toBeNull();
+    expect(viewport).not.toBeNull();
+    expect(box?.x ?? -1).toBeGreaterThanOrEqual(0);
+    expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(viewport?.width ?? 0);
+    await expect(workspace).toHaveCSS("color-scheme", colorScheme);
+    panelColors.push(
+      await workspace
+        .locator(".voice-workspace__panel")
+        .evaluate((panel) => getComputedStyle(panel).backgroundColor),
+    );
+  }
+
+  expect(new Set(panelColors).size).toBe(2);
+});
+
+test(
+  "focused voice workspace desktop @screenshot",
+  { tag: "@screenshot" },
+  async ({ page }, testInfo) => {
+    requireDesktop(testInfo);
+    await openFixture(page);
+    await page.getByRole("button", { name: "Open voice step" }).click();
+    await page.evaluate(() => document.fonts.ready);
+    await expect(page.locator(".voice-workspace")).toHaveScreenshot(
+      "voice-workspace-empty-desktop.png",
+    );
+  },
+);
 
 test("guardian gate blocks export until the correct answer and exports stable bytes", async ({
   page,
