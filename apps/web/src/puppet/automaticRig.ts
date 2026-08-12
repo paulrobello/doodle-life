@@ -45,6 +45,16 @@ interface HorizontalSpan {
   readonly right: number;
 }
 
+interface PixelPoint {
+  readonly x: number;
+  readonly y: number;
+}
+
+interface LowerLimbTrace {
+  readonly knee: PixelPoint;
+  readonly foot: PixelPoint;
+}
+
 const JOINT_POINTS: readonly NormalizedPoint[] = [
   { x: 0.5, y: 0.7 },
   { x: 0.5, y: 0.39 },
@@ -133,7 +143,7 @@ export async function createAutomaticRig(
     models: {
       detectorVersion: "doodle-life-local-bounds-v1",
       segmentationVersion: `doodle-life-local-${analysis.mode}-v1`,
-      poseVersion: "doodle-life-mask-profile-heuristic-v3",
+      poseVersion: "doodle-life-mask-profile-heuristic-v4",
     },
   } satisfies RigArtifact;
 
@@ -162,12 +172,45 @@ function inferJointPoints(
   }
   const hipSpan = findTorsoSpan(analysis.visualMask, sourceWidth, bounds, 0.66, 0.74);
   if (hipSpan !== null) {
+    const hipY =
+      findLowerBodyJunctionY(analysis.visualMask, sourceWidth, bounds, hipSpan) ??
+      bounds.y + points[9].y * (bounds.height - 1);
     points[9] = { ...points[9], x: normalizedX(hipSpan.left, bounds) };
     points[12] = { ...points[12], x: normalizedX(hipSpan.right, bounds) };
+    points[9] = { ...points[9], y: normalizedY(hipY, bounds) };
+    points[12] = { ...points[12], y: normalizedY(hipY, bounds) };
     points[0] = {
       ...points[0],
       x: normalizedX((hipSpan.left + hipSpan.right) / 2, bounds),
     };
+
+    const centerX = (hipSpan.left + hipSpan.right) / 2;
+    const leftLeg = traceLowerLimb(
+      analysis.visualMask,
+      sourceWidth,
+      bounds,
+      hipSpan.left,
+      hipY,
+      centerX,
+      "left",
+    );
+    if (leftLeg !== null) {
+      points[10] = normalizedPoint(leftLeg.knee, bounds);
+      points[11] = normalizedPoint(leftLeg.foot, bounds);
+    }
+    const rightLeg = traceLowerLimb(
+      analysis.visualMask,
+      sourceWidth,
+      bounds,
+      hipSpan.right,
+      hipY,
+      centerX,
+      "right",
+    );
+    if (rightLeg !== null) {
+      points[13] = normalizedPoint(rightLeg.knee, bounds);
+      points[14] = normalizedPoint(rightLeg.foot, bounds);
+    }
   }
   const headCenterX = findHeadCenter(analysis.visualMask, sourceWidth, bounds, torsoCenterX);
   points[2] = {
@@ -175,6 +218,92 @@ function inferJointPoints(
     x: normalizedX(headCenterX ?? torsoCenterX, bounds),
   };
   return points;
+}
+
+function findLowerBodyJunctionY(
+  mask: Uint8ClampedArray,
+  sourceWidth: number,
+  bounds: NonNullable<LocalArtworkAnalysis["bounds"]>,
+  hipSpan: HorizontalSpan,
+): number | null {
+  const minimumY = Math.round(bounds.y + 0.62 * (bounds.height - 1));
+  const maximumY = Math.round(bounds.y + 0.84 * (bounds.height - 1));
+  const tolerance = Math.max(1, (hipSpan.right - hipSpan.left) * 0.2);
+  const connectorRows: boolean[] = [];
+
+  for (let y = minimumY; y <= maximumY; y += 1) {
+    const runs = foregroundRuns(
+      mask,
+      sourceWidth,
+      y,
+      Math.max(bounds.x, Math.floor(hipSpan.left - tolerance)),
+      Math.min(bounds.x + bounds.width - 1, Math.ceil(hipSpan.right + tolerance)),
+    );
+    connectorRows.push(
+      runs.some(
+        (run) => run.left <= hipSpan.left + tolerance && run.right >= hipSpan.right - tolerance,
+      ),
+    );
+  }
+
+  for (let index = connectorRows.length - 4; index >= 0; index -= 1) {
+    if (
+      connectorRows[index] === true &&
+      connectorRows.slice(index + 1, index + 4).every((connected) => !connected)
+    ) {
+      return minimumY + index;
+    }
+  }
+  return null;
+}
+
+function traceLowerLimb(
+  mask: Uint8ClampedArray,
+  sourceWidth: number,
+  bounds: NonNullable<LocalArtworkAnalysis["bounds"]>,
+  hipX: number,
+  hipY: number,
+  centerX: number,
+  side: "left" | "right",
+): LowerLimbTrace | null {
+  const minimumX = side === "left" ? bounds.x : Math.ceil(centerX);
+  const maximumX = side === "left" ? Math.floor(centerX) : bounds.x + bounds.width - 1;
+  // A long horizontal foot stroke must not pull the ankle/heel pivot toward the toe.
+  const maximumRunWidth = Math.max(5, bounds.width * 0.11);
+  const maximumStep = Math.max(3, bounds.width * 0.04);
+  const points: PixelPoint[] = [];
+  let previousX = hipX;
+  let missingRows = 0;
+
+  for (let y = Math.round(hipY) + 1; y <= bounds.y + bounds.height - 1; y += 1) {
+    const candidate = foregroundRuns(mask, sourceWidth, y, minimumX, maximumX)
+      .filter((run) => run.right - run.left + 1 <= maximumRunWidth)
+      .map((run) => ({ x: (run.left + run.right) / 2, y }))
+      .filter((point) => Math.abs(point.x - previousX) <= maximumStep)
+      .sort((left, right) => Math.abs(left.x - previousX) - Math.abs(right.x - previousX))[0];
+
+    if (candidate === undefined) {
+      missingRows += 1;
+      if (points.length > 0 && missingRows >= 4) {
+        break;
+      }
+      continue;
+    }
+
+    points.push(candidate);
+    previousX = candidate.x;
+    missingRows = 0;
+  }
+
+  const foot = points.at(-1);
+  if (foot === undefined || points.length < 8) {
+    return null;
+  }
+  const targetKneeY = hipY + (foot.y - hipY) / 2;
+  const knee = [...points].sort(
+    (left, right) => Math.abs(left.y - targetKneeY) - Math.abs(right.y - targetKneeY),
+  )[0];
+  return knee === undefined ? null : { knee, foot };
 }
 
 function findTorsoSpan(
@@ -359,6 +488,20 @@ function foregroundRuns(
 
 function normalizedX(x: number, bounds: NonNullable<LocalArtworkAnalysis["bounds"]>): number {
   return (x - bounds.x) / Math.max(1, bounds.width - 1);
+}
+
+function normalizedY(y: number, bounds: NonNullable<LocalArtworkAnalysis["bounds"]>): number {
+  return (y - bounds.y) / Math.max(1, bounds.height - 1);
+}
+
+function normalizedPoint(
+  point: PixelPoint,
+  bounds: NonNullable<LocalArtworkAnalysis["bounds"]>,
+): NormalizedPoint {
+  return {
+    x: normalizedX(point.x, bounds),
+    y: normalizedY(point.y, bounds),
+  };
 }
 
 function median(values: readonly number[]): number {

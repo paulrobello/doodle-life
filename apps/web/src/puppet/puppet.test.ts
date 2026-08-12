@@ -139,6 +139,18 @@ describe("automatic puppet rig", () => {
     expect(rightShoulder[0] - leftShoulder[0]).toBeGreaterThan(16);
   });
 
+  it("follows asymmetric leg strokes through the knees to the ankle and heel pivots", async () => {
+    const artwork = await createAsymmetricHollowFigureArtwork(160, 200);
+    const rig = await createAutomaticRig(artwork, analyzeArtworkLocally(artwork));
+
+    expectJointNear(rig, "left-hip", 55, 143, 5);
+    expectJointNear(rig, "left-knee", 51, 169, 5);
+    expectJointNear(rig, "left-foot", 48, 194, 5);
+    expectJointNear(rig, "right-hip", 74, 143, 5);
+    expectJointNear(rig, "right-knee", 78, 169, 5);
+    expectJointNear(rig, "right-foot", 82, 194, 5);
+  });
+
   it("adapts only valid canonical SHA-256 digests", () => {
     expect(normalizeSourceHash(SOURCE_DIGEST)).toBe(`sha256:${SOURCE_DIGEST}`);
     expect(normalizeSourceHash(`sha256:${SOURCE_DIGEST}`)).toBe(`sha256:${SOURCE_DIGEST}`);
@@ -502,6 +514,17 @@ function jointPosition(rig: RigArtifact, name: string): readonly [number, number
     rig.skeleton.restPositions[jointIndex * 2] ?? 0,
     rig.skeleton.restPositions[jointIndex * 2 + 1] ?? 0,
   ];
+}
+
+function expectJointNear(
+  rig: RigArtifact,
+  name: string,
+  expectedX: number,
+  expectedY: number,
+  maximumDistance: number,
+): void {
+  const [x, y] = jointPosition(rig, name);
+  expect(Math.hypot(x - expectedX, y - expectedY)).toBeLessThanOrEqual(maximumDistance);
 }
 
 function expectNormalizedJoint(
