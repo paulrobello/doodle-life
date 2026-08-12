@@ -8,8 +8,8 @@ import {
   addVisualMaskEdit,
   appendFacePaintStrokePoint,
   appendVisualMaskEditPoint,
-  clearFacePaintRegion,
   CorrectionPanel,
+  clearFacePaintRegion,
   createCorrectionState,
   isCorrectionStateDirty,
   normalizedPointInPreview,
@@ -170,6 +170,9 @@ describe("CorrectionPanel", () => {
     expect(markup).toContain("Paint over what is already there");
     expect(markup).toContain("Paint the existing left eye");
     expect(markup).toContain("Face brush size");
+    expect(markup).toContain("<output>12px</output>");
+    expect(markup).toContain('aria-label="Face brush size"');
+    expect(markup).toContain('value="12"');
     expect(markup).not.toContain("Drag a box");
   });
 });

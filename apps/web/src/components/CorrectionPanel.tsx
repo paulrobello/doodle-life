@@ -91,6 +91,9 @@ const FACE_COLORS: Readonly<Record<FaceRegionName, string>> = {
   mouth: "#e66f9c",
 };
 
+const DEFAULT_FACE_BRUSH_SIZE = 12;
+const FACE_BRUSH_REFERENCE_SIZE = 640;
+
 const ARM_LABELS: Readonly<Record<ArmSide, string>> = {
   leftArm: "Left arm",
   rightArm: "Right arm",
@@ -593,7 +596,7 @@ function FaceEditor({
   const activeStroke = useRef<number | null>(null);
   const stateRef = useRef(state);
   stateRef.current = state;
-  const [brushRadius, setBrushRadius] = useState(0.04);
+  const [brushSize, setBrushSize] = useState(DEFAULT_FACE_BRUSH_SIZE);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -692,16 +695,16 @@ function FaceEditor({
       </fieldset>
       <label className="dl-size-control dl-face-size">
         <span>
-          Face brush size <output>{Math.round(brushRadius * 640)}px</output>
+          Face brush size <output>{brushSize}px</output>
         </span>
         <input
           type="range"
-          min="0.015"
-          max="0.1"
-          step="0.005"
-          value={brushRadius}
+          min="4"
+          max="64"
+          step="1"
+          value={brushSize}
           aria-label="Face brush size"
-          onChange={(event) => setBrushRadius(Number(event.currentTarget.value))}
+          onChange={(event) => setBrushSize(Number(event.currentTarget.value))}
         />
       </label>
       <div className="dl-correction-preview">
@@ -721,7 +724,7 @@ function FaceEditor({
             const next = addFacePaintStroke(
               stateRef.current,
               region,
-              brushRadius,
+              brushSize / FACE_BRUSH_REFERENCE_SIZE,
               pointFromEvent(event),
             );
             activeStroke.current = stateRef.current.nextFacePaintStrokeId;

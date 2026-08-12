@@ -184,6 +184,61 @@ async function browserGeneratedJunctionPng(page: Page): Promise<Buffer> {
   return Buffer.from(bytes);
 }
 
+async function browserGeneratedOffCenterStickPng(page: Page): Promise<Buffer> {
+  const bytes = await page.evaluate(async () => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 220;
+    canvas.height = 360;
+    const context = canvas.getContext("2d");
+    if (context === null) {
+      throw new Error("A 2D canvas is required to make the off-center stick fixture.");
+    }
+    context.fillStyle = "#fffaf0";
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    context.strokeStyle = "#272038";
+    context.lineWidth = 7;
+    context.lineCap = "round";
+    context.lineJoin = "round";
+    context.beginPath();
+    context.arc(100, 70, 30, 0, Math.PI * 2);
+    context.moveTo(100, 100);
+    context.lineTo(102, 150);
+    context.lineTo(110, 245);
+    context.moveTo(102, 150);
+    context.lineTo(60, 185);
+    context.lineTo(8, 215);
+    context.moveTo(102, 150);
+    context.lineTo(155, 165);
+    context.lineTo(215, 195);
+    context.moveTo(110, 245);
+    context.lineTo(85, 320);
+    context.lineTo(65, 320);
+    context.moveTo(110, 245);
+    context.lineTo(140, 320);
+    context.lineTo(160, 320);
+    context.stroke();
+    context.fillStyle = "#2b8ac6";
+    context.beginPath();
+    context.arc(90, 65, 3, 0, Math.PI * 2);
+    context.arc(110, 65, 3, 0, Math.PI * 2);
+    context.fill();
+    context.strokeStyle = "#f06455";
+    context.lineWidth = 6;
+    context.beginPath();
+    context.moveTo(90, 82);
+    context.lineTo(110, 82);
+    context.stroke();
+    const blob = await new Promise<Blob>((resolve, reject) => {
+      canvas.toBlob((value) => {
+        if (value === null) reject(new Error("PNG encoding failed."));
+        else resolve(value);
+      }, "image/png");
+    });
+    return Array.from(new Uint8Array(await blob.arrayBuffer()));
+  });
+  return Buffer.from(bytes);
+}
+
 async function browserGeneratedAsymmetricHollowPng(page: Page): Promise<Buffer> {
   const bytes = await page.evaluate(async () => {
     const canvas = document.createElement("canvas");
@@ -341,6 +396,38 @@ async function openAutomaticStickSkeleton(page: Page, timeMs = 0): Promise<Locat
   await expect(stage).toHaveAttribute("data-skeleton-overlay", "visible");
   await expect(page.getByText("Automatic result accepted with no corrections.")).toBeVisible();
   return stage;
+}
+
+async function openAutomaticOffCenterStickSkeleton(page: Page, timeMs = 0): Promise<Locator> {
+  await page.goto(`/?deterministic=1&time=${timeMs}`);
+  await page.getByLabel(/upload a photo/i).setInputFiles({
+    name: "automatic-off-center-stick.png",
+    mimeType: "image/png",
+    buffer: await browserGeneratedOffCenterStickPng(page),
+  });
+  await completeCharacterConfirmation(page);
+  const stage = page.locator(".puppet-stage-frame");
+  await expect(stage).toHaveAttribute("data-rig-provenance", "automatic-analysis");
+  await page.getByRole("button", { name: "Show skeleton overlay" }).click();
+  await expect(stage).toHaveAttribute("data-skeleton-overlay", "visible");
+  return stage;
+}
+
+async function openAutomaticOffCenterStickJoints(page: Page): Promise<Locator> {
+  await page.goto("/?deterministic=1");
+  await page.getByLabel(/upload a photo/i).setInputFiles({
+    name: "automatic-off-center-stick.png",
+    mimeType: "image/png",
+    buffer: await browserGeneratedOffCenterStickPng(page),
+  });
+  const confirmation = page.getByRole("region", { name: "Confirm your character" });
+  await confirmation.getByRole("button", { name: "Continue to outline" }).click();
+  await confirmation.getByRole("button", { name: "Continue to joints" }).click();
+  await expect(confirmation.getByRole("button", { name: "Joints" })).toHaveAttribute(
+    "aria-current",
+    "step",
+  );
+  return confirmation.locator(".dl-correction-preview");
 }
 
 async function openAutomaticAsymmetricHollowSkeleton(page: Page, timeMs = 0): Promise<Locator> {
@@ -804,6 +891,33 @@ test("places automatic stick joints on the animated overlay", async ({ page }, t
   await openAutomaticStickSkeleton(page, 400);
 });
 
+test("anchors an off-center thin torso to the drawn arm branch", async ({ page }, testInfo) => {
+  requireDesktop(testInfo);
+  const preview = await openAutomaticOffCenterStickJoints(page);
+  const position = async (name: string): Promise<readonly [number, number]> =>
+    preview.getByRole("button", { name: `Move ${name} joint` }).evaluate((element) => {
+      const circle = element as SVGCircleElement;
+      return [Number(circle.getAttribute("cx")), Number(circle.getAttribute("cy"))] as const;
+    });
+  const torso = await position("torso");
+  const leftShoulder = await position("left shoulder");
+  const rightShoulder = await position("right shoulder");
+
+  expect(Math.hypot(torso[0] - 102, torso[1] - 150)).toBeLessThanOrEqual(8);
+  expect(rightShoulder[0] - leftShoulder[0]).toBeLessThan(20);
+  expect(Math.abs((leftShoulder[0] + rightShoulder[0]) / 2 - torso[0])).toBeLessThan(5);
+});
+
+test("defaults the Face brush to 12 px", async ({ page }, testInfo) => {
+  requireDesktop(testInfo);
+  await openFixture(page);
+  await page.getByRole("button", { name: "Fix character", exact: true }).click();
+  await page.getByRole("tab", { name: "Face" }).click();
+
+  await expect(page.getByRole("slider", { name: "Face brush size" })).toHaveValue("12");
+  await expect(page.locator(".dl-face-size output")).toHaveText("12px");
+});
+
 test("places automatic asymmetric arm joints on the source strokes", async ({ page }, testInfo) => {
   requireDesktop(testInfo);
   const preview = await openAutomaticAsymmetricHollowJoints(page);
@@ -915,6 +1029,19 @@ test(
     await expect(stage).toHaveScreenshot("automatic-stick-skeleton-desktop.png");
     const waveStage = await openAutomaticStickSkeleton(page, 400);
     await expect(waveStage).toHaveScreenshot("automatic-stick-wave-skeleton-desktop.png");
+  },
+);
+
+test(
+  "automatic off-center stick confirmation and Wave desktop @screenshot",
+  { tag: "@screenshot" },
+  async ({ page }, testInfo) => {
+    requireDesktop(testInfo);
+    const preview = await openAutomaticOffCenterStickJoints(page);
+    await page.evaluate(() => document.fonts.ready);
+    await expect(preview).toHaveScreenshot("automatic-off-center-stick-joints-desktop.png");
+    const waveStage = await openAutomaticOffCenterStickSkeleton(page, 800);
+    await expect(waveStage).toHaveScreenshot("automatic-off-center-stick-wave-desktop.png");
   },
 );
 

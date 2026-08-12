@@ -35,6 +35,15 @@ const JOINT_NAMES = [
 
 const PARENT_INDICES = [-1, 0, 1, 1, 3, 4, 1, 6, 7, 0, 9, 10, 0, 12, 13] as const;
 
+const BODY_GROUP_JOINT_CHAINS = [
+  { group: "head", joints: [2] },
+  { group: "torso", joints: [1, 0] },
+  { group: "left-arm", joints: [3, 4, 5] },
+  { group: "right-arm", joints: [6, 7, 8] },
+  { group: "left-leg", joints: [9, 10, 11] },
+  { group: "right-leg", joints: [12, 13, 14] },
+] as const;
+
 interface NormalizedPoint {
   readonly x: number;
   readonly y: number;
@@ -106,8 +115,8 @@ export async function createAutomaticRig(
     hashMask(artwork.width, artwork.height, analysis.visualMask),
     hashMask(artwork.width, artwork.height, analysis.supportMask),
   ]);
-  const mesh = createGridMesh(artwork.width, artwork.height, bounds);
   const jointPoints = inferJointPoints(analysis, artwork.width);
+  const mesh = createGridMesh(artwork.width, artwork.height, bounds, jointPoints);
   const confidence = analysis.mode === "source-alpha" ? 0.72 : 0.58;
 
   const candidate = {
@@ -154,7 +163,7 @@ export async function createAutomaticRig(
     models: {
       detectorVersion: "doodle-life-local-bounds-v1",
       segmentationVersion: `doodle-life-local-${analysis.mode}-v1`,
-      poseVersion: "doodle-life-mask-profile-heuristic-v5",
+      poseVersion: "doodle-life-mask-profile-heuristic-v6",
     },
   } satisfies RigArtifact;
 
@@ -593,9 +602,27 @@ function findTorsoSpan(
     maximumX,
     Math.max(2, Math.ceil(rowCount * 0.55)),
   );
-  const persistentPair = closestOutlinePair(persistentRuns, centerX, bounds.width);
+  const supportedRuns = persistentRuns.filter((run) => {
+    for (let x = run.left; x <= run.right; x += 1) {
+      if (hasDownwardTorsoSupport(mask, sourceWidth, bounds, x, maximumY)) {
+        return true;
+      }
+    }
+    return false;
+  });
+  const persistentPair = closestOutlinePair(supportedRuns, centerX, bounds.width);
   if (persistentPair !== null) {
     return persistentPair;
+  }
+  const thinPersistentRun = [...supportedRuns]
+    .filter((run) => (run.right - run.left + 1) / bounds.width <= 0.13)
+    .sort(
+      (left, right) =>
+        Math.abs((left.left + left.right) / 2 - centerX) -
+        Math.abs((right.left + right.right) / 2 - centerX),
+    )[0];
+  if (thinPersistentRun !== undefined) {
+    return thinPersistentRun;
   }
   const candidates: HorizontalSpan[] = [];
 
@@ -846,6 +873,7 @@ function createGridMesh(
   sourceWidth: number,
   sourceHeight: number,
   bounds: NonNullable<LocalArtworkAnalysis["bounds"]>,
+  jointPoints: readonly NormalizedPoint[],
 ): MeshContract {
   const restPositions: number[] = [];
   const textureUVs: number[] = [];
@@ -873,6 +901,7 @@ function createGridMesh(
       const bodyGroup = classifyBodyGroup(
         (column + 0.5) / (GRID_COLUMNS - 1),
         (row + 0.5) / (GRID_ROWS - 1),
+        jointPoints,
       );
       bodyGroupPerTriangle.push(bodyGroup, bodyGroup);
     }
@@ -887,20 +916,54 @@ function createGridMesh(
   };
 }
 
-function classifyBodyGroup(normalizedX: number, normalizedY: number): string {
-  if (normalizedY < 0.25) {
-    return "head";
-  }
-  if (normalizedY < 0.58) {
-    if (normalizedX < 0.3) {
-      return "left-arm";
+function classifyBodyGroup(
+  normalizedX: number,
+  normalizedY: number,
+  jointPoints: readonly NormalizedPoint[],
+): string {
+  let closestGroup = "torso";
+  let closestDistanceSquared = Number.POSITIVE_INFINITY;
+  for (const chain of BODY_GROUP_JOINT_CHAINS) {
+    const points = chain.joints
+      .map((jointIndex) => jointPoints[jointIndex])
+      .filter((point): point is NormalizedPoint => point !== undefined);
+    const distanceSquared = distanceToPolylineSquared(normalizedX, normalizedY, points);
+    if (distanceSquared < closestDistanceSquared) {
+      closestDistanceSquared = distanceSquared;
+      closestGroup = chain.group;
     }
-    if (normalizedX > 0.7) {
-      return "right-arm";
-    }
-    return "torso";
   }
-  return normalizedX < 0.5 ? "left-leg" : "right-leg";
+  return closestGroup;
+}
+
+function distanceToPolylineSquared(
+  x: number,
+  y: number,
+  points: readonly NormalizedPoint[],
+): number {
+  if (points.length === 1) {
+    const point = points[0];
+    return point === undefined ? Number.POSITIVE_INFINITY : (x - point.x) ** 2 + (y - point.y) ** 2;
+  }
+  let closest = Number.POSITIVE_INFINITY;
+  for (let index = 0; index < points.length - 1; index += 1) {
+    const start = points[index];
+    const end = points[index + 1];
+    if (start === undefined || end === undefined) {
+      continue;
+    }
+    const spanX = end.x - start.x;
+    const spanY = end.y - start.y;
+    const lengthSquared = spanX * spanX + spanY * spanY;
+    const progress =
+      lengthSquared < 1e-8
+        ? 0
+        : Math.max(0, Math.min(1, ((x - start.x) * spanX + (y - start.y) * spanY) / lengthSquared));
+    const closestX = start.x + spanX * progress;
+    const closestY = start.y + spanY * progress;
+    closest = Math.min(closest, (x - closestX) ** 2 + (y - closestY) ** 2);
+  }
+  return closest;
 }
 
 function findExistingFaceRegions(

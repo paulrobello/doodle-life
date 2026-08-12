@@ -98,6 +98,25 @@ describe("automatic puppet rig", () => {
     expect(centerX - leftHip[0]).toBeCloseTo(rightHip[0] - centerX, 1);
   });
 
+  it("finds an off-center thin torso instead of falling back to the artwork bounds", async () => {
+    const artwork = await createOffCenterStickFigureArtwork(220, 360);
+    const analysis = analyzeArtworkLocally(artwork);
+    const rig = await createAutomaticRig(artwork, analysis);
+    if (analysis.bounds === null) {
+      throw new Error("The off-center stick fixture must have foreground bounds.");
+    }
+
+    const torso = jointPosition(rig, "torso");
+    const leftShoulder = jointPosition(rig, "left-shoulder");
+    const rightShoulder = jointPosition(rig, "right-shoulder");
+    const boundsCenterX = analysis.bounds.x + (analysis.bounds.width - 1) / 2;
+
+    expectJointNear(rig, "torso", 102, 150, 7);
+    expect(Math.abs(torso[0] - boundsCenterX)).toBeGreaterThan(5);
+    expect(rightShoulder[0] - leftShoulder[0]).toBeLessThan(20);
+    expect(Math.abs((leftShoulder[0] + rightShoulder[0]) / 2 - torso[0])).toBeLessThan(5);
+  });
+
   it("keeps shoulder and hip anchors separated on a hollow torso outline", async () => {
     const artwork = await createHollowFigureArtwork(96, 144);
     const analysis = analyzeArtworkLocally(artwork);
@@ -158,6 +177,14 @@ describe("automatic puppet rig", () => {
     expectJointNear(rig, "left-foot", 93, 328, 8);
     expectJointNear(rig, "right-knee", 125, 285, 8);
     expectJointNear(rig, "right-foot", 127, 328, 8);
+  });
+
+  it("labels inner arm mesh cells from the inferred skeleton instead of fixed screen thirds", async () => {
+    const artwork = await createOutstretchedReferenceFigureArtwork(220, 360);
+    const rig = await createAutomaticRig(artwork, analyzeArtworkLocally(artwork));
+
+    expect(bodyGroupNearestPoint(rig, 145, 162)).toBe("right-arm");
+    expect(bodyGroupNearestPoint(rig, 75, 169)).toBe("left-arm");
   });
 
   it("follows asymmetric leg strokes through the knees to the ankle and heel pivots", async () => {
@@ -306,6 +333,39 @@ describe("curated puppet motions", () => {
     }
   });
 
+  it("deforms the whole Wave arm continuously from its skeleton", async () => {
+    const artwork = await createOutstretchedReferenceFigureArtwork(220, 360);
+    const rig = await createAutomaticRig(artwork, analyzeArtworkLocally(artwork));
+    const wave = clipById(createCuratedMotionLibrary(rig), "wave");
+    const apex = wave.frames[2]?.vertexPositions;
+    if (apex === undefined) {
+      throw new Error("Wave needs an apex frame.");
+    }
+
+    const shoulder = jointPosition(rig, "right-shoulder");
+    const elbow = jointPosition(rig, "right-elbow");
+    const allVertices = Array.from(
+      { length: rig.mesh.restPositions.length / 2 },
+      (_, index) => index,
+    );
+    const innerArmVertex = closestVertex(rig, allVertices, [
+      shoulder[0] + (elbow[0] - shoulder[0]) * 0.3,
+      shoulder[1] + (elbow[1] - shoulder[1]) * 0.3,
+    ]);
+    const outerArmVertex = closestVertex(rig, allVertices, [
+      shoulder[0] + (elbow[0] - shoulder[0]) * 0.7,
+      shoulder[1] + (elbow[1] - shoulder[1]) * 0.7,
+    ]);
+    const innerLift =
+      (rig.mesh.restPositions[innerArmVertex * 2 + 1] ?? 0) - (apex[innerArmVertex * 2 + 1] ?? 0);
+    const outerLift =
+      (rig.mesh.restPositions[outerArmVertex * 2 + 1] ?? 0) - (apex[outerArmVertex * 2 + 1] ?? 0);
+
+    expect(innerLift).toBeGreaterThan(4);
+    expect(outerLift).toBeGreaterThan(innerLift);
+    expect(outerLift - innerLift).toBeLessThan(18);
+  });
+
   it("emits only references, geometry, and metadata—not RGB payloads", async () => {
     const rig = await createRig(40, 60);
     const clips = createCuratedMotionLibrary(rig);
@@ -416,6 +476,26 @@ async function createHollowFigureArtwork(width: number, height: number): Promise
   drawThickSegment(data, width, height, left, bottom, width * 0.28, height * 0.97, 3, color);
   drawThickSegment(data, width, height, right, bottom, width * 0.72, height * 0.97, 3, color);
   drawRing(data, width, height, width * 0.5, height * 0.16, width * 0.12, 3, color);
+  return createCanonicalArtwork({ width, height, data });
+}
+
+async function createOffCenterStickFigureArtwork(
+  width: number,
+  height: number,
+): Promise<CanonicalArtwork> {
+  const data = new Uint8ClampedArray(width * height * 4);
+  const color = [45, 30, 60, 255] as const;
+  drawRing(data, width, height, 100, 70, 30, 3, color);
+  drawThickSegment(data, width, height, 100, 100, 102, 150, 3, color);
+  drawThickSegment(data, width, height, 102, 150, 110, 245, 3, color);
+  drawThickSegment(data, width, height, 102, 150, 60, 185, 3, color);
+  drawThickSegment(data, width, height, 60, 185, 8, 215, 3, color);
+  drawThickSegment(data, width, height, 102, 150, 155, 165, 3, color);
+  drawThickSegment(data, width, height, 155, 165, 215, 195, 3, color);
+  drawThickSegment(data, width, height, 110, 245, 85, 320, 3, color);
+  drawThickSegment(data, width, height, 110, 245, 140, 320, 3, color);
+  drawThickSegment(data, width, height, 85, 320, 65, 320, 3, color);
+  drawThickSegment(data, width, height, 140, 320, 160, 320, 3, color);
   return createCanonicalArtwork({ width, height, data });
 }
 
@@ -660,6 +740,30 @@ function bodyGroupVertices(rig: RigArtifact, group: string): readonly number[] {
     }
   });
   return [...vertices];
+}
+
+function bodyGroupNearestPoint(rig: RigArtifact, x: number, y: number): string {
+  let closestGroup = "torso";
+  let closestDistance = Number.POSITIVE_INFINITY;
+  for (
+    let triangleIndex = 0;
+    triangleIndex < rig.mesh.bodyGroupPerTriangle.length;
+    triangleIndex += 1
+  ) {
+    const vertices = [0, 1, 2].map(
+      (corner) => rig.mesh.triangleIndices[triangleIndex * 3 + corner] ?? 0,
+    );
+    const centerX =
+      vertices.reduce((sum, vertex) => sum + (rig.mesh.restPositions[vertex * 2] ?? 0), 0) / 3;
+    const centerY =
+      vertices.reduce((sum, vertex) => sum + (rig.mesh.restPositions[vertex * 2 + 1] ?? 0), 0) / 3;
+    const distance = Math.hypot(centerX - x, centerY - y);
+    if (distance < closestDistance) {
+      closestDistance = distance;
+      closestGroup = rig.mesh.bodyGroupPerTriangle[triangleIndex] ?? "torso";
+    }
+  }
+  return closestGroup;
 }
 
 function closestVertex(
