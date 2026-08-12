@@ -95,11 +95,18 @@ test("styles reveal actions in both system color schemes", async ({ page }) => {
 
   const startOver = page.getByRole("button", { name: /start over/i });
   const fixCharacter = page.getByRole("button", { name: "Fix character", exact: true });
+  const backgroundColors = page.getByRole("group", { name: "Background color" });
+  const backgroundPresetNames = ["Paper", "Sky", "Sunshine", "Mint", "Lavender"] as const;
   await expect(startOver).toHaveCSS("background-color", "rgb(43, 64, 80)");
   await expect(startOver).toHaveCSS("border-top-width", "2px");
   await expect(startOver).toHaveCSS("font-weight", "800");
   await expect(fixCharacter).toHaveCSS("background-color", "rgb(244, 185, 66)");
   await expect(fixCharacter).toHaveCSS("font-weight", "800");
+  for (const name of backgroundPresetNames) {
+    await expect(
+      backgroundColors.getByRole("button", { name: `Use ${name} background`, exact: true }),
+    ).toHaveCSS("color", "rgb(23, 50, 77)");
+  }
 
   await startOver.focus();
   await expect(startOver).toHaveCSS("outline-width", "4px");
@@ -111,6 +118,11 @@ test("styles reveal actions in both system color schemes", async ({ page }) => {
   await page.emulateMedia({ colorScheme: "light" });
   await expect(startOver).toHaveCSS("background-color", "rgb(255, 255, 255)");
   await expect(fixCharacter).toHaveCSS("background-color", "rgb(244, 185, 66)");
+  for (const name of backgroundPresetNames) {
+    await expect(
+      backgroundColors.getByRole("button", { name: `Use ${name} background`, exact: true }),
+    ).toHaveCSS("color", "rgb(23, 50, 77)");
+  }
 });
 
 test("places motion controls directly below the animated canvas", async ({ page }) => {

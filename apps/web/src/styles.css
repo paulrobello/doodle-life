@@ -937,6 +937,10 @@ h1 em {
   cursor: pointer;
 }
 
+.studio-controls button[data-background-color] {
+  color: var(--accent-ink);
+}
+
 .studio-controls button[aria-pressed="true"] {
   color: var(--accent-ink);
   background: var(--sky);
