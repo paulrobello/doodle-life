@@ -1,5 +1,6 @@
 import {
   type MotionClip,
+  parseRigArtifact,
   type RigArtifact,
   validateMotionClip,
   validateMotionCompatibility,
@@ -18,6 +19,9 @@ describe("automatic puppet rig", () => {
   it("constructs a deterministic valid grid rig from immutable artwork and masks", async () => {
     const artwork = await createPersonArtwork(40, 60);
     const analysis = analyzeArtworkLocally(artwork);
+    if (analysis.bounds === null) {
+      throw new Error("The representative person artwork must have foreground bounds.");
+    }
 
     const first = await createAutomaticRig(artwork, analysis);
     const second = await createAutomaticRig(artwork, analysis);
@@ -43,6 +47,22 @@ describe("automatic puppet rig", () => {
     );
     expect(first.skeleton.jointNames).toContain("left-foot");
     expect(first.skeleton.jointNames).toContain("right-foot");
+    expectNormalizedJoint(first, analysis.bounds, "left-shoulder", 0.38, 0.36);
+    expectNormalizedJoint(first, analysis.bounds, "right-shoulder", 0.62, 0.36);
+    expectNormalizedJoint(first, analysis.bounds, "pelvis", 0.5, 0.7);
+    expectNormalizedJoint(first, analysis.bounds, "left-hip", 0.44, 0.78);
+    expectNormalizedJoint(first, analysis.bounds, "right-hip", 0.56, 0.78);
+
+    const leftShoulder = jointPosition(first, "left-shoulder");
+    const rightShoulder = jointPosition(first, "right-shoulder");
+    const leftHip = jointPosition(first, "left-hip");
+    const rightHip = jointPosition(first, "right-hip");
+    const centerX = analysis.bounds.x + (analysis.bounds.width - 1) / 2;
+    expect(centerX - leftShoulder[0]).toBeCloseTo(rightShoulder[0] - centerX, 10);
+    expect(centerX - leftHip[0]).toBeCloseTo(rightHip[0] - centerX, 10);
+    expect(leftShoulder[1]).toBe(rightShoulder[1]);
+    expect(leftHip[1]).toBe(rightHip[1]);
+    expect(leftHip[1]).toBeGreaterThan(first.skeleton.restPositions[1] ?? 0);
     expect(first.faceControlRegions?.map((region) => region.name)).toEqual([
       "left-eye",
       "right-eye",
@@ -134,6 +154,54 @@ describe("curated puppet motions", () => {
     );
   });
 
+  it("anchors regenerated wave motion at corrected shoulders without cross-body influence", async () => {
+    const rig = await createRig(80, 120);
+    const correctedPositions = [...rig.skeleton.restPositions];
+    const rightShoulderIndex = rig.skeleton.jointNames.indexOf("right-shoulder");
+    const bounds = meshBounds(rig);
+    correctedPositions[rightShoulderIndex * 2] = bounds.minimumX + bounds.width * 0.56;
+    correctedPositions[rightShoulderIndex * 2 + 1] = bounds.minimumY + bounds.height * 0.38;
+    const correctedRig = parseRigArtifact({
+      ...rig,
+      provenance: {
+        kind: "guardian-corrected",
+        description: "Test-only corrected shoulder position.",
+      },
+      skeleton: { ...rig.skeleton, restPositions: correctedPositions },
+    });
+    const automaticWave = clipById(createCuratedMotionLibrary(rig), "wave");
+    const correctedWave = clipById(createCuratedMotionLibrary(correctedRig), "wave");
+    const automaticApex = automaticWave.frames[2]?.vertexPositions;
+    const correctedApex = correctedWave.frames[2]?.vertexPositions;
+    if (automaticApex === undefined || correctedApex === undefined) {
+      throw new Error("Wave needs an apex frame.");
+    }
+
+    const shoulder = jointPosition(correctedRig, "right-shoulder");
+    const hand = jointPosition(correctedRig, "right-hand");
+    const rightArmVertices = bodyGroupVertices(correctedRig, "right-arm");
+    const proximalVertex = closestVertex(correctedRig, rightArmVertices, shoulder);
+    const distalVertex = closestVertex(correctedRig, rightArmVertices, hand);
+    const proximalDisplacement = vertexDisplacement(correctedRig, correctedApex, proximalVertex);
+    const distalDisplacement = vertexDisplacement(correctedRig, correctedApex, distalVertex);
+
+    expect(proximalDisplacement).toBeLessThan(distalDisplacement * 0.35);
+    expect(distalDisplacement).toBeGreaterThan(bounds.height * 0.12);
+    expect(correctedApex).not.toEqual(automaticApex);
+    for (
+      let vertexIndex = 0;
+      vertexIndex < correctedRig.mesh.restPositions.length / 2;
+      vertexIndex += 1
+    ) {
+      const restX = correctedRig.mesh.restPositions[vertexIndex * 2] ?? 0;
+      if (restX <= bounds.minimumX + bounds.width / 2) {
+        expect(correctedApex.slice(vertexIndex * 2, vertexIndex * 2 + 2)).toEqual(
+          automaticApex.slice(vertexIndex * 2, vertexIndex * 2 + 2),
+        );
+      }
+    }
+  });
+
   it("emits only references, geometry, and metadata—not RGB payloads", async () => {
     const rig = await createRig(40, 60);
     const clips = createCuratedMotionLibrary(rig);
@@ -198,6 +266,29 @@ function meshVertexSamplesVisibleArtwork(
   return visualMask[y * sourceWidth + x] > 0;
 }
 
+function jointPosition(rig: RigArtifact, name: string): readonly [number, number] {
+  const jointIndex = rig.skeleton.jointNames.indexOf(name);
+  if (jointIndex < 0) {
+    throw new Error(`Missing expected joint ${name}.`);
+  }
+  return [
+    rig.skeleton.restPositions[jointIndex * 2] ?? 0,
+    rig.skeleton.restPositions[jointIndex * 2 + 1] ?? 0,
+  ];
+}
+
+function expectNormalizedJoint(
+  rig: RigArtifact,
+  bounds: NonNullable<ReturnType<typeof analyzeArtworkLocally>["bounds"]>,
+  name: string,
+  expectedX: number,
+  expectedY: number,
+): void {
+  const [x, y] = jointPosition(rig, name);
+  expect((x - bounds.x) / (bounds.width - 1)).toBeCloseTo(expectedX, 10);
+  expect((y - bounds.y) / (bounds.height - 1)).toBeCloseTo(expectedY, 10);
+}
+
 function maximumVertexDisplacement(clip: MotionClip, rig: RigArtifact): number {
   let maximum = 0;
   for (const frame of clip.frames.slice(1)) {
@@ -230,6 +321,73 @@ function maximumHorizontalDisplacement(clip: MotionClip, rig: RigArtifact): numb
 function meshWidth(rig: RigArtifact): number {
   const xCoordinates = rig.mesh.restPositions.filter((_, index) => index % 2 === 0);
   return Math.max(...xCoordinates) - Math.min(...xCoordinates);
+}
+
+function meshBounds(rig: RigArtifact): {
+  readonly minimumX: number;
+  readonly minimumY: number;
+  readonly width: number;
+  readonly height: number;
+} {
+  const xCoordinates = rig.mesh.restPositions.filter((_, index) => index % 2 === 0);
+  const yCoordinates = rig.mesh.restPositions.filter((_, index) => index % 2 === 1);
+  const minimumX = Math.min(...xCoordinates);
+  const minimumY = Math.min(...yCoordinates);
+  return {
+    minimumX,
+    minimumY,
+    width: Math.max(...xCoordinates) - minimumX,
+    height: Math.max(...yCoordinates) - minimumY,
+  };
+}
+
+function bodyGroupVertices(rig: RigArtifact, group: string): readonly number[] {
+  const vertices = new Set<number>();
+  rig.mesh.bodyGroupPerTriangle.forEach((triangleGroup, triangleIndex) => {
+    if (triangleGroup !== group) {
+      return;
+    }
+    for (let corner = 0; corner < 3; corner += 1) {
+      const vertex = rig.mesh.triangleIndices[triangleIndex * 3 + corner];
+      if (vertex !== undefined) {
+        vertices.add(vertex);
+      }
+    }
+  });
+  return [...vertices];
+}
+
+function closestVertex(
+  rig: RigArtifact,
+  vertices: readonly number[],
+  point: readonly [number, number],
+): number {
+  const closest = [...vertices].sort((left, right) => {
+    const leftDistance = Math.hypot(
+      (rig.mesh.restPositions[left * 2] ?? 0) - point[0],
+      (rig.mesh.restPositions[left * 2 + 1] ?? 0) - point[1],
+    );
+    const rightDistance = Math.hypot(
+      (rig.mesh.restPositions[right * 2] ?? 0) - point[0],
+      (rig.mesh.restPositions[right * 2 + 1] ?? 0) - point[1],
+    );
+    return leftDistance - rightDistance || left - right;
+  })[0];
+  if (closest === undefined) {
+    throw new Error("Expected at least one body-group vertex.");
+  }
+  return closest;
+}
+
+function vertexDisplacement(
+  rig: RigArtifact,
+  posed: readonly number[],
+  vertexIndex: number,
+): number {
+  return Math.hypot(
+    (posed[vertexIndex * 2] ?? 0) - (rig.mesh.restPositions[vertexIndex * 2] ?? 0),
+    (posed[vertexIndex * 2 + 1] ?? 0) - (rig.mesh.restPositions[vertexIndex * 2 + 1] ?? 0),
+  );
 }
 
 function clipById(clips: readonly MotionClip[], id: string): MotionClip {

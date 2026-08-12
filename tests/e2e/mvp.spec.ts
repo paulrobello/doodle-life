@@ -1,5 +1,12 @@
 import { Buffer } from "node:buffer";
-import { type Download, expect, type Page, type TestInfo, test } from "@playwright/test";
+import {
+  type Download,
+  expect,
+  type Locator,
+  type Page,
+  type TestInfo,
+  test,
+} from "@playwright/test";
 
 const FIXTURE_PATH = "/?fixture=1&deterministic=1&time=500";
 const DIAGNOSTICS_PATH = "/diagnostics?fixture=1&deterministic=1&time=500";
@@ -102,6 +109,29 @@ async function browserGeneratedPng(page: Page): Promise<Buffer> {
     return Array.from(new Uint8Array(await blob.arrayBuffer()));
   });
   return Buffer.from(bytes);
+}
+
+async function openCorrectedWave(page: Page): Promise<Locator> {
+  await page.goto("/?deterministic=1&time=400");
+  await page.getByLabel(/upload a photo/i).setInputFiles({
+    name: "corrected-doodle.png",
+    mimeType: "image/png",
+    buffer: await browserGeneratedPng(page),
+  });
+
+  await page.getByRole("button", { name: "Fix character", exact: true }).click();
+  await page.getByRole("tab", { name: "Skeleton" }).click();
+  const shoulder = page.getByRole("button", { name: "Move right shoulder joint" });
+  await shoulder.press("Shift+ArrowLeft");
+  await shoulder.press("Shift+ArrowDown");
+
+  const stage = page.locator(".puppet-stage-frame");
+  await expect(stage).toHaveAttribute("data-rig-provenance", "guardian-corrected");
+
+  await page.getByRole("button", { name: "Close fixes", exact: true }).click();
+  await page.getByRole("button", { name: "Show skeleton overlay" }).click();
+  await expect(stage).toHaveAttribute("data-skeleton-overlay", "visible");
+  return stage;
 }
 
 async function downloadedBytes(download: Download): Promise<Buffer> {
@@ -259,6 +289,22 @@ test("decodes an actual PNG upload into the automatic reveal", async ({ page }, 
     }),
   ).toBeVisible();
 });
+
+test("applies corrected shoulder anchors to the animated overlay", async ({ page }, testInfo) => {
+  requireDesktop(testInfo);
+  await openCorrectedWave(page);
+});
+
+test(
+  "corrected shoulder wave desktop @screenshot",
+  { tag: "@screenshot" },
+  async ({ page }, testInfo) => {
+    requireDesktop(testInfo);
+    const stage = await openCorrectedWave(page);
+    await page.evaluate(() => document.fonts.ready);
+    await expect(stage).toHaveScreenshot("corrected-wave-skeleton-desktop.png");
+  },
+);
 
 test("saves locally and opens the project after a reload", async ({ page }, testInfo) => {
   requireDesktop(testInfo);

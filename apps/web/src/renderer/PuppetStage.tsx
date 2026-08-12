@@ -435,6 +435,7 @@ export function PuppetStage(props: PuppetStageProps) {
     <div
       className="puppet-stage-frame"
       data-renderer={rendererName}
+      data-rig-provenance={props.rig.provenance.kind}
       data-skeleton-overlay={props.showSkeletonDebug ? "visible" : "hidden"}
     >
       <div className="puppet-stage" ref={hostRef} />

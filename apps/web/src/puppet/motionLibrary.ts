@@ -97,7 +97,7 @@ function createMotionClip(id: CuratedMotionId, rig: RigArtifact): MotionClip {
     const pose = poseFor(id, phase);
     return {
       timeMs: specification.durationMs * phase,
-      vertexPositions: applyPose(rig.mesh.restPositions, vertexGroups, bounds, pose),
+      vertexPositions: applyPose(rig, vertexGroups, bounds, pose),
       rootTranslation: [(pose.rootX ?? 0) * bounds.width, (pose.rootY ?? 0) * bounds.height],
     };
   });
@@ -174,11 +174,12 @@ function inferVertexGroups(rig: RigArtifact, vertexCount: number): readonly stri
 }
 
 function applyPose(
-  restPositions: readonly number[],
+  rig: RigArtifact,
   vertexGroups: readonly string[],
   bounds: MeshBounds,
   pose: NormalizedPose,
 ): readonly number[] {
+  const restPositions = rig.mesh.restPositions;
   const centerX = (bounds.minimumX + bounds.maximumX) / 2;
   const centerY = (bounds.minimumY + bounds.maximumY) / 2;
   const positions: number[] = [];
@@ -186,20 +187,69 @@ function applyPose(
     const restX = restPositions[index];
     const restY = restPositions[index + 1];
     const normalizedY = (restY - centerY) / bounds.height;
-    const groupOffset = pose.groupOffsets?.[vertexGroups[index / 2]] ?? [0, 0];
+    const group = vertexGroups[index / 2] ?? "torso";
+    const groupOffset = pose.groupOffsets?.[group] ?? [0, 0];
+    const groupWeight = groupDeformationWeight(rig, group, restX, restY);
     positions.push(
       centerX +
         (restX - centerX) * (1 + (pose.scaleX ?? 0)) +
         (pose.globalX ?? 0) * bounds.width +
         (pose.lean ?? 0) * normalizedY * bounds.width +
-        groupOffset[0] * bounds.width,
+        groupOffset[0] * bounds.width * groupWeight,
       centerY +
         (restY - centerY) * (1 + (pose.scaleY ?? 0)) +
         (pose.globalY ?? 0) * bounds.height +
-        groupOffset[1] * bounds.height,
+        groupOffset[1] * bounds.height * groupWeight,
     );
   }
   return positions;
+}
+
+const GROUP_JOINT_SPANS: Readonly<
+  Record<string, readonly [proximalJoint: string, distalJoint: string]>
+> = {
+  head: ["torso", "head"],
+  "left-arm": ["left-shoulder", "left-hand"],
+  "right-arm": ["right-shoulder", "right-hand"],
+  "left-leg": ["left-hip", "left-foot"],
+  "right-leg": ["right-hip", "right-foot"],
+};
+
+function groupDeformationWeight(
+  rig: RigArtifact,
+  group: string,
+  vertexX: number,
+  vertexY: number,
+): number {
+  const span = GROUP_JOINT_SPANS[group];
+  if (span === undefined) {
+    return 1;
+  }
+  const proximal = jointPosition(rig, span[0]);
+  const distal = jointPosition(rig, span[1]);
+  if (proximal === null || distal === null) {
+    return 1;
+  }
+  const spanX = distal[0] - proximal[0];
+  const spanY = distal[1] - proximal[1];
+  const spanLengthSquared = spanX * spanX + spanY * spanY;
+  if (spanLengthSquared < 1e-8) {
+    return 1;
+  }
+  const projectedProgress =
+    ((vertexX - proximal[0]) * spanX + (vertexY - proximal[1]) * spanY) / spanLengthSquared;
+  const progress = Math.max(0, Math.min(1, projectedProgress));
+  return progress * progress * (3 - 2 * progress);
+}
+
+function jointPosition(rig: RigArtifact, name: string): readonly [number, number] | null {
+  const index = rig.skeleton.jointNames.indexOf(name);
+  if (index < 0 || !rig.skeleton.enabledFlags[index]) {
+    return null;
+  }
+  const x = rig.skeleton.restPositions[index * 2];
+  const y = rig.skeleton.restPositions[index * 2 + 1];
+  return x === undefined || y === undefined ? null : [x, y];
 }
 
 function poseFor(id: CuratedMotionId, phase: number): NormalizedPose {
