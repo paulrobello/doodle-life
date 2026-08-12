@@ -1,0 +1,231 @@
+import { describe, expect, it } from "vitest";
+import {
+  HAND_AUTHORED_FIXTURE_RIG,
+  HAND_AUTHORED_FIXTURE_SOURCE_HASH,
+  HAND_AUTHORED_FIXTURE_TEXTURE_METADATA,
+  HAND_AUTHORED_WAVE_CLIP,
+} from "./fixture";
+import {
+  assertMotionCompatible,
+  assertObservedSourceHash,
+  ContractValidationError,
+  createSourceOnlyRenderBinding,
+  normalizeMotionTime,
+  parseMotionClip,
+  parseRigArtifact,
+  SOURCE_ONLY_RENDER_FORMULA,
+  sampleMotionClip,
+  type ValidationIssue,
+  type ValidationResult,
+  validateMotionClip,
+  validateMotionCompatibility,
+  validateRigArtifact,
+} from "./index";
+
+function jsonClone<T>(value: T): T {
+  return JSON.parse(JSON.stringify(value)) as T;
+}
+
+function requiredEntry<T>(values: readonly T[], index: number): T {
+  const value = values[index];
+  if (value === undefined) {
+    throw new Error(`Expected entry at index ${index}`);
+  }
+  return value;
+}
+
+function issuePaths(result: ValidationResult<unknown>): readonly string[] {
+  return result.success ? [] : result.issues.map((issue: ValidationIssue) => issue.path);
+}
+
+describe("rig artifact contract", () => {
+  it("accepts the explicitly hand-authored fixture", () => {
+    const result = validateRigArtifact(HAND_AUTHORED_FIXTURE_RIG);
+
+    expect(result.success).toBe(true);
+    expect(HAND_AUTHORED_FIXTURE_RIG.provenance).toMatchObject({
+      kind: "hand-authored-fixture",
+    });
+    expect(HAND_AUTHORED_FIXTURE_RIG.models).toEqual({
+      detectorVersion: null,
+      segmentationVersion: null,
+      poseVersion: null,
+    });
+    expect(HAND_AUTHORED_FIXTURE_TEXTURE_METADATA.label).toContain("not model output");
+  });
+
+  it("rejects a source texture that is not bound to sourceHash", () => {
+    const candidate = jsonClone(HAND_AUTHORED_FIXTURE_RIG) as unknown as {
+      artifacts: { originalTexture: { contentHash: string } };
+    };
+    candidate.artifacts.originalTexture.contentHash =
+      "sha256:0000000000000000000000000000000000000000000000000000000000000000";
+
+    const result = validateRigArtifact(candidate);
+
+    expect(result.success).toBe(false);
+    expect(issuePaths(result)).toContain("$.artifacts.originalTexture.contentHash");
+  });
+
+  it("rejects mismatched masks and invalid mesh indices", () => {
+    const candidate = jsonClone(HAND_AUTHORED_FIXTURE_RIG) as unknown as {
+      artifacts: { supportMask: { width: number } };
+      mesh: { triangleIndices: number[] };
+    };
+    candidate.artifacts.supportMask.width = 65;
+    candidate.mesh.triangleIndices[0] = 999;
+
+    const result = validateRigArtifact(candidate);
+
+    expect(result.success).toBe(false);
+    expect(issuePaths(result)).toEqual(
+      expect.arrayContaining(["$.artifacts.supportMask", "$.mesh.triangleIndices[0]"]),
+    );
+  });
+
+  it("rejects contradictory skeleton and face data", () => {
+    const candidate = jsonClone(HAND_AUTHORED_FIXTURE_RIG) as unknown as {
+      skeleton: {
+        visibility: string[];
+        enabledFlags: boolean[];
+        parentIndices: number[];
+      };
+      faceControlRegions: Array<{ vertexIndices: number[] }>;
+    };
+    candidate.skeleton.visibility[4] = "absent";
+    candidate.skeleton.enabledFlags[4] = true;
+    candidate.skeleton.parentIndices[5] = 8;
+    requiredEntry(candidate.faceControlRegions, 0).vertexIndices.push(999);
+
+    const result = validateRigArtifact(candidate);
+
+    expect(result.success).toBe(false);
+    expect(issuePaths(result)).toEqual(
+      expect.arrayContaining([
+        "$.skeleton.enabledFlags[4]",
+        "$.skeleton.parentIndices[5]",
+        "$.faceControlRegions[0].vertexIndices[4]",
+      ]),
+    );
+  });
+
+  it("throws a structured error when parsing invalid input", () => {
+    expect(() => parseRigArtifact({})).toThrow(ContractValidationError);
+  });
+
+  it("deep-freezes fixture metadata so tests cannot silently rewrite provenance", () => {
+    expect(Object.isFrozen(HAND_AUTHORED_FIXTURE_RIG)).toBe(true);
+    expect(Object.isFrozen(HAND_AUTHORED_FIXTURE_RIG.artifacts.originalTexture)).toBe(true);
+    expect(Object.isFrozen(HAND_AUTHORED_WAVE_CLIP.frames)).toBe(true);
+  });
+});
+
+describe("source-only rendering contract", () => {
+  it("exposes only originalTexture multiplied by visualMask", () => {
+    const binding = createSourceOnlyRenderBinding(HAND_AUTHORED_FIXTURE_RIG);
+
+    expect(binding.formula).toBe(SOURCE_ONLY_RENDER_FORMULA);
+    expect(binding.sourceHash).toBe(HAND_AUTHORED_FIXTURE_SOURCE_HASH);
+    expect(binding.originalTexture.role).toBe("original-texture");
+    expect(binding.visualMask.role).toBe("visual-mask");
+    expect(Object.keys(binding).sort()).toEqual([
+      "formula",
+      "originalTexture",
+      "sourceHash",
+      "visualMask",
+    ]);
+    expect("supportMask" in binding).toBe(false);
+  });
+
+  it("detects source bytes whose observed hash no longer matches", () => {
+    expect(() =>
+      assertObservedSourceHash(HAND_AUTHORED_FIXTURE_RIG, HAND_AUTHORED_FIXTURE_SOURCE_HASH),
+    ).not.toThrow();
+    expect(() => assertObservedSourceHash(HAND_AUTHORED_FIXTURE_RIG, "sha256:changed")).toThrow(
+      ContractValidationError,
+    );
+  });
+});
+
+describe("motion clip contract", () => {
+  it("accepts the hand-authored clip and verifies it against the fixture rig", () => {
+    expect(validateMotionClip(HAND_AUTHORED_WAVE_CLIP).success).toBe(true);
+    expect(
+      validateMotionCompatibility(HAND_AUTHORED_WAVE_CLIP, HAND_AUTHORED_FIXTURE_RIG).success,
+    ).toBe(true);
+    expect(() =>
+      assertMotionCompatible(HAND_AUTHORED_WAVE_CLIP, HAND_AUTHORED_FIXTURE_RIG),
+    ).not.toThrow();
+  });
+
+  it("rejects non-monotonic frames and incomplete body depth metadata", () => {
+    const candidate = jsonClone(HAND_AUTHORED_WAVE_CLIP) as unknown as {
+      frames: Array<{ timeMs: number }>;
+      bodyGroupDepth: Array<{ bodyGroup: string; depth: number }>;
+    };
+    requiredEntry(candidate.frames, 1).timeMs = 0;
+    candidate.bodyGroupDepth.pop();
+
+    const parsed = validateMotionClip(candidate);
+
+    expect(parsed.success).toBe(false);
+    expect(issuePaths(parsed)).toContain("$.frames[1].timeMs");
+    if (!parsed.success) {
+      expect(parsed.issues.some((issue) => issue.message.includes("strictly increasing"))).toBe(
+        true,
+      );
+    }
+  });
+
+  it("rejects a clip paired with a different source rig", () => {
+    const candidate = jsonClone(HAND_AUTHORED_WAVE_CLIP) as unknown as {
+      rigSourceHash: `sha256:${string}`;
+    };
+    candidate.rigSourceHash =
+      "sha256:0000000000000000000000000000000000000000000000000000000000000000";
+    const clip = parseMotionClip(candidate);
+
+    const result = validateMotionCompatibility(clip, HAND_AUTHORED_FIXTURE_RIG);
+
+    expect(result.success).toBe(false);
+    expect(issuePaths(result)).toContain("$.rigSourceHash");
+  });
+});
+
+describe("deterministic motion sampling", () => {
+  it("linearly interpolates baked vertex tracks without accumulated state", () => {
+    const first = sampleMotionClip(HAND_AUTHORED_WAVE_CLIP, 250);
+    const repeated = sampleMotionClip(HAND_AUTHORED_WAVE_CLIP, 250);
+    const descendingHalf = sampleMotionClip(HAND_AUTHORED_WAVE_CLIP, 750);
+
+    expect(first).toEqual(repeated);
+    expect(first.vertexPositions[18]).toBe(58);
+    expect(first.vertexPositions[19]).toBe(36);
+    expect(descendingHalf.vertexPositions[18]).toBe(58);
+    expect(descendingHalf.vertexPositions[19]).toBe(36);
+    expect(first.rootTranslation).toEqual([0, 0]);
+    expect(first.activeFootJoints).toEqual(["left-foot", "right-foot"]);
+  });
+
+  it("normalizes looped time, including negative elapsed time", () => {
+    expect(normalizeMotionTime(HAND_AUTHORED_WAVE_CLIP, 1250)).toBe(250);
+    expect(normalizeMotionTime(HAND_AUTHORED_WAVE_CLIP, -250)).toBe(750);
+    expect(sampleMotionClip(HAND_AUTHORED_WAVE_CLIP, 1000).sourceTimeMs).toBe(0);
+    expect(sampleMotionClip(HAND_AUTHORED_WAVE_CLIP, 1250)).toEqual(
+      sampleMotionClip(HAND_AUTHORED_WAVE_CLIP, 250),
+    );
+  });
+
+  it("clamps non-looping clips to their first and last frames", () => {
+    const candidate = jsonClone(HAND_AUTHORED_WAVE_CLIP) as unknown as { loop: boolean };
+    candidate.loop = false;
+    const clip = parseMotionClip(candidate);
+
+    expect(sampleMotionClip(clip, -1).vertexPositions).toEqual(
+      requiredEntry(clip.frames, 0).vertexPositions,
+    );
+    expect(sampleMotionClip(clip, 1001).vertexPositions).toEqual(
+      requiredEntry(clip.frames, clip.frames.length - 1).vertexPositions,
+    );
+  });
+});

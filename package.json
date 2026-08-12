@@ -1,0 +1,34 @@
+{
+  "name": "doodle-life",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "packageManager": "bun@1.3.14",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "build": "bun run --cwd packages/rig-format build && bun run --cwd packages/evaluation build && bun run --cwd apps/web build",
+    "dev": "bun run --cwd apps/web dev",
+    "format": "biome format --write .",
+    "format:check": "biome format .",
+    "evaluate": "bun run --cwd packages/evaluation baseline",
+    "lint": "biome lint .",
+    "test": "vitest run",
+    "test:browser": "playwright test",
+    "test:browser:headed": "PLAYWRIGHT_HEADLESS=0 playwright test",
+    "typecheck": "bun run --cwd packages/rig-format typecheck && bun run --cwd packages/evaluation typecheck && bun run --cwd apps/web typecheck"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.5.8",
+    "@playwright/test": "1.62.1",
+    "@types/react": "19.2.18",
+    "@types/react-dom": "19.2.4",
+    "@vitejs/plugin-react": "6.0.5",
+    "happy-dom": "20.11.2",
+    "typescript": "7.0.2",
+    "vite": "8.2.1",
+    "vitest": "4.1.10"
+  }
+}

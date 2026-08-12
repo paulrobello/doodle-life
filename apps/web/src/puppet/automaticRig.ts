@@ -1,0 +1,404 @@
+import {
+  deepFreezeContract,
+  type FaceControlRegion,
+  type MeshContract,
+  parseRigArtifact,
+  RIG_FORMAT_VERSION,
+  type RigArtifact,
+  type SourceHash,
+} from "@doodle-life/rig-format";
+
+import type { LocalArtworkAnalysis } from "../artwork/analysis";
+import { assertValidPixels, type CanonicalArtwork } from "../artwork/core";
+
+const GRID_COLUMNS = 7;
+const GRID_ROWS = 9;
+const SHA_256_PATTERN = /^[0-9a-f]{64}$/u;
+
+const JOINT_NAMES = [
+  "pelvis",
+  "torso",
+  "head",
+  "left-shoulder",
+  "left-elbow",
+  "left-hand",
+  "right-shoulder",
+  "right-elbow",
+  "right-hand",
+  "left-hip",
+  "left-knee",
+  "left-foot",
+  "right-hip",
+  "right-knee",
+  "right-foot",
+] as const;
+
+const PARENT_INDICES = [-1, 0, 1, 1, 3, 4, 1, 6, 7, 0, 9, 10, 0, 12, 13] as const;
+
+interface NormalizedPoint {
+  readonly x: number;
+  readonly y: number;
+}
+
+const JOINT_POINTS: readonly NormalizedPoint[] = [
+  { x: 0.5, y: 0.58 },
+  { x: 0.5, y: 0.4 },
+  { x: 0.5, y: 0.14 },
+  { x: 0.32, y: 0.32 },
+  { x: 0.19, y: 0.42 },
+  { x: 0.09, y: 0.53 },
+  { x: 0.68, y: 0.32 },
+  { x: 0.81, y: 0.42 },
+  { x: 0.91, y: 0.53 },
+  { x: 0.42, y: 0.58 },
+  { x: 0.4, y: 0.76 },
+  { x: 0.38, y: 0.96 },
+  { x: 0.58, y: 0.58 },
+  { x: 0.6, y: 0.76 },
+  { x: 0.62, y: 0.96 },
+];
+
+/**
+ * Builds an immediate geometry-only rig from local mask analysis. Artifact
+ * URIs identify canonical local assets; they never embed or invent RGB data.
+ */
+export async function createAutomaticRig(
+  artwork: CanonicalArtwork,
+  analysis: LocalArtworkAnalysis,
+): Promise<RigArtifact> {
+  assertValidInputs(artwork, analysis);
+  const bounds = analysis.bounds;
+  if (bounds === null) {
+    throw new Error("Automatic rigging requires a detected foreground character.");
+  }
+  if (bounds.width < 2 || bounds.height < 2) {
+    throw new Error("Automatic rigging requires foreground spanning at least two pixels per axis.");
+  }
+
+  const sourceHash = normalizeSourceHash(artwork.sourceHash);
+  const [visualMaskHash, supportMaskHash] = await Promise.all([
+    hashMask(artwork.width, artwork.height, analysis.visualMask),
+    hashMask(artwork.width, artwork.height, analysis.supportMask),
+  ]);
+  const mesh = createGridMesh(artwork.width, artwork.height, bounds);
+  const confidence = analysis.mode === "source-alpha" ? 0.72 : 0.58;
+
+  const candidate = {
+    rigFormatVersion: RIG_FORMAT_VERSION,
+    sourceHash,
+    provenance: {
+      kind: "automatic-analysis",
+      description:
+        "Deterministic local mask bounds, grid geometry, and front-facing heuristic joints; no generated imagery or learned pose output.",
+    },
+    artifacts: {
+      originalTexture: createArtifactReference(
+        "original-texture",
+        sourceHash,
+        artwork.width,
+        artwork.height,
+      ),
+      visualMask: createArtifactReference(
+        "visual-mask",
+        visualMaskHash,
+        artwork.width,
+        artwork.height,
+      ),
+      supportMask: createArtifactReference(
+        "support-mask",
+        supportMaskHash,
+        artwork.width,
+        artwork.height,
+      ),
+    },
+    mesh,
+    skeleton: {
+      jointNames: JOINT_NAMES,
+      parentIndices: PARENT_INDICES,
+      restPositions: JOINT_POINTS.flatMap((point) => [
+        bounds.x + point.x * (bounds.width - 1),
+        bounds.y + point.y * (bounds.height - 1),
+      ]),
+      confidence: JOINT_NAMES.map(() => confidence),
+      visibility: JOINT_NAMES.map(() => "visible" as const),
+      enabledFlags: JOINT_NAMES.map(() => true),
+    },
+    faceControlRegions: findExistingFaceRegions(mesh, artwork, analysis),
+    models: {
+      detectorVersion: "doodle-life-local-bounds-v1",
+      segmentationVersion: `doodle-life-local-${analysis.mode}-v1`,
+      poseVersion: "doodle-life-front-facing-heuristic-v1",
+    },
+  } satisfies RigArtifact;
+
+  return deepFreezeContract(parseRigArtifact(candidate));
+}
+
+export function normalizeSourceHash(value: string): SourceHash {
+  const digest = value.startsWith("sha256:") ? value.slice(7) : value;
+  if (!SHA_256_PATTERN.test(digest)) {
+    throw new TypeError("Artwork sourceHash must contain 64 lowercase SHA-256 hex characters.");
+  }
+  return `sha256:${digest}`;
+}
+
+function assertValidInputs(artwork: CanonicalArtwork, analysis: LocalArtworkAnalysis): void {
+  assertValidPixels(artwork);
+  const expectedMaskLength = artwork.width * artwork.height;
+  for (const [name, mask] of [
+    ["visualMask", analysis.visualMask],
+    ["supportMask", analysis.supportMask],
+  ] as const) {
+    if (mask.length !== expectedMaskLength) {
+      throw new RangeError(`${name} dimensions do not match the canonical artwork.`);
+    }
+  }
+
+  for (let index = 0; index < expectedMaskLength; index += 1) {
+    if (analysis.visualMask[index] > 0 && analysis.supportMask[index] === 0) {
+      throw new Error("supportMask must contain every visible artwork pixel.");
+    }
+  }
+
+  if (analysis.bounds !== null) {
+    const { x, y, width, height } = analysis.bounds;
+    if (
+      !Number.isInteger(x) ||
+      !Number.isInteger(y) ||
+      !Number.isInteger(width) ||
+      !Number.isInteger(height) ||
+      x < 0 ||
+      y < 0 ||
+      width <= 0 ||
+      height <= 0 ||
+      x + width > artwork.width ||
+      y + height > artwork.height
+    ) {
+      throw new RangeError("Analysis bounds must be an integer rectangle inside the artwork.");
+    }
+  }
+}
+
+function createGridMesh(
+  sourceWidth: number,
+  sourceHeight: number,
+  bounds: NonNullable<LocalArtworkAnalysis["bounds"]>,
+): MeshContract {
+  const restPositions: number[] = [];
+  const textureUVs: number[] = [];
+  for (let row = 0; row < GRID_ROWS; row += 1) {
+    const normalizedY = row / (GRID_ROWS - 1);
+    const y = bounds.y + normalizedY * (bounds.height - 1);
+    for (let column = 0; column < GRID_COLUMNS; column += 1) {
+      const normalizedX = column / (GRID_COLUMNS - 1);
+      const x = bounds.x + normalizedX * (bounds.width - 1);
+      restPositions.push(x, y);
+      textureUVs.push(x / sourceWidth, y / sourceHeight);
+    }
+  }
+
+  const triangleIndices: number[] = [];
+  const bodyGroupPerTriangle: string[] = [];
+  for (let row = 0; row < GRID_ROWS - 1; row += 1) {
+    for (let column = 0; column < GRID_COLUMNS - 1; column += 1) {
+      const topLeft = row * GRID_COLUMNS + column;
+      const topRight = topLeft + 1;
+      const bottomLeft = topLeft + GRID_COLUMNS;
+      const bottomRight = bottomLeft + 1;
+      triangleIndices.push(topLeft, topRight, bottomLeft, topRight, bottomRight, bottomLeft);
+
+      const bodyGroup = classifyBodyGroup(
+        (column + 0.5) / (GRID_COLUMNS - 1),
+        (row + 0.5) / (GRID_ROWS - 1),
+      );
+      bodyGroupPerTriangle.push(bodyGroup, bodyGroup);
+    }
+  }
+
+  return {
+    coordinateSpace: "source-pixels",
+    restPositions,
+    textureUVs,
+    triangleIndices,
+    bodyGroupPerTriangle,
+  };
+}
+
+function classifyBodyGroup(normalizedX: number, normalizedY: number): string {
+  if (normalizedY < 0.25) {
+    return "head";
+  }
+  if (normalizedY < 0.58) {
+    if (normalizedX < 0.3) {
+      return "left-arm";
+    }
+    if (normalizedX > 0.7) {
+      return "right-arm";
+    }
+    return "torso";
+  }
+  return normalizedX < 0.5 ? "left-leg" : "right-leg";
+}
+
+function findExistingFaceRegions(
+  mesh: MeshContract,
+  artwork: CanonicalArtwork,
+  analysis: LocalArtworkAnalysis,
+): readonly FaceControlRegion[] {
+  const bounds = analysis.bounds;
+  if (bounds === null) {
+    return [];
+  }
+
+  const targets = [
+    { name: "left-eye", minimumX: 0.28, maximumX: 0.47, minimumY: 0.08, maximumY: 0.18 },
+    { name: "right-eye", minimumX: 0.53, maximumX: 0.72, minimumY: 0.08, maximumY: 0.18 },
+    { name: "mouth", minimumX: 0.36, maximumX: 0.64, minimumY: 0.21, maximumY: 0.29 },
+  ] as const;
+  const headPixels = collectVisiblePixels(artwork, analysis, bounds, 0.08, 0.92, 0, 0.34);
+  const headArea = Math.max(1, Math.ceil(bounds.width * 0.84) * Math.ceil(bounds.height * 0.34));
+  const sparseLineArtwork = headPixels.length / headArea < 0.65;
+  const headColor = medianColor(headPixels, artwork.data);
+  const candidates: Array<{ readonly index: number; readonly x: number; readonly y: number }> = [];
+  for (let index = 0; index < mesh.restPositions.length; index += 2) {
+    const x = mesh.restPositions[index];
+    const y = mesh.restPositions[index + 1];
+    const pixelX = Math.max(0, Math.min(artwork.width - 1, Math.round(x)));
+    const pixelY = Math.max(0, Math.min(artwork.height - 1, Math.round(y)));
+    const normalizedY = (y - bounds.y) / Math.max(1, bounds.height - 1);
+    if (normalizedY <= 0.34 && analysis.visualMask[pixelY * artwork.width + pixelX] > 0) {
+      candidates.push({ index: index / 2, x, y });
+    }
+  }
+
+  return targets.flatMap((target): readonly FaceControlRegion[] => {
+    const featurePixels = collectVisiblePixels(
+      artwork,
+      analysis,
+      bounds,
+      target.minimumX,
+      target.maximumX,
+      target.minimumY,
+      target.maximumY,
+    ).filter((pixelIndex) => {
+      if (sparseLineArtwork) {
+        return true;
+      }
+      const dataIndex = pixelIndex * 4;
+      return (
+        Math.hypot(
+          artwork.data[dataIndex] - headColor[0],
+          artwork.data[dataIndex + 1] - headColor[1],
+          artwork.data[dataIndex + 2] - headColor[2],
+        ) >= 36
+      );
+    });
+    if (featurePixels.length === 0) {
+      return [];
+    }
+    const targetX =
+      featurePixels.reduce((total, pixelIndex) => total + (pixelIndex % artwork.width), 0) /
+      featurePixels.length;
+    const targetY =
+      featurePixels.reduce(
+        (total, pixelIndex) => total + Math.floor(pixelIndex / artwork.width),
+        0,
+      ) / featurePixels.length;
+    const nearest = [...candidates]
+      .sort((left, right) => {
+        const leftDistance = Math.hypot(left.x - targetX, left.y - targetY);
+        const rightDistance = Math.hypot(right.x - targetX, right.y - targetY);
+        return leftDistance - rightDistance || left.index - right.index;
+      })
+      .slice(0, 3)
+      .map((candidate) => candidate.index);
+    return nearest.length === 0 ? [] : [{ name: target.name, vertexIndices: nearest }];
+  });
+}
+
+function collectVisiblePixels(
+  artwork: CanonicalArtwork,
+  analysis: LocalArtworkAnalysis,
+  bounds: NonNullable<LocalArtworkAnalysis["bounds"]>,
+  minimumX: number,
+  maximumX: number,
+  minimumY: number,
+  maximumY: number,
+): readonly number[] {
+  const startX = Math.ceil(bounds.x + minimumX * (bounds.width - 1));
+  const endX = Math.floor(bounds.x + maximumX * (bounds.width - 1));
+  const startY = Math.ceil(bounds.y + minimumY * (bounds.height - 1));
+  const endY = Math.floor(bounds.y + maximumY * (bounds.height - 1));
+  const pixels: number[] = [];
+  for (let y = startY; y <= endY; y += 1) {
+    for (let x = startX; x <= endX; x += 1) {
+      const pixelIndex = y * artwork.width + x;
+      if (analysis.visualMask[pixelIndex] > 0) {
+        pixels.push(pixelIndex);
+      }
+    }
+  }
+  return pixels;
+}
+
+function medianColor(
+  pixelIndices: readonly number[],
+  data: Uint8ClampedArray,
+): readonly [number, number, number] {
+  if (pixelIndices.length === 0) {
+    return [0, 0, 0];
+  }
+  const channels = [0, 1, 2].map((channel) =>
+    pixelIndices.map((pixelIndex) => data[pixelIndex * 4 + channel]).sort((a, b) => a - b),
+  );
+  const middle = Math.floor(pixelIndices.length / 2);
+  return [channels[0][middle], channels[1][middle], channels[2][middle]];
+}
+
+function createArtifactReference<TRole extends "original-texture" | "visual-mask" | "support-mask">(
+  role: TRole,
+  contentHash: SourceHash,
+  width: number,
+  height: number,
+): {
+  readonly id: string;
+  readonly role: TRole;
+  readonly uri: string;
+  readonly contentHash: SourceHash;
+  readonly mimeType: "image/png";
+  readonly width: number;
+  readonly height: number;
+  readonly immutable: true;
+} {
+  const digest = contentHash.slice(7);
+  return {
+    id: `automatic-${role}-${digest.slice(0, 16)}`,
+    role,
+    uri: `doodle-life://local-artifact/${digest}/${role}.png`,
+    contentHash,
+    mimeType: "image/png" as const,
+    width,
+    height,
+    immutable: true as const,
+  };
+}
+
+async function hashMask(
+  width: number,
+  height: number,
+  mask: Uint8ClampedArray,
+): Promise<SourceHash> {
+  const payload = new Uint8Array(8 + mask.length);
+  const dimensions = new DataView(payload.buffer, 0, 8);
+  dimensions.setUint32(0, width, false);
+  dimensions.setUint32(4, height, false);
+  payload.set(mask, 8);
+  const subtle = globalThis.crypto?.subtle;
+  if (subtle === undefined) {
+    throw new Error("SHA-256 is unavailable in this browser.");
+  }
+  const digest = Array.from(new Uint8Array(await subtle.digest("SHA-256", payload)), (byte) =>
+    byte.toString(16).padStart(2, "0"),
+  ).join("");
+  return `sha256:${digest}`;
+}

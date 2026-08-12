@@ -1,0 +1,8 @@
+{
+  "files": [],
+  "references": [
+    { "path": "packages/rig-format" },
+    { "path": "packages/evaluation" },
+    { "path": "apps/web" }
+  ]
+}

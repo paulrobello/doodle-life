@@ -59,6 +59,7 @@ wandb/
 .dvc/cache/
 
 # Browser-test and visual-test output
+.playwright-cli/
 playwright-report/
 test-results/
 blob-report/

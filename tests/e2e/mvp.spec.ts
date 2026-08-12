@@ -1,0 +1,362 @@
+import { Buffer } from "node:buffer";
+import { type Download, expect, type Page, type TestInfo, test } from "@playwright/test";
+
+const FIXTURE_PATH = "/?fixture=1&deterministic=1&time=500";
+const DIAGNOSTICS_PATH = "/diagnostics?fixture=1&deterministic=1&time=500";
+const MOTION_NAMES = [
+  "Idle",
+  "Walk",
+  "Run",
+  "Wave",
+  "Jump",
+  "Happy dance",
+  "Surprise",
+  "Bow",
+  "Sway",
+  "Rest",
+] as const;
+
+interface DiagnosticDump {
+  readonly workspace: string;
+  readonly project: null | {
+    readonly sourceHash: string;
+    readonly rigFormatVersion: string;
+    readonly selectedMotion: string;
+    readonly motionCount: number;
+    readonly acceptance: string;
+  };
+  readonly renderer: null | {
+    readonly sourceHash: string;
+    readonly clip: string;
+    readonly renderer: string;
+    readonly currentTimeMs: number;
+    readonly sourcePixelContract: string;
+    readonly supportMaskRendered: boolean;
+  };
+  readonly privacy: {
+    readonly localOnly: boolean;
+    readonly network: { readonly requests: number; readonly destinations: readonly string[] };
+  };
+}
+
+test.beforeEach(async ({ context }) => {
+  await context.route(/^https?:\/\//u, async (route) => {
+    const hostname = new URL(route.request().url()).hostname;
+    if (hostname === "127.0.0.1" || hostname === "localhost") {
+      await route.continue();
+      return;
+    }
+    await route.abort("blockedbyclient");
+  });
+});
+
+function requireDesktop(testInfo: TestInfo): void {
+  test.skip(
+    testInfo.project.name !== "desktop-chrome",
+    "The full interaction and screenshot acceptance paths run once on desktop Chrome.",
+  );
+}
+
+async function openFixture(page: Page): Promise<void> {
+  await page.goto(FIXTURE_PATH);
+  await expect(page.getByRole("heading", { name: "Meet Fixture Friend" })).toBeVisible();
+  await expect(
+    page.getByRole("img", {
+      name: "Animated character rendered only from the accepted source artwork",
+    }),
+  ).toBeVisible();
+  await expect(page.getByText(/PixiJS 8 \/ webgl · source pixels only/i)).toBeVisible();
+}
+
+async function browserGeneratedPng(page: Page): Promise<Buffer> {
+  const bytes = await page.evaluate(async () => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 64;
+    canvas.height = 96;
+    const context = canvas.getContext("2d");
+    if (context === null) {
+      throw new Error("A 2D canvas is required to make the upload fixture.");
+    }
+    context.strokeStyle = "#272038";
+    context.lineWidth = 6;
+    context.lineCap = "round";
+    context.beginPath();
+    context.arc(32, 16, 10, 0, Math.PI * 2);
+    context.stroke();
+    context.beginPath();
+    context.moveTo(32, 26);
+    context.lineTo(32, 61);
+    context.moveTo(10, 42);
+    context.lineTo(54, 42);
+    context.moveTo(32, 61);
+    context.lineTo(18, 88);
+    context.moveTo(32, 61);
+    context.lineTo(46, 88);
+    context.stroke();
+    const blob = await new Promise<Blob>((resolve, reject) => {
+      canvas.toBlob((value) => {
+        if (value === null) reject(new Error("PNG encoding failed."));
+        else resolve(value);
+      }, "image/png");
+    });
+    return Array.from(new Uint8Array(await blob.arrayBuffer()));
+  });
+  return Buffer.from(bytes);
+}
+
+async function downloadedBytes(download: Download): Promise<Buffer> {
+  const stream = await download.createReadStream();
+  const chunks: Buffer[] = [];
+  for await (const chunk of stream) {
+    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+  }
+  return Buffer.concat(chunks);
+}
+
+async function authorizeExport(page: Page): Promise<Download> {
+  await page.getByRole("button", { name: "Export project" }).click();
+  const dialog = page.getByRole("dialog", { name: "Grown-up check" });
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole("textbox", { name: "What is 7 + 5?" }).fill("12");
+  const download = page.waitForEvent("download");
+  await dialog.getByRole("button", { name: "Continue as grown-up" }).click();
+  return download;
+}
+
+test("reveals the deterministic source-only fixture before optional corrections", async ({
+  page,
+}, testInfo) => {
+  requireDesktop(testInfo);
+  await openFixture(page);
+
+  await expect(page.getByText("Automatic result accepted with no corrections.")).toBeVisible();
+  await expect(page.getByRole("tablist", { name: "Character corrections" })).toHaveCount(0);
+
+  const motionGroup = page.getByRole("group", { name: "Motions (10)" });
+  await expect(motionGroup).toBeVisible();
+  await expect(motionGroup.locator("button[data-motion-id]")).toHaveText(MOTION_NAMES);
+  await expect(motionGroup.locator("button[data-motion-id]")).toHaveCount(10);
+
+  await page.getByRole("button", { name: "Fix character", exact: true }).click();
+  const correctionTabs = page.getByRole("tablist", { name: "Character corrections" });
+  await expect(correctionTabs).toBeVisible();
+
+  const tabExpectations = [
+    ["Cutout", "Keep the marks that belong"],
+    ["Skeleton", "Put the dots on the bends"],
+    ["Layering", "Which arm passes in front?"],
+    ["Face", "Point to what is already there"],
+  ] as const;
+  for (const [tabName, panelHeading] of tabExpectations) {
+    const tab = correctionTabs.getByRole("tab", { name: tabName });
+    await tab.click();
+    await expect(tab).toHaveAttribute("aria-selected", "true");
+    await expect(page.getByRole("heading", { name: panelHeading })).toBeVisible();
+  }
+});
+
+test("reports deterministic renderer and browser-local diagnostics", async ({ page }, testInfo) => {
+  requireDesktop(testInfo);
+  await page.goto(DIAGNOSTICS_PATH);
+  const diagnosticJson = page.getByTestId("diagnostic-json");
+
+  await expect
+    .poll(async () => {
+      const text = await diagnosticJson.textContent();
+      if (text === null) return null;
+      return (JSON.parse(text) as DiagnosticDump).renderer?.currentTimeMs ?? null;
+    })
+    .toBe(500);
+
+  const diagnostics = JSON.parse((await diagnosticJson.textContent()) ?? "null") as DiagnosticDump;
+  expect(diagnostics.workspace).toBe("reveal");
+  expect(diagnostics.project).toMatchObject({
+    rigFormatVersion: "1.0.0",
+    selectedMotion: "wave",
+    motionCount: 10,
+    acceptance: "no-correction",
+  });
+  expect(diagnostics.project?.sourceHash).toMatch(/^sha256:[0-9a-f]{64}$/u);
+  expect(diagnostics.renderer).toMatchObject({
+    sourceHash: diagnostics.project?.sourceHash,
+    clip: "wave",
+    currentTimeMs: 500,
+    sourcePixelContract: "originalTexture × visualMask",
+    supportMaskRendered: false,
+  });
+  expect(diagnostics.renderer?.renderer).toMatch(/^PixiJS 8 \/ webgl$/iu);
+  expect(diagnostics.privacy).toMatchObject({
+    localOnly: true,
+    network: { requests: 0, destinations: [] },
+  });
+});
+
+test("turns actual pointer drawing into an automatic reveal", async ({ page }, testInfo) => {
+  requireDesktop(testInfo);
+  await page.goto("/");
+  await page.getByRole("button", { name: /draw it here/i }).click();
+  const canvas = page.getByRole("img", { name: "Transparent drawing canvas" });
+  await canvas.scrollIntoViewIfNeeded();
+  const bounds = await canvas.boundingBox();
+  if (bounds === null) {
+    throw new Error("The drawing canvas has no visible bounds.");
+  }
+
+  const strokes = [
+    [
+      [0.5, 0.18],
+      [0.5, 0.68],
+    ],
+    [
+      [0.25, 0.38],
+      [0.75, 0.38],
+    ],
+    [
+      [0.5, 0.68],
+      [0.32, 0.92],
+    ],
+    [
+      [0.5, 0.68],
+      [0.68, 0.92],
+    ],
+  ] as const;
+  for (const stroke of strokes) {
+    const [start, end] = stroke;
+    await page.mouse.move(bounds.x + start[0] * bounds.width, bounds.y + start[1] * bounds.height);
+    await page.mouse.down();
+    await page.mouse.move(bounds.x + end[0] * bounds.width, bounds.y + end[1] * bounds.height, {
+      steps: 8,
+    });
+    await page.mouse.up();
+  }
+
+  const animate = page.getByRole("button", { name: "Animate my drawing" });
+  await expect(animate).toBeEnabled();
+  await animate.click();
+  await expect(page.getByRole("heading", { name: "Meet My Doodle" })).toBeVisible();
+  await expect(page.getByText("Automatic result accepted with no corrections.")).toBeVisible();
+  await expect(
+    page.getByRole("img", {
+      name: "Animated character rendered only from the accepted source artwork",
+    }),
+  ).toBeVisible();
+});
+
+test("decodes an actual PNG upload into the automatic reveal", async ({ page }, testInfo) => {
+  requireDesktop(testInfo);
+  await page.goto("/");
+  await page.getByLabel(/upload a photo/i).setInputFiles({
+    name: "uploaded-doodle.png",
+    mimeType: "image/png",
+    buffer: await browserGeneratedPng(page),
+  });
+
+  await expect(page.getByRole("heading", { name: "Meet My Doodle" })).toBeVisible();
+  await expect(page.getByText("Automatic result accepted with no corrections.")).toBeVisible();
+  await expect(
+    page.getByRole("img", {
+      name: "Animated character rendered only from the accepted source artwork",
+    }),
+  ).toBeVisible();
+});
+
+test("saves locally and opens the project after a reload", async ({ page }, testInfo) => {
+  requireDesktop(testInfo);
+  await openFixture(page);
+  await page.getByRole("button", { name: "Save in this browser" }).click();
+  await expect(page.getByText("Saved “Fixture Friend” in this browser.")).toBeVisible();
+
+  await page.goto("/");
+  await page.reload();
+  const savedProject = page.getByRole("listitem").filter({ hasText: "Fixture Friend" });
+  await expect(savedProject).toBeVisible();
+  await savedProject.getByRole("button", { name: "Open" }).click();
+
+  await expect(page.getByRole("heading", { name: "Meet Fixture Friend" })).toBeVisible();
+  await expect(page.getByText("Opened “Fixture Friend” from this browser.")).toBeVisible();
+  await expect(
+    page.getByRole("img", {
+      name: "Animated character rendered only from the accepted source artwork",
+    }),
+  ).toBeVisible();
+});
+
+test("records the real microphone stream and drives local voice performance", async ({
+  page,
+}, testInfo) => {
+  requireDesktop(testInfo);
+  await openFixture(page);
+
+  await expect(page.getByText("Microphone is off")).toBeVisible();
+  await page.getByRole("button", { name: "Record voice" }).click();
+  const stop = page.getByRole("button", { name: "Stop recording" });
+  await expect(stop).toBeVisible();
+  await page.waitForTimeout(400);
+  await stop.click();
+
+  await expect(page.getByText("Voice take ready")).toBeVisible();
+  await expect(page.locator(".voice-waveform__bar")).toHaveCount(32);
+  await page.getByRole("button", { name: "Save in this browser" }).click();
+  await expect(page.getByText("Saved “Fixture Friend” in this browser.")).toBeVisible();
+  await page.getByRole("button", { name: "Play", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Pause", exact: true })).toBeVisible();
+  await expect(page.getByText(/Voice is never training data/)).toBeVisible();
+
+  await page.locator(".voice-controls").getByRole("button", { name: "Delete" }).click();
+  const dialog = page.getByRole("dialog", { name: "Grown-up check" });
+  await dialog.getByRole("textbox", { name: "What is 7 + 5?" }).fill("12");
+  await dialog.getByRole("button", { name: "Continue as grown-up" }).click();
+  await expect(page.getByText("The voice recording was deleted from this project.")).toBeVisible();
+  await expect(page.getByText("Microphone is off")).toBeVisible();
+
+  await page.goto("/");
+  const savedProject = page.getByRole("listitem").filter({ hasText: "Fixture Friend" });
+  await savedProject.getByRole("button", { name: "Open" }).click();
+  await expect(page.getByText("Microphone is off")).toBeVisible();
+});
+
+test("guardian gate blocks export until the correct answer and exports stable bytes", async ({
+  page,
+}, testInfo) => {
+  requireDesktop(testInfo);
+  await openFixture(page);
+
+  let observedDownloads = 0;
+  page.on("download", () => {
+    observedDownloads += 1;
+  });
+  await page.getByRole("button", { name: "Export project" }).click();
+  const dialog = page.getByRole("dialog", { name: "Grown-up check" });
+  await expect(dialog).toBeVisible();
+  await expect.poll(() => observedDownloads).toBe(0);
+
+  const answer = dialog.getByRole("textbox", { name: "What is 7 + 5?" });
+  await answer.fill("11");
+  await dialog.getByRole("button", { name: "Continue as grown-up" }).click();
+  await expect(dialog.getByRole("alert")).toContainText("doesn't match yet");
+  await expect(dialog).toBeVisible();
+  await expect.poll(() => observedDownloads).toBe(0);
+
+  await answer.fill("12");
+  const firstDownloadEvent = page.waitForEvent("download");
+  await dialog.getByRole("button", { name: "Continue as grown-up" }).click();
+  const firstDownload = await firstDownloadEvent;
+  await expect(page.getByText("Exported a deterministic, local-only project file.")).toBeVisible();
+  const secondDownload = await authorizeExport(page);
+
+  expect(firstDownload.suggestedFilename()).toBe("fixture-friend.doodle.json");
+  expect(secondDownload.suggestedFilename()).toBe(firstDownload.suggestedFilename());
+  expect(await downloadedBytes(secondDownload)).toEqual(await downloadedBytes(firstDownload));
+  expect(observedDownloads).toBe(2);
+});
+
+test(
+  "deterministic fixture desktop acceptance @screenshot",
+  { tag: "@screenshot" },
+  async ({ page }, testInfo) => {
+    requireDesktop(testInfo);
+    await openFixture(page);
+    await page.evaluate(() => document.fonts.ready);
+    await expect(page.locator(".reveal-studio")).toHaveScreenshot("mvp-fixture-desktop.png");
+  },
+);

@@ -1,0 +1,320 @@
+import { type CSSProperties, useId } from "react";
+
+export type SceneShape = "none" | "star" | "sun";
+
+export interface SceneTransform {
+  readonly x: number;
+  readonly y: number;
+  readonly scale: number;
+}
+
+export interface CharacterTransform extends SceneTransform {
+  readonly rotationDegrees: number;
+}
+
+export interface SceneSettings {
+  readonly backgroundColor: string;
+  readonly backdropUrl?: string;
+  readonly backdropName?: string;
+  readonly backdropTransform: SceneTransform;
+  readonly characterTransform: CharacterTransform;
+  readonly caption: string;
+  readonly shape: SceneShape;
+}
+
+export const DEFAULT_SCENE_SETTINGS: SceneSettings = Object.freeze({
+  backgroundColor: "#fffaf0",
+  backdropTransform: Object.freeze({ x: 0, y: 0, scale: 1 }),
+  characterTransform: Object.freeze({ x: 0, y: 0, scale: 1, rotationDegrees: 0 }),
+  caption: "",
+  shape: "none",
+});
+
+export interface StudioMotionOption {
+  readonly id: string;
+  readonly name: string;
+}
+
+export interface StudioControlsProps {
+  readonly motions: readonly StudioMotionOption[];
+  readonly selectedMotion: string;
+  readonly playing: boolean;
+  readonly scene: SceneSettings;
+  readonly onMotionChange: (motionId: string) => void;
+  readonly onPlayingChange: (playing: boolean) => void;
+  readonly onSceneChange: (scene: SceneSettings) => void;
+  readonly onBackdropFile: (file: File) => void;
+}
+
+const TOUCH_TARGET_STYLE = { minHeight: 44, minWidth: 44 } satisfies CSSProperties;
+const TOUCH_LABEL_STYLE = {
+  alignItems: "center",
+  display: "inline-flex",
+  gap: 8,
+  minHeight: 44,
+} satisfies CSSProperties;
+const RANGE_STYLE = { minHeight: 44, width: "100%" } satisfies CSSProperties;
+
+const BACKGROUND_PRESETS = [
+  { name: "Paper", color: "#fffaf0" },
+  { name: "Sky", color: "#bde7f7" },
+  { name: "Sunshine", color: "#ffe373" },
+  { name: "Mint", color: "#ccebdc" },
+  { name: "Lavender", color: "#ddd2f2" },
+] as const;
+
+const SHAPES = [
+  { id: "none", name: "None" },
+  { id: "sun", name: "Sun" },
+  { id: "star", name: "Star" },
+] as const satisfies readonly { readonly id: SceneShape; readonly name: string }[];
+
+interface RangeControlProps {
+  readonly label: string;
+  readonly value: number;
+  readonly min: number;
+  readonly max: number;
+  readonly step: number;
+  readonly unit?: string;
+  readonly onChange: (value: number) => void;
+}
+
+function RangeControl({ label, value, min, max, step, unit = "", onChange }: RangeControlProps) {
+  const id = useId();
+  return (
+    <label htmlFor={id}>
+      <span>{label}</span> <output htmlFor={id}>{`${value}${unit}`}</output>
+      <input
+        id={id}
+        type="range"
+        min={min}
+        max={max}
+        step={step}
+        value={value}
+        aria-valuetext={`${value}${unit}`}
+        style={RANGE_STYLE}
+        onChange={(event) => onChange(Number(event.currentTarget.value))}
+      />
+    </label>
+  );
+}
+
+export function StudioControls({
+  motions,
+  selectedMotion,
+  playing,
+  scene,
+  onMotionChange,
+  onPlayingChange,
+  onSceneChange,
+  onBackdropFile,
+}: StudioControlsProps) {
+  const customColorId = useId();
+  const backdropFileId = useId();
+  const captionId = useId();
+
+  const updateBackdropTransform = (next: Partial<SceneTransform>): void => {
+    onSceneChange({
+      ...scene,
+      backdropTransform: { ...scene.backdropTransform, ...next },
+    });
+  };
+  const updateCharacterTransform = (next: Partial<CharacterTransform>): void => {
+    onSceneChange({
+      ...scene,
+      characterTransform: { ...scene.characterTransform, ...next },
+    });
+  };
+
+  return (
+    <aside className="studio-controls studio-card" aria-label="Scene and motion controls">
+      <fieldset>
+        <legend>{`Motions (${motions.length})`}</legend>
+        {motions.map((motion) => (
+          <button
+            key={motion.id}
+            type="button"
+            data-motion-id={motion.id}
+            aria-pressed={motion.id === selectedMotion}
+            style={TOUCH_TARGET_STYLE}
+            onClick={() => onMotionChange(motion.id)}
+          >
+            {motion.name}
+          </button>
+        ))}
+        <button
+          type="button"
+          data-playback-control="true"
+          aria-pressed={playing}
+          aria-label={playing ? "Pause animation" : "Play animation"}
+          style={TOUCH_TARGET_STYLE}
+          onClick={() => onPlayingChange(!playing)}
+        >
+          {playing ? "Pause" : "Play"}
+        </button>
+      </fieldset>
+
+      <fieldset>
+        <legend>Background color</legend>
+        {BACKGROUND_PRESETS.map((preset) => (
+          <button
+            key={preset.color}
+            type="button"
+            data-background-color={preset.color}
+            aria-pressed={scene.backgroundColor.toLowerCase() === preset.color}
+            aria-label={`Use ${preset.name} background`}
+            style={{ ...TOUCH_TARGET_STYLE, backgroundColor: preset.color }}
+            onClick={() => onSceneChange({ ...scene, backgroundColor: preset.color })}
+          >
+            {preset.name}
+          </button>
+        ))}
+        <label htmlFor={customColorId} style={TOUCH_LABEL_STYLE}>
+          Custom color
+          <input
+            id={customColorId}
+            type="color"
+            value={scene.backgroundColor}
+            aria-label="Custom background color"
+            style={TOUCH_TARGET_STYLE}
+            onChange={(event) =>
+              onSceneChange({ ...scene, backgroundColor: event.currentTarget.value })
+            }
+          />
+        </label>
+      </fieldset>
+
+      <fieldset>
+        <legend>Local image backdrop</legend>
+        <label htmlFor={backdropFileId} style={TOUCH_LABEL_STYLE}>
+          Choose an image
+          <input
+            id={backdropFileId}
+            type="file"
+            accept="image/png,image/jpeg,image/webp"
+            aria-describedby={`${backdropFileId}-privacy`}
+            style={TOUCH_TARGET_STYLE}
+            onChange={(event) => {
+              const file = event.currentTarget.files?.[0];
+              if (file !== undefined) {
+                onBackdropFile(file);
+                event.currentTarget.value = "";
+              }
+            }}
+          />
+        </label>
+        <small id={`${backdropFileId}-privacy`}>The selected image stays in this browser.</small>
+        {scene.backdropName !== undefined ? <p>{scene.backdropName}</p> : null}
+        <button
+          type="button"
+          disabled={scene.backdropUrl === undefined && scene.backdropName === undefined}
+          style={TOUCH_TARGET_STYLE}
+          onClick={() =>
+            onSceneChange({
+              backgroundColor: scene.backgroundColor,
+              backdropTransform: scene.backdropTransform,
+              characterTransform: scene.characterTransform,
+              caption: scene.caption,
+              shape: scene.shape,
+            })
+          }
+        >
+          Remove backdrop
+        </button>
+        <RangeControl
+          label="Backdrop horizontal position"
+          value={scene.backdropTransform.x}
+          min={-360}
+          max={360}
+          step={1}
+          unit="px"
+          onChange={(x) => updateBackdropTransform({ x })}
+        />
+        <RangeControl
+          label="Backdrop vertical position"
+          value={scene.backdropTransform.y}
+          min={-360}
+          max={360}
+          step={1}
+          unit="px"
+          onChange={(y) => updateBackdropTransform({ y })}
+        />
+        <RangeControl
+          label="Backdrop scale"
+          value={scene.backdropTransform.scale}
+          min={0.25}
+          max={3}
+          step={0.05}
+          onChange={(scale) => updateBackdropTransform({ scale })}
+        />
+      </fieldset>
+
+      <fieldset>
+        <legend>Character placement</legend>
+        <RangeControl
+          label="Character horizontal position"
+          value={scene.characterTransform.x}
+          min={-360}
+          max={360}
+          step={1}
+          unit="px"
+          onChange={(x) => updateCharacterTransform({ x })}
+        />
+        <RangeControl
+          label="Character vertical position"
+          value={scene.characterTransform.y}
+          min={-360}
+          max={360}
+          step={1}
+          unit="px"
+          onChange={(y) => updateCharacterTransform({ y })}
+        />
+        <RangeControl
+          label="Character scale"
+          value={scene.characterTransform.scale}
+          min={0.25}
+          max={3}
+          step={0.05}
+          onChange={(scale) => updateCharacterTransform({ scale })}
+        />
+        <RangeControl
+          label="Character rotation"
+          value={scene.characterTransform.rotationDegrees}
+          min={-180}
+          max={180}
+          step={1}
+          unit="°"
+          onChange={(rotationDegrees) => updateCharacterTransform({ rotationDegrees })}
+        />
+      </fieldset>
+
+      <label htmlFor={captionId}>
+        Caption
+        <input
+          id={captionId}
+          type="text"
+          value={scene.caption}
+          maxLength={120}
+          style={TOUCH_TARGET_STYLE}
+          onChange={(event) => onSceneChange({ ...scene, caption: event.currentTarget.value })}
+        />
+      </label>
+
+      <fieldset>
+        <legend>Scene shape</legend>
+        {SHAPES.map((shape) => (
+          <button
+            key={shape.id}
+            type="button"
+            data-scene-shape={shape.id}
+            aria-pressed={scene.shape === shape.id}
+            style={TOUCH_TARGET_STYLE}
+            onClick={() => onSceneChange({ ...scene, shape: shape.id })}
+          >
+            {shape.name}
+          </button>
+        ))}
+      </fieldset>
+    </aside>
+  );
+}
