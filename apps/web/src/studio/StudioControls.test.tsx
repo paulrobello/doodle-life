@@ -31,11 +31,13 @@ afterEach(() => {
 function mountControls(scene: SceneSettings = DEFAULT_SCENE_SETTINGS): {
   readonly onMotionChange: ReturnType<typeof vi.fn>;
   readonly onPlayingChange: ReturnType<typeof vi.fn>;
+  readonly onShowSkeletonDebugChange: ReturnType<typeof vi.fn>;
   readonly onSceneChange: ReturnType<typeof vi.fn>;
   readonly onBackdropFile: ReturnType<typeof vi.fn>;
 } {
   const onMotionChange = vi.fn();
   const onPlayingChange = vi.fn();
+  const onShowSkeletonDebugChange = vi.fn();
   const onSceneChange = vi.fn();
   const onBackdropFile = vi.fn();
   container = document.createElement("div");
@@ -48,8 +50,10 @@ function mountControls(scene: SceneSettings = DEFAULT_SCENE_SETTINGS): {
           motions={MOTIONS}
           selectedMotion="idle"
           playing={true}
+          showSkeletonDebug={false}
           onMotionChange={onMotionChange}
           onPlayingChange={onPlayingChange}
+          onShowSkeletonDebugChange={onShowSkeletonDebugChange}
         />
         <StudioControls
           scene={scene}
@@ -59,7 +63,13 @@ function mountControls(scene: SceneSettings = DEFAULT_SCENE_SETTINGS): {
       </>,
     );
   });
-  return { onMotionChange, onPlayingChange, onSceneChange, onBackdropFile };
+  return {
+    onMotionChange,
+    onPlayingChange,
+    onShowSkeletonDebugChange,
+    onSceneChange,
+    onBackdropFile,
+  };
 }
 
 function requiredElement<T extends Element>(selector: string): T {
@@ -77,8 +87,10 @@ describe("StudioControls", () => {
         motions={MOTIONS}
         selectedMotion="wave"
         playing={false}
+        showSkeletonDebug={false}
         onMotionChange={vi.fn()}
         onPlayingChange={vi.fn()}
+        onShowSkeletonDebugChange={vi.fn()}
       />,
     );
     const sceneMarkup = renderToStaticMarkup(
@@ -95,6 +107,7 @@ describe("StudioControls", () => {
     expect(motionMarkup).toContain("Wave");
     expect(motionMarkup).toContain("Happy dance");
     expect(motionMarkup).toContain("Play animation");
+    expect(motionMarkup).toContain("Show skeleton overlay");
     expect(sceneMarkup).not.toContain("Motions");
     expect(sceneMarkup).toContain('accept="image/png,image/jpeg,image/webp"');
     expect(sceneMarkup).toContain("Backdrop horizontal position");
@@ -108,6 +121,7 @@ describe("StudioControls", () => {
 
     act(() => requiredElement<HTMLButtonElement>('[data-motion-id="wave"]').click());
     act(() => requiredElement<HTMLButtonElement>('[data-playback-control="true"]').click());
+    act(() => requiredElement<HTMLButtonElement>('[data-skeleton-debug-control="true"]').click());
     act(() => requiredElement<HTMLButtonElement>('[data-background-color="#bde7f7"]').click());
     act(() => requiredElement<HTMLButtonElement>('[data-scene-shape="star"]').click());
 
@@ -118,6 +132,7 @@ describe("StudioControls", () => {
 
     expect(callbacks.onMotionChange).toHaveBeenCalledWith("wave");
     expect(callbacks.onPlayingChange).toHaveBeenCalledWith(false);
+    expect(callbacks.onShowSkeletonDebugChange).toHaveBeenCalledWith(true);
     expect(callbacks.onSceneChange).toHaveBeenNthCalledWith(1, {
       ...DEFAULT_SCENE_SETTINGS,
       backgroundColor: "#bde7f7",

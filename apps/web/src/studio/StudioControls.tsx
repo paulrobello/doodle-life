@@ -39,8 +39,10 @@ export interface MotionControlsProps {
   readonly motions: readonly StudioMotionOption[];
   readonly selectedMotion: string;
   readonly playing: boolean;
+  readonly showSkeletonDebug: boolean;
   readonly onMotionChange: (motionId: string) => void;
   readonly onPlayingChange: (playing: boolean) => void;
+  readonly onShowSkeletonDebugChange: (visible: boolean) => void;
 }
 
 export interface StudioControlsProps {
@@ -106,8 +108,10 @@ export function MotionControls({
   motions,
   selectedMotion,
   playing,
+  showSkeletonDebug,
   onMotionChange,
   onPlayingChange,
+  onShowSkeletonDebugChange,
 }: MotionControlsProps) {
   return (
     <aside className="motion-controls studio-controls studio-card" aria-label="Motion controls">
@@ -134,6 +138,16 @@ export function MotionControls({
           onClick={() => onPlayingChange(!playing)}
         >
           {playing ? "Pause" : "Play"}
+        </button>
+        <button
+          type="button"
+          data-skeleton-debug-control="true"
+          aria-pressed={showSkeletonDebug}
+          aria-label={showSkeletonDebug ? "Hide skeleton overlay" : "Show skeleton overlay"}
+          style={TOUCH_TARGET_STYLE}
+          onClick={() => onShowSkeletonDebugChange(!showSkeletonDebug)}
+        >
+          Skeleton debug
         </button>
       </fieldset>
     </aside>

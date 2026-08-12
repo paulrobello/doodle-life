@@ -52,6 +52,12 @@ export interface VoiceDeformation {
   readonly mode: "body" | "mouth" | "none";
 }
 
+export interface SkeletonJointBinding {
+  readonly jointIndex: number;
+  readonly vertexIndices: readonly [number, number, number];
+  readonly weights: readonly [number, number, number];
+}
+
 export function assertStageMotionCompatible(rig: RigArtifact, clip: MotionClip): void {
   assertMotionCompatible(clip, rig);
 }
@@ -136,6 +142,111 @@ export function applyVoiceDeformation(
     deformed[index * 2 + 1] = centerY + yOffset * verticalScale;
   }
   return { vertexPositions: deformed, mode: "mouth" };
+}
+
+function barycentricWeights(
+  pointX: number,
+  pointY: number,
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number,
+  cx: number,
+  cy: number,
+): readonly [number, number, number] | null {
+  const denominator = (by - cy) * (ax - cx) + (cx - bx) * (ay - cy);
+  if (Math.abs(denominator) < 1e-8) {
+    return null;
+  }
+  const a = ((by - cy) * (pointX - cx) + (cx - bx) * (pointY - cy)) / denominator;
+  const b = ((cy - ay) * (pointX - cx) + (ax - cx) * (pointY - cy)) / denominator;
+  return [a, b, 1 - a - b];
+}
+
+export function bindSkeletonToMesh(rig: RigArtifact): readonly SkeletonJointBinding[] {
+  const rest = rig.mesh.restPositions;
+  const triangles = rig.mesh.triangleIndices;
+  const vertexCount = rest.length / 2;
+  return rig.skeleton.jointNames.map((_, jointIndex) => {
+    const jointX = rig.skeleton.restPositions[jointIndex * 2] ?? 0;
+    const jointY = rig.skeleton.restPositions[jointIndex * 2 + 1] ?? 0;
+    let nearestVertex = 0;
+    let nearestDistanceSquared = Number.POSITIVE_INFINITY;
+    for (let vertexIndex = 0; vertexIndex < vertexCount; vertexIndex += 1) {
+      const dx = (rest[vertexIndex * 2] ?? 0) - jointX;
+      const dy = (rest[vertexIndex * 2 + 1] ?? 0) - jointY;
+      const distanceSquared = dx * dx + dy * dy;
+      if (distanceSquared < nearestDistanceSquared) {
+        nearestDistanceSquared = distanceSquared;
+        nearestVertex = vertexIndex;
+      }
+    }
+    if (nearestDistanceSquared < 1e-8) {
+      return {
+        jointIndex,
+        vertexIndices: [nearestVertex, nearestVertex, nearestVertex],
+        weights: [1, 0, 0],
+      };
+    }
+
+    let bestBinding: SkeletonJointBinding | null = null;
+    let bestInteriorMargin = Number.NEGATIVE_INFINITY;
+    for (let offset = 0; offset < triangles.length; offset += 3) {
+      const a = triangles[offset];
+      const b = triangles[offset + 1];
+      const c = triangles[offset + 2];
+      if (a === undefined || b === undefined || c === undefined) {
+        continue;
+      }
+      const weights = barycentricWeights(
+        jointX,
+        jointY,
+        rest[a * 2] ?? 0,
+        rest[a * 2 + 1] ?? 0,
+        rest[b * 2] ?? 0,
+        rest[b * 2 + 1] ?? 0,
+        rest[c * 2] ?? 0,
+        rest[c * 2 + 1] ?? 0,
+      );
+      if (weights === null) {
+        continue;
+      }
+      const interiorMargin = Math.min(...weights);
+      if (interiorMargin >= -1e-6 && interiorMargin > bestInteriorMargin) {
+        bestBinding = { jointIndex, vertexIndices: [a, b, c], weights };
+        bestInteriorMargin = interiorMargin;
+      }
+    }
+    return (
+      bestBinding ?? {
+        jointIndex,
+        vertexIndices: [nearestVertex, nearestVertex, nearestVertex],
+        weights: [1, 0, 0],
+      }
+    );
+  });
+}
+
+export function resolveSkeletonJointPositions(
+  bindings: readonly SkeletonJointBinding[],
+  vertexPositions: readonly number[],
+): readonly number[] {
+  return bindings.flatMap((binding) => {
+    const [a, b, c] = binding.vertexIndices;
+    const [wa, wb, wc] = binding.weights;
+    const coordinates = [a, b, c].flatMap((vertexIndex) => {
+      const x = vertexPositions[vertexIndex * 2];
+      const y = vertexPositions[vertexIndex * 2 + 1];
+      if (x === undefined || y === undefined) {
+        throw new RangeError(`Skeleton binding references missing mesh vertex ${vertexIndex}.`);
+      }
+      return [x, y];
+    });
+    return [
+      (coordinates[0] ?? 0) * wa + (coordinates[2] ?? 0) * wb + (coordinates[4] ?? 0) * wc,
+      (coordinates[1] ?? 0) * wa + (coordinates[3] ?? 0) * wb + (coordinates[5] ?? 0) * wc,
+    ];
+  });
 }
 
 export function groupRigTriangles(rig: RigArtifact): readonly TriangleGroup[] {

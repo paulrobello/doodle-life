@@ -14,10 +14,12 @@ import { assertSourceOnlyCanvasMatchesRig, type SourceOnlyCanvas } from "./sourc
 import {
   applyVoiceDeformation,
   assertStageMotionCompatible,
+  bindSkeletonToMesh,
   createPlaybackClock,
   createStageDiagnostics,
   groupRigTriangles,
   resolveBodyGroupDepth,
+  resolveSkeletonJointPositions,
   type StageBackdropTransform,
   type StageDiagnostics,
   type StageLayerOverrides,
@@ -42,6 +44,7 @@ export interface PuppetStageProps {
   readonly transform: StageSceneTransform;
   readonly layerOverrides: StageLayerOverrides;
   readonly voiceLevel?: number;
+  readonly showSkeletonDebug?: boolean;
   readonly onCanvasReady?: (canvas: HTMLCanvasElement | null) => void;
   readonly onDiagnostics?: (diagnostics: StageDiagnostics) => void;
 }
@@ -59,6 +62,7 @@ interface Runtime {
   readonly meshes: ReadonlyMap<string, MeshSimple>;
   readonly caption: Text;
   readonly shape: Graphics;
+  readonly skeletonDebug: Graphics;
   texture: Texture;
   backdrop: BackdropAsset | null;
   playbackClock: ReturnType<typeof createPlaybackClock>;
@@ -84,6 +88,42 @@ function drawStageShape(graphics: Graphics, shape: StageShape): void {
       points.push(centerX + Math.cos(angle) * radius, centerY + Math.sin(angle) * radius);
     }
     graphics.poly(points).fill({ color: 0xef6a52, alpha: 0.88 });
+  }
+}
+
+function drawSkeletonDebug(
+  graphics: Graphics,
+  rig: RigArtifact,
+  jointPositions: readonly number[],
+  visible: boolean,
+): void {
+  graphics.clear();
+  graphics.visible = visible;
+  if (!visible) {
+    return;
+  }
+  for (let jointIndex = 0; jointIndex < rig.skeleton.jointNames.length; jointIndex += 1) {
+    const parentIndex = rig.skeleton.parentIndices[jointIndex] ?? -1;
+    if (
+      parentIndex < 0 ||
+      !rig.skeleton.enabledFlags[jointIndex] ||
+      !rig.skeleton.enabledFlags[parentIndex]
+    ) {
+      continue;
+    }
+    graphics
+      .moveTo(jointPositions[parentIndex * 2] ?? 0, jointPositions[parentIndex * 2 + 1] ?? 0)
+      .lineTo(jointPositions[jointIndex * 2] ?? 0, jointPositions[jointIndex * 2 + 1] ?? 0);
+  }
+  graphics.stroke({ color: 0x2d7fb8, width: 2.5, alpha: 0.92 });
+  for (let jointIndex = 0; jointIndex < rig.skeleton.jointNames.length; jointIndex += 1) {
+    if (!rig.skeleton.enabledFlags[jointIndex]) {
+      continue;
+    }
+    graphics
+      .circle(jointPositions[jointIndex * 2] ?? 0, jointPositions[jointIndex * 2 + 1] ?? 0, 3.6)
+      .fill({ color: 0xf4b942, alpha: 0.96 })
+      .stroke({ color: 0x17324d, width: 1.3 });
   }
 }
 
@@ -155,6 +195,12 @@ export function PuppetStage(props: PuppetStageProps) {
       const shape = new Graphics();
       shape.label = "scene-shape";
       shape.zIndex = -50;
+      const skeletonDebug = new Graphics();
+      skeletonDebug.label = "skeleton-debug-overlay";
+      skeletonDebug.zIndex = 2_000;
+      skeletonDebug.visible = false;
+      const skeletonBindings = bindSkeletonToMesh(props.rig);
+      puppet.addChild(skeletonDebug);
       const caption = new Text({
         text: "",
         style: {
@@ -183,6 +229,7 @@ export function PuppetStage(props: PuppetStageProps) {
         meshes,
         caption,
         shape,
+        skeletonDebug,
         texture,
         backdrop: null,
         playbackClock: createPlaybackClock(initialClip.id),
@@ -232,6 +279,12 @@ export function PuppetStage(props: PuppetStageProps) {
           mesh.vertices = new Float32Array(voice.vertexPositions);
           mesh.zIndex = resolveBodyGroupDepth(latest.clip, group, latest.layerOverrides);
         }
+        drawSkeletonDebug(
+          runtime.skeletonDebug,
+          latest.rig,
+          resolveSkeletonJointPositions(skeletonBindings, voice.vertexPositions),
+          latest.showSkeletonDebug ?? false,
+        );
 
         const baseScale = Math.min(
           (STAGE_SIZE * 0.68) / sourceWidth,
@@ -379,13 +432,18 @@ export function PuppetStage(props: PuppetStageProps) {
   }, [props.backdropUrl, runtimeGeneration]);
 
   return (
-    <div className="puppet-stage-frame" data-renderer={rendererName}>
+    <div
+      className="puppet-stage-frame"
+      data-renderer={rendererName}
+      data-skeleton-overlay={props.showSkeletonDebug ? "visible" : "hidden"}
+    >
       <div className="puppet-stage" ref={hostRef} />
       <span className="sr-only" id={captionDescriptionId}>
         {props.caption.trim().length === 0 ? "" : `Scene caption: ${props.caption}`}
       </span>
       <p className="renderer-badge" aria-live="polite">
         <span aria-hidden="true">◆</span> {rendererName} · source pixels only
+        {props.showSkeletonDebug ? " · skeleton debug overlay" : ""}
       </p>
       {backdropError === undefined ? null : (
         <p className="renderer-error" role="alert">

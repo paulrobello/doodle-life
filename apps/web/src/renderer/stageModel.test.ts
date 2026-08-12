@@ -1,4 +1,4 @@
-import type { MotionClip } from "@doodle-life/rig-format";
+import { type MotionClip, sampleMotionClip } from "@doodle-life/rig-format";
 import {
   HAND_AUTHORED_FIXTURE_RIG,
   HAND_AUTHORED_WAVE_CLIP,
@@ -7,10 +7,12 @@ import { describe, expect, it } from "vitest";
 import {
   applyVoiceDeformation,
   assertStageMotionCompatible,
+  bindSkeletonToMesh,
   createPlaybackClock,
   createStageDiagnostics,
   groupRigTriangles,
   resolveBodyGroupDepth,
+  resolveSkeletonJointPositions,
   samplePlaybackClock,
 } from "./stageModel";
 
@@ -96,6 +98,36 @@ describe("renderer stage model", () => {
       1,
     );
     expect(bodyResult).toEqual({ vertexPositions: source, mode: "body" });
+  });
+
+  it("binds skeleton joints to the animated mesh without changing source vertices", () => {
+    const bindings = bindSkeletonToMesh(HAND_AUTHORED_FIXTURE_RIG);
+    const restVertices = [...HAND_AUTHORED_FIXTURE_RIG.mesh.restPositions];
+    const restPose = resolveSkeletonJointPositions(bindings, restVertices);
+    const wavePose = resolveSkeletonJointPositions(
+      bindings,
+      sampleMotionClip(HAND_AUTHORED_WAVE_CLIP, 500).vertexPositions,
+    );
+    const rightHandIndex = HAND_AUTHORED_FIXTURE_RIG.skeleton.jointNames.indexOf("right-hand");
+
+    expect(bindings).toHaveLength(HAND_AUTHORED_FIXTURE_RIG.skeleton.jointNames.length);
+    for (const [
+      coordinateIndex,
+      expected,
+    ] of HAND_AUTHORED_FIXTURE_RIG.skeleton.restPositions.entries()) {
+      expect(restPose[coordinateIndex]).toBeCloseTo(expected, 8);
+    }
+    expect(wavePose.slice(rightHandIndex * 2, rightHandIndex * 2 + 2)).toEqual([60, 24]);
+    expect(restVertices).toEqual(HAND_AUTHORED_FIXTURE_RIG.mesh.restPositions);
+  });
+
+  it("rejects skeleton bindings that point outside the animated mesh", () => {
+    expect(() =>
+      resolveSkeletonJointPositions(
+        [{ jointIndex: 0, vertexIndices: [99, 99, 99], weights: [1, 0, 0] }],
+        HAND_AUTHORED_FIXTURE_RIG.mesh.restPositions,
+      ),
+    ).toThrow(/missing mesh vertex 99/);
   });
 
   it("rejects a motion clip bound to another immutable source", () => {

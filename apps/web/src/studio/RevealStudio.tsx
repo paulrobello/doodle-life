@@ -1,5 +1,5 @@
 import type { MotionClip, RigArtifact } from "@doodle-life/rig-format";
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 
 import type { CanonicalArtwork, LocalArtworkAnalysis } from "../artwork";
 import { CorrectionPanel, type CorrectionState, isCorrectionStateDirty } from "../components";
@@ -50,6 +50,7 @@ export interface RevealStudioProps {
 }
 
 export function RevealStudio(props: RevealStudioProps) {
+  const [showSkeletonDebug, setShowSkeletonDebug] = useState(false);
   const sourceCanvas = useMemo(
     () => createSourceOnlyCanvas(props.artwork, props.analysis.visualMask),
     [props.analysis.visualMask, props.artwork],
@@ -105,6 +106,7 @@ export function RevealStudio(props: RevealStudioProps) {
             transform={props.scene.characterTransform}
             layerOverrides={props.corrections.armLayering}
             voiceLevel={voiceLevel}
+            showSkeletonDebug={showSkeletonDebug}
             onCanvasReady={props.onCanvasReady}
             onDiagnostics={props.onDiagnostics}
           />
@@ -113,8 +115,10 @@ export function RevealStudio(props: RevealStudioProps) {
             motions={props.motions}
             selectedMotion={props.selectedMotion}
             playing={props.playing}
+            showSkeletonDebug={showSkeletonDebug}
             onMotionChange={props.onSelectedMotionChange}
             onPlayingChange={props.onPlayingChange}
+            onShowSkeletonDebugChange={setShowSkeletonDebug}
           />
 
           <div className="project-actions studio-card">

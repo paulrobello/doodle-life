@@ -128,6 +128,33 @@ test("places motion controls directly below the animated canvas", async ({ page 
   await expect(sceneControls.getByRole("group", { name: "Scene shape" })).toBeVisible();
 });
 
+test("toggles an animated skeleton debug overlay without changing the default render", async ({
+  page,
+}) => {
+  await page.goto("/?fixture=1&deterministic=1&time=500");
+
+  const stage = page.locator(".puppet-stage-frame");
+  const canvas = stage.locator("canvas");
+  const showOverlay = page.getByRole("button", { name: "Show skeleton overlay" });
+  await expect(stage).toHaveAttribute("data-skeleton-overlay", "hidden");
+  const sourceOnlyFrame = await canvas.evaluate((element: HTMLCanvasElement) =>
+    element.toDataURL("image/png"),
+  );
+
+  await showOverlay.click();
+  await expect(stage).toHaveAttribute("data-skeleton-overlay", "visible");
+  await expect(page.getByText(/skeleton debug overlay/i)).toBeVisible();
+  await expect
+    .poll(() => canvas.evaluate((element: HTMLCanvasElement) => element.toDataURL("image/png")))
+    .not.toBe(sourceOnlyFrame);
+
+  await page.getByRole("button", { name: "Hide skeleton overlay" }).click();
+  await expect(stage).toHaveAttribute("data-skeleton-overlay", "hidden");
+  await expect
+    .poll(() => canvas.evaluate((element: HTMLCanvasElement) => element.toDataURL("image/png")))
+    .toBe(sourceOnlyFrame);
+});
+
 test("keeps the page stationary when a drawing stroke starts", async ({ page }, testInfo) => {
   await page.goto("/");
   await page.getByRole("button", { name: /draw it here/i }).click();
