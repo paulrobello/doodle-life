@@ -300,7 +300,7 @@ export function DrawingStudio({
                 return;
               }
               event.preventDefault();
-              event.currentTarget.focus();
+              event.currentTarget.focus({ preventScroll: true });
               event.currentTarget.setPointerCapture(event.pointerId);
               const point = drawingPointFromEvent(event);
               setDrawing((current) => beginStroke(current, event.pointerId, point));
