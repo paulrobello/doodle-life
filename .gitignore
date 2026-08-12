@@ -1,0 +1,90 @@
+# Secrets and local configuration
+.env
+.env.*
+!.env.example
+!.env.*.example
+*.local
+*.local.*
+*-mcp.json
+*.pem
+*.p12
+*.pfx
+id_rsa*
+id_ed25519*
+
+# Logs and runtime output
+*.log
+*.pid
+*.seed
+*.tmp
+tmp/
+temp/
+.cache/
+
+# Node, Bun, TypeScript, and frontend output
+node_modules/
+.bun/
+dist/
+build/
+coverage/
+.vite/
+.turbo/
+.next/
+*.tsbuildinfo
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.tox/
+.nox/
+.coverage
+.coverage.*
+htmlcov/
+
+# Machine-learning datasets, checkpoints, and experiment output
+data/
+datasets/
+checkpoints/
+models/checkpoints/
+artifacts/
+runs/
+mlruns/
+wandb/
+.dvc/cache/
+
+# Browser-test and visual-test output
+playwright-report/
+test-results/
+blob-report/
+screenshots/
+
+# Local recordings and exports
+recordings/
+exports/
+
+# OS and editor noise
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# Agent and tool-local state
+.superpowers/
+.gemini/
+.gemini-clipboard/
+claude_scratch/
+.claude/.cc2cc-session-id
+.claude/scheduled_tasks.lock
+.claude/statusline-*
+.pi/extensions/discord-relay/state.json
+.pi/status-footer.json
+docs/superpowers/
+docs/playgrounds/
