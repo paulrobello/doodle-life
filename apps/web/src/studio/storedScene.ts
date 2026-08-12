@@ -1,5 +1,7 @@
 import type {
   CorrectionState,
+  FacePaintStroke,
+  FaceRegionName,
   NormalizedPoint,
   NormalizedRect,
   VisualMaskPaintMode,
@@ -179,6 +181,34 @@ function parseCorrections(value: unknown): CorrectionState {
       return [name, normalizedRect(rect, `Project face region ${name}`)];
     }),
   );
+  const facePaintStrokeValues = corrections.facePaintStrokes ?? [];
+  if (!Array.isArray(facePaintStrokeValues)) {
+    throw new Error("Project face paint strokes must be an array.");
+  }
+  const faceStrokeIds = new Set<number>();
+  const facePaintStrokes: FacePaintStroke[] = facePaintStrokeValues.map((value, strokeIndex) => {
+    const label = `Project face paint stroke ${strokeIndex}`;
+    const stroke = record(value, label);
+    const id = integer(stroke.id, `${label}.id`, 1);
+    if (faceStrokeIds.has(id)) {
+      throw new Error("Project face paint stroke IDs must be unique.");
+    }
+    faceStrokeIds.add(id);
+    if (stroke.region !== "leftEye" && stroke.region !== "rightEye" && stroke.region !== "mouth") {
+      throw new Error(`${label}.region must be leftEye, rightEye, or mouth.`);
+    }
+    if (!Array.isArray(stroke.points) || stroke.points.length === 0) {
+      throw new Error(`${label}.points must contain at least one point.`);
+    }
+    return {
+      id,
+      region: stroke.region as FaceRegionName,
+      radius: finiteNumber(stroke.radius, `${label}.radius`, 0, 1),
+      points: stroke.points.map((point, pointIndex) =>
+        normalizedPoint(point, `${label}.points[${pointIndex}]`),
+      ),
+    };
+  });
   const nextVisualMaskEditId = integer(
     corrections.nextVisualMaskEditId,
     "Project next visual mask edit ID",
@@ -186,6 +216,13 @@ function parseCorrections(value: unknown): CorrectionState {
   );
   if (visualMaskEdits.some((edit) => edit.id >= nextVisualMaskEditId)) {
     throw new Error("Project next visual mask edit ID must follow every existing edit ID.");
+  }
+  const nextFacePaintStrokeId =
+    corrections.nextFacePaintStrokeId === undefined && corrections.facePaintStrokes === undefined
+      ? 1
+      : integer(corrections.nextFacePaintStrokeId, "Project next face paint stroke ID", 1);
+  if (facePaintStrokes.some((stroke) => stroke.id >= nextFacePaintStrokeId)) {
+    throw new Error("Project next face paint stroke ID must follow every existing stroke ID.");
   }
 
   return {
@@ -197,7 +234,9 @@ function parseCorrections(value: unknown): CorrectionState {
       rightArm: armMode(layering.rightArm, "Project right arm layering"),
     },
     faceRegions,
+    facePaintStrokes,
     nextVisualMaskEditId,
+    nextFacePaintStrokeId,
   };
 }
 

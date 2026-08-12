@@ -145,7 +145,7 @@ The confirmation flow covers the required Frame, Outline, and Joints checks. **F
 - **Cutout:** mark foreground or background to correct the visible mask
 - **Skeleton:** move joints, disable missing limbs, or correct left/right assignments
 - **Layering:** set a limb to automatic, always in front, or always behind
-- **Face:** mark existing eyes and mouth
+- **Face:** select the left eye, right eye, or mouth and paint over the existing marks with a distinct feature color; the paint is correction metadata and never changes source artwork pixels
 - **Reset:** restore the automatic prediction
 
 Corrections must preserve both the automatic prediction and the accepted result so they can be compared, reverted, and—only with consent—used as training labels.

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { createCorrectionState } from "../components";
+import { addFacePaintStroke, createCorrectionState } from "../components";
 import { DEFAULT_SCENE_SETTINGS } from "./StudioControls";
 import { parseStoredScene } from "./storedScene";
 
@@ -23,6 +23,29 @@ describe("stored project scene validation", () => {
     scene.corrections.formatVersion = "broken";
 
     expect(() => parseStoredScene(scene)).toThrow(/corrections format version/u);
+  });
+
+  it("loads legacy box-only face corrections without painted strokes", () => {
+    const scene = validScene() as {
+      corrections: Record<string, unknown>;
+    };
+    delete scene.corrections.facePaintStrokes;
+    delete scene.corrections.nextFacePaintStrokeId;
+
+    expect(parseStoredScene(scene).corrections.facePaintStrokes).toEqual([]);
+    expect(parseStoredScene(scene).corrections.nextFacePaintStrokeId).toBe(1);
+  });
+
+  it("round-trips painted face correction strokes", () => {
+    const scene = {
+      settings: DEFAULT_SCENE_SETTINGS,
+      corrections: addFacePaintStroke(createCorrectionState(), "mouth", 0.04, {
+        x: 0.5,
+        y: 0.3,
+      }),
+    };
+
+    expect(parseStoredScene(scene)).toEqual(scene);
   });
 
   it("rejects invalid backdrop and voice assets", () => {

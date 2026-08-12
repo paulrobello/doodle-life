@@ -348,7 +348,7 @@ test("reveals the deterministic source-only fixture before optional corrections"
     ["Cutout", "Keep the marks that belong"],
     ["Skeleton", "Put the dots on the bends"],
     ["Layering", "Which arm passes in front?"],
-    ["Face", "Point to what is already there"],
+    ["Face", "Paint over what is already there"],
   ] as const;
   for (const [tabName, panelHeading] of tabExpectations) {
     const tab = correctionTabs.getByRole("tab", { name: tabName });
@@ -356,6 +356,79 @@ test("reveals the deterministic source-only fixture before optional corrections"
     await expect(tab).toHaveAttribute("aria-selected", "true");
     await expect(page.getByRole("heading", { name: panelHeading })).toBeVisible();
   }
+});
+
+test("colors face corrections on desktop, tablet, and phone", async ({ page }) => {
+  await openFixture(page);
+  await page.getByRole("button", { name: "Fix character", exact: true }).click();
+  await page.getByRole("tab", { name: "Face" }).click();
+
+  const faceEditor = page.getByRole("region", { name: "Fix character" });
+  const picker = faceEditor.locator(".dl-face-region-picker");
+  await picker.scrollIntoViewIfNeeded();
+  const pickerBounds = await picker.boundingBox();
+  const viewport = page.viewportSize();
+  if (pickerBounds === null || viewport === null) {
+    throw new Error("The responsive face controls must have measurable bounds.");
+  }
+  expect(pickerBounds.x).toBeGreaterThanOrEqual(0);
+  expect(pickerBounds.x + pickerBounds.width).toBeLessThanOrEqual(viewport.width + 1);
+
+  const leftEyeButton = faceEditor.getByRole("button", { name: "Left eye", exact: true });
+  const rightEyeButton = faceEditor.getByRole("button", { name: "Right eye", exact: true });
+  const mouthButton = faceEditor.getByRole("button", { name: "Mouth", exact: true });
+  await expect(leftEyeButton.locator(".dl-face-color")).toHaveCSS(
+    "background-color",
+    "rgb(79, 156, 219)",
+  );
+  await expect(rightEyeButton.locator(".dl-face-color")).toHaveCSS(
+    "background-color",
+    "rgb(87, 173, 119)",
+  );
+  await expect(mouthButton.locator(".dl-face-color")).toHaveCSS(
+    "background-color",
+    "rgb(230, 111, 156)",
+  );
+
+  const paintFeature = async (
+    canvas: Locator,
+    start: readonly [number, number],
+    end: readonly [number, number],
+  ): Promise<void> => {
+    await canvas.scrollIntoViewIfNeeded();
+    const bounds = await canvas.boundingBox();
+    if (bounds === null) {
+      throw new Error("The face painting canvas must have visible bounds.");
+    }
+    await page.mouse.move(bounds.x + bounds.width * start[0], bounds.y + bounds.height * start[1]);
+    await page.mouse.down();
+    await page.mouse.move(bounds.x + bounds.width * end[0], bounds.y + bounds.height * end[1]);
+    await page.mouse.up();
+  };
+
+  await leftEyeButton.press("Enter");
+  await paintFeature(
+    faceEditor.getByRole("img", { name: "Paint the existing left eye" }),
+    [0.41, 0.15],
+    [0.45, 0.15],
+  );
+  await expect(faceEditor.getByRole("button", { name: "Clear selected" })).toBeEnabled();
+
+  await rightEyeButton.press("Enter");
+  await paintFeature(
+    faceEditor.getByRole("img", { name: "Paint the existing right eye" }),
+    [0.55, 0.15],
+    [0.59, 0.15],
+  );
+  await mouthButton.press("Enter");
+  await paintFeature(
+    faceEditor.getByRole("img", { name: "Paint the existing mouth" }),
+    [0.42, 0.22],
+    [0.58, 0.22],
+  );
+  await expect(faceEditor.locator(".dl-correction-summary strong")).toHaveText("3");
+  await faceEditor.getByRole("button", { name: "Clear selected" }).press("Enter");
+  await expect(faceEditor.locator(".dl-correction-summary strong")).toHaveText("2");
 });
 
 test("reports deterministic renderer and browser-local diagnostics", async ({ page }, testInfo) => {

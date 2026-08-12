@@ -742,33 +742,43 @@
   cursor: pointer;
 }
 
+.dl-face-region-picker button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+}
+
 .dl-face-region-picker button[aria-pressed="true"] {
   color: var(--dl-accent-ink);
   background: var(--dl-sun);
   box-shadow: 2px 3px 0 var(--dl-accent-ink);
 }
 
-.dl-face-region-picker button span {
-  margin-left: 5px;
+.dl-face-color {
+  width: 18px;
+  height: 18px;
+  flex: 0 0 auto;
+  border: 2px solid var(--dl-ink);
+  border-radius: 50%;
+}
+
+.dl-face-label {
+  min-width: 0;
+}
+
+.dl-face-check {
   color: var(--dl-positive-ink);
 }
 
-.dl-face-overlay {
+.dl-face-size {
+  width: min(100%, 520px);
+  margin: 0 auto 14px;
+}
+
+.dl-face-canvas {
   cursor: crosshair;
-}
-
-.dl-face-overlay rect {
-  fill: color-mix(in srgb, var(--dl-sky) 25%, transparent);
-  stroke: var(--dl-focus);
-  stroke-dasharray: 7 5;
-  stroke-width: 3px;
-  vector-effect: non-scaling-stroke;
-}
-
-.dl-face-overlay rect.is-selected {
-  fill: color-mix(in srgb, var(--dl-sun) 32%, transparent);
-  stroke: var(--dl-coral);
-  stroke-dasharray: none;
+  touch-action: none;
 }
 
 .dl-face-actions {

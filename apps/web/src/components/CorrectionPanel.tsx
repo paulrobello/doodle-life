@@ -26,6 +26,13 @@ export interface VisualMaskEdit {
   readonly points: readonly NormalizedPoint[];
 }
 
+export interface FacePaintStroke {
+  readonly id: number;
+  readonly region: FaceRegionName;
+  readonly radius: number;
+  readonly points: readonly NormalizedPoint[];
+}
+
 export interface CorrectionJoint {
   readonly id: string;
   readonly label: string;
@@ -39,7 +46,9 @@ export interface CorrectionState {
   readonly jointOverrides: Readonly<Record<string, NormalizedPoint>>;
   readonly armLayering: Readonly<Record<ArmSide, ArmLayerMode>>;
   readonly faceRegions: Readonly<Partial<Record<FaceRegionName, NormalizedRect>>>;
+  readonly facePaintStrokes: readonly FacePaintStroke[];
   readonly nextVisualMaskEditId: number;
+  readonly nextFacePaintStrokeId: number;
 }
 
 export interface CorrectionPanelProps {
@@ -76,6 +85,12 @@ const FACE_LABELS: Readonly<Record<FaceRegionName, string>> = {
   mouth: "Mouth",
 };
 
+const FACE_COLORS: Readonly<Record<FaceRegionName, string>> = {
+  leftEye: "#4f9cdb",
+  rightEye: "#57ad77",
+  mouth: "#e66f9c",
+};
+
 const ARM_LABELS: Readonly<Record<ArmSide, string>> = {
   leftArm: "Left arm",
   rightArm: "Right arm",
@@ -88,7 +103,9 @@ export function createCorrectionState(): CorrectionState {
     jointOverrides: {},
     armLayering: { leftArm: "automatic", rightArm: "automatic" },
     faceRegions: {},
+    facePaintStrokes: [],
     nextVisualMaskEditId: 1,
+    nextFacePaintStrokeId: 1,
   };
 }
 
@@ -108,14 +125,6 @@ export function normalizedPointInPreview(
     x: clampUnit((clientX - bounds.left) / bounds.width),
     y: clampUnit((clientY - bounds.top) / bounds.height),
   };
-}
-
-export function rectBetweenPoints(start: NormalizedPoint, end: NormalizedPoint): NormalizedRect {
-  const left = clampUnit(Math.min(start.x, end.x));
-  const top = clampUnit(Math.min(start.y, end.y));
-  const right = clampUnit(Math.max(start.x, end.x));
-  const bottom = clampUnit(Math.max(start.y, end.y));
-  return { x: left, y: top, width: right - left, height: bottom - top };
 }
 
 export function addVisualMaskEdit(
@@ -197,6 +206,102 @@ export function setFaceRegion(
     };
   }
   return { ...state, faceRegions: nextRegions };
+}
+
+function paintedFaceRegion(
+  strokes: readonly FacePaintStroke[],
+  region: FaceRegionName,
+): NormalizedRect | null {
+  const matching = strokes.filter((stroke) => stroke.region === region);
+  if (matching.length === 0) {
+    return null;
+  }
+
+  let left = 1;
+  let top = 1;
+  let right = 0;
+  let bottom = 0;
+  for (const stroke of matching) {
+    for (const point of stroke.points) {
+      left = Math.min(left, point.x - stroke.radius);
+      top = Math.min(top, point.y - stroke.radius);
+      right = Math.max(right, point.x + stroke.radius);
+      bottom = Math.max(bottom, point.y + stroke.radius);
+    }
+  }
+
+  const x = clampUnit(left);
+  const y = clampUnit(top);
+  return {
+    x,
+    y,
+    width: clampUnit(right) - x,
+    height: clampUnit(bottom) - y,
+  };
+}
+
+function withPaintedFaceRegion(
+  state: CorrectionState,
+  region: FaceRegionName,
+  facePaintStrokes: readonly FacePaintStroke[],
+): CorrectionState {
+  return setFaceRegion(
+    { ...state, facePaintStrokes },
+    region,
+    paintedFaceRegion(facePaintStrokes, region),
+  );
+}
+
+export function addFacePaintStroke(
+  state: CorrectionState,
+  region: FaceRegionName,
+  radius: number,
+  point: NormalizedPoint,
+): CorrectionState {
+  const stroke: FacePaintStroke = {
+    id: state.nextFacePaintStrokeId,
+    region,
+    radius: clampUnit(radius),
+    points: [{ x: clampUnit(point.x), y: clampUnit(point.y) }],
+  };
+  return withPaintedFaceRegion(
+    { ...state, nextFacePaintStrokeId: state.nextFacePaintStrokeId + 1 },
+    region,
+    [...state.facePaintStrokes, stroke],
+  );
+}
+
+export function appendFacePaintStrokePoint(
+  state: CorrectionState,
+  strokeId: number,
+  point: NormalizedPoint,
+): CorrectionState {
+  const normalized = { x: clampUnit(point.x), y: clampUnit(point.y) };
+  const stroke = state.facePaintStrokes.find((candidate) => candidate.id === strokeId);
+  if (stroke === undefined) {
+    return state;
+  }
+  const facePaintStrokes = state.facePaintStrokes.map((candidate) => {
+    if (candidate.id !== strokeId) {
+      return candidate;
+    }
+    const previous = candidate.points.at(-1);
+    return previous?.x === normalized.x && previous.y === normalized.y
+      ? candidate
+      : { ...candidate, points: [...candidate.points, normalized] };
+  });
+  return withPaintedFaceRegion(state, stroke.region, facePaintStrokes);
+}
+
+export function clearFacePaintRegion(
+  state: CorrectionState,
+  region: FaceRegionName,
+): CorrectionState {
+  return withPaintedFaceRegion(
+    state,
+    region,
+    state.facePaintStrokes.filter((stroke) => stroke.region !== region),
+  );
 }
 
 export function isCorrectionStateDirty(state: CorrectionState): boolean {
@@ -476,22 +581,81 @@ function FaceEditor({
   readonly setRegion: (region: FaceRegionName) => void;
   readonly commit: (next: CorrectionState) => void;
 }) {
-  const dragStart = useRef<NormalizedPoint | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const activeStroke = useRef<number | null>(null);
   const stateRef = useRef(state);
   stateRef.current = state;
+  const [brushRadius, setBrushRadius] = useState(0.04);
 
-  const pointFromEvent = (event: PointerEvent<SVGSVGElement>): NormalizedPoint =>
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (canvas === null) {
+      return;
+    }
+    writePixelsToCanvas(canvas, artwork);
+    const context = canvas.getContext("2d");
+    if (context === null) {
+      return;
+    }
+
+    context.save();
+    context.globalAlpha = 0.72;
+    for (const [name, rect] of Object.entries(state.faceRegions) as Array<
+      [FaceRegionName, NormalizedRect]
+    >) {
+      if (state.facePaintStrokes.some((stroke) => stroke.region === name)) {
+        continue;
+      }
+      context.fillStyle = FACE_COLORS[name];
+      context.beginPath();
+      context.ellipse(
+        (rect.x + rect.width / 2) * artwork.width,
+        (rect.y + rect.height / 2) * artwork.height,
+        (rect.width * artwork.width) / 2,
+        (rect.height * artwork.height) / 2,
+        0,
+        0,
+        Math.PI * 2,
+      );
+      context.fill();
+    }
+    for (const stroke of state.facePaintStrokes) {
+      const first = stroke.points[0];
+      if (first === undefined) {
+        continue;
+      }
+      context.strokeStyle = FACE_COLORS[stroke.region];
+      context.fillStyle = FACE_COLORS[stroke.region];
+      context.lineCap = "round";
+      context.lineJoin = "round";
+      context.lineWidth = stroke.radius * 2 * Math.min(artwork.width, artwork.height);
+      context.beginPath();
+      context.moveTo(first.x * artwork.width, first.y * artwork.height);
+      for (const point of stroke.points.slice(1)) {
+        context.lineTo(point.x * artwork.width, point.y * artwork.height);
+      }
+      if (stroke.points.length === 1) {
+        context.arc(
+          first.x * artwork.width,
+          first.y * artwork.height,
+          context.lineWidth / 2,
+          0,
+          Math.PI * 2,
+        );
+        context.fill();
+      } else {
+        context.stroke();
+      }
+    }
+    context.restore();
+  }, [artwork, state.facePaintStrokes, state.faceRegions]);
+
+  const pointFromEvent = (event: PointerEvent<HTMLCanvasElement>): NormalizedPoint =>
     normalizedPointInPreview(
       event.clientX,
       event.clientY,
       event.currentTarget.getBoundingClientRect(),
     );
-
-  const markCentered = (): void => {
-    const width = region === "mouth" ? 0.22 : 0.12;
-    const rect = { x: 0.5 - width / 2, y: region === "mouth" ? 0.48 : 0.35, width, height: 0.1 };
-    commit(setFaceRegion(stateRef.current, region, rect));
-  };
 
   return (
     <div>
@@ -504,74 +668,95 @@ function FaceEditor({
             aria-pressed={region === faceRegion}
             onClick={() => setRegion(faceRegion)}
           >
-            {FACE_LABELS[faceRegion]}
-            {state.faceRegions[faceRegion] !== undefined ? <span>✓</span> : null}
+            <span
+              className="dl-face-color"
+              style={{ backgroundColor: FACE_COLORS[faceRegion] }}
+              aria-hidden="true"
+            />
+            <span className="dl-face-label">{FACE_LABELS[faceRegion]}</span>
+            {state.faceRegions[faceRegion] !== undefined ? (
+              <span className="dl-face-check" aria-hidden="true">
+                ✓
+              </span>
+            ) : null}
           </button>
         ))}
       </fieldset>
+      <label className="dl-size-control dl-face-size">
+        <span>
+          Face brush size <output>{Math.round(brushRadius * 640)}px</output>
+        </span>
+        <input
+          type="range"
+          min="0.015"
+          max="0.1"
+          step="0.005"
+          value={brushRadius}
+          aria-label="Face brush size"
+          onChange={(event) => setBrushRadius(Number(event.currentTarget.value))}
+        />
+      </label>
       <div className="dl-correction-preview">
-        <ArtworkPreview artwork={artwork} />
-        <svg
-          className="dl-correction-overlay dl-face-overlay"
-          viewBox={`0 0 ${artwork.width} ${artwork.height}`}
-          aria-label={`Drag around the existing ${FACE_LABELS[region].toLowerCase()}`}
+        <canvas
+          ref={canvasRef}
+          className="dl-correction-canvas dl-face-canvas"
+          width={artwork.width}
+          height={artwork.height}
+          role="img"
+          aria-label={`Paint the existing ${FACE_LABELS[region].toLowerCase()}`}
           onPointerDown={(event) => {
             if (event.pointerType === "mouse" && event.button !== 0) {
               return;
             }
             event.preventDefault();
             event.currentTarget.setPointerCapture(event.pointerId);
-            dragStart.current = pointFromEvent(event);
+            const next = addFacePaintStroke(
+              stateRef.current,
+              region,
+              brushRadius,
+              pointFromEvent(event),
+            );
+            activeStroke.current = stateRef.current.nextFacePaintStrokeId;
+            stateRef.current = next;
+            commit(next);
           }}
           onPointerMove={(event) => {
             if (
-              dragStart.current === null ||
+              activeStroke.current === null ||
               !event.currentTarget.hasPointerCapture(event.pointerId)
             ) {
               return;
             }
-            const next = setFaceRegion(
+            const next = appendFacePaintStrokePoint(
               stateRef.current,
-              region,
-              rectBetweenPoints(dragStart.current, pointFromEvent(event)),
+              activeStroke.current,
+              pointFromEvent(event),
             );
             stateRef.current = next;
             commit(next);
           }}
           onPointerUp={(event) => {
-            dragStart.current = null;
+            activeStroke.current = null;
             if (event.currentTarget.hasPointerCapture(event.pointerId)) {
               event.currentTarget.releasePointerCapture(event.pointerId);
             }
           }}
           onPointerCancel={() => {
-            dragStart.current = null;
+            activeStroke.current = null;
           }}
-        >
-          {(Object.entries(state.faceRegions) as Array<[FaceRegionName, NormalizedRect]>).map(
-            ([name, rect]) => (
-              <rect
-                key={name}
-                className={name === region ? "is-selected" : undefined}
-                x={rect.x * artwork.width}
-                y={rect.y * artwork.height}
-                width={rect.width * artwork.width}
-                height={rect.height * artwork.height}
-              />
-            ),
-          )}
-        </svg>
+        />
       </div>
       <div className="dl-face-actions">
-        <button type="button" onClick={markCentered}>
-          Place a keyboard marker
-        </button>
         <button
           type="button"
           disabled={state.faceRegions[region] === undefined}
-          onClick={() => commit(setFaceRegion(stateRef.current, region, null))}
+          onClick={() => {
+            const next = clearFacePaintRegion(stateRef.current, region);
+            stateRef.current = next;
+            commit(next);
+          }}
         >
-          Clear {FACE_LABELS[region].toLowerCase()}
+          Clear selected
         </button>
       </div>
     </div>
@@ -776,8 +961,11 @@ export function CorrectionPanel({
           <div className="dl-editor-grid">
             <div className="dl-editor-copy">
               <p className="dl-step-number">04 · Face</p>
-              <h3>Point to what is already there</h3>
-              <p>Drag a box around an existing eye or mouth. This never draws a new feature.</p>
+              <h3>Paint over what is already there</h3>
+              <p>
+                Choose an eye or mouth, then color over the existing marks. The tint is only a
+                control mask—your drawing stays unchanged.
+              </p>
             </div>
             <FaceEditor
               artwork={artwork}

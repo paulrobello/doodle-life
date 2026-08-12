@@ -4,13 +4,15 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import type { CanonicalArtwork } from "../artwork";
 import {
+  addFacePaintStroke,
   addVisualMaskEdit,
+  appendFacePaintStrokePoint,
   appendVisualMaskEditPoint,
+  clearFacePaintRegion,
   CorrectionPanel,
   createCorrectionState,
   isCorrectionStateDirty,
   normalizedPointInPreview,
-  rectBetweenPoints,
   setArmLayering,
   setFaceRegion,
   setJointOverride,
@@ -100,13 +102,24 @@ describe("CorrectionState helpers", () => {
     ]);
   });
 
-  it("normalizes reverse-dragged face rectangles", () => {
-    expect(rectBetweenPoints({ x: 0.8, y: 0.7 }, { x: 0.2, y: 0.1 })).toEqual({
-      x: 0.2,
-      y: 0.1,
-      width: 0.6000000000000001,
-      height: 0.6,
-    });
+  it("turns face coloring strokes into bounded control regions", () => {
+    const automatic = createCorrectionState();
+    const started = addFacePaintStroke(automatic, "leftEye", 0.04, { x: 0.5, y: 0.3 });
+    const extended = appendFacePaintStrokePoint(started, 1, { x: 0.7, y: 0.35 });
+    const cleared = clearFacePaintRegion(extended, "leftEye");
+
+    expect(automatic.facePaintStrokes).toHaveLength(0);
+    expect(started.nextFacePaintStrokeId).toBe(2);
+    expect(extended.facePaintStrokes[0]?.points).toEqual([
+      { x: 0.5, y: 0.3 },
+      { x: 0.7, y: 0.35 },
+    ]);
+    expect(extended.faceRegions.leftEye?.x).toBeCloseTo(0.46);
+    expect(extended.faceRegions.leftEye?.y).toBeCloseTo(0.26);
+    expect(extended.faceRegions.leftEye?.width).toBeCloseTo(0.28);
+    expect(extended.faceRegions.leftEye?.height).toBeCloseTo(0.13);
+    expect(cleared.facePaintStrokes).toHaveLength(0);
+    expect(cleared.faceRegions.leftEye).toBeUndefined();
   });
 
   it("records only mask and geometry corrections and reports dirty state", () => {
@@ -142,5 +155,21 @@ describe("CorrectionPanel", () => {
     expect(markup).toContain("Face");
     expect(markup).toContain("Reset to automatic");
     expect(markup).toContain("never your original texture");
+  });
+
+  it("uses colored face painting instead of rectangle selection", () => {
+    const markup = renderToStaticMarkup(
+      <CorrectionPanel
+        artwork={ARTWORK}
+        value={createCorrectionState()}
+        onChange={vi.fn()}
+        initialTab="face"
+      />,
+    );
+
+    expect(markup).toContain("Paint over what is already there");
+    expect(markup).toContain("Paint the existing left eye");
+    expect(markup).toContain("Face brush size");
+    expect(markup).not.toContain("Drag a box");
   });
 });
