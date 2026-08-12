@@ -5,14 +5,18 @@ import {
 } from "@doodle-life/rig-format/fixture";
 import { describe, expect, it } from "vitest";
 import {
+  applyBlinkDeformation,
   applyVoiceDeformation,
   assertStageMotionCompatible,
+  BLINK_TIMING,
   bindSkeletonToMesh,
+  createBlinkCycle,
   createPlaybackClock,
   createStageDiagnostics,
   groupRigTriangles,
   resolveBodyGroupDepth,
   resolveSkeletonJointPositions,
+  sampleBlinkLevel,
   samplePlaybackClock,
 } from "./stageModel";
 
@@ -98,6 +102,50 @@ describe("renderer stage model", () => {
       1,
     );
     expect(bodyResult).toEqual({ vertexPositions: source, mode: "body" });
+  });
+
+  it("repeats varied source-seeded blink intervals deterministically", () => {
+    const first = createBlinkCycle(HAND_AUTHORED_FIXTURE_RIG.sourceHash);
+    const repeated = createBlinkCycle(HAND_AUTHORED_FIXTURE_RIG.sourceHash);
+    const other = createBlinkCycle(`sha256:${"b".repeat(64)}`);
+    const blinkDurationMs = BLINK_TIMING.closingMs + BLINK_TIMING.holdMs + BLINK_TIMING.openingMs;
+    const openEyeGaps = first.startsMs.map((startMs, index) =>
+      index === 0 ? startMs : startMs - (first.startsMs[index - 1] ?? 0) - blinkDurationMs,
+    );
+
+    expect(first).toEqual(repeated);
+    expect(first.startsMs).not.toEqual(other.startsMs);
+    expect(first.startsMs).toHaveLength(BLINK_TIMING.blinksPerCycle);
+    for (const gapMs of openEyeGaps) {
+      expect(gapMs).toBeGreaterThanOrEqual(BLINK_TIMING.minimumGapMs);
+      expect(gapMs).toBeLessThanOrEqual(BLINK_TIMING.maximumGapMs);
+    }
+
+    const firstStartMs = first.startsMs[0] ?? 0;
+    const peakMs = firstStartMs + BLINK_TIMING.closingMs;
+    expect(sampleBlinkLevel(first, firstStartMs)).toBe(0);
+    expect(sampleBlinkLevel(first, peakMs)).toBe(1);
+    expect(sampleBlinkLevel(first, first.durationMs + peakMs)).toBe(1);
+  });
+
+  it("closes only configured eye vertices and ignores rigs without configured eyes", () => {
+    const source = HAND_AUTHORED_FIXTURE_RIG.mesh.restPositions;
+    const rigWithOneEye = {
+      ...HAND_AUTHORED_FIXTURE_RIG,
+      faceControlRegions: [{ name: "left-eye", vertexIndices: [0, 2] }],
+    } as const;
+    const blink = applyBlinkDeformation(rigWithOneEye, source, 1);
+
+    expect(blink.mode).toBe("eyes");
+    expect(blink.level).toBe(1);
+    expect(blink.vertexPositions[0]).toBe(source[0]);
+    expect(blink.vertexPositions[4]).toBe(source[4]);
+    expect(blink.vertexPositions[1]).not.toBe(source[1]);
+    expect(blink.vertexPositions[5]).not.toBe(source[5]);
+    expect(blink.vertexPositions.slice(6)).toEqual(source.slice(6));
+
+    const mouthOnly = applyBlinkDeformation(HAND_AUTHORED_FIXTURE_RIG, source, 1);
+    expect(mouthOnly).toEqual({ vertexPositions: source, mode: "none", level: 0 });
   });
 
   it("binds skeleton joints to the animated mesh without changing source vertices", () => {

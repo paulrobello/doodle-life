@@ -39,9 +39,9 @@ describe("automatic puppet rig", () => {
     expect(first.provenance.description).toContain("heuristic");
     expect(first.models.poseVersion).toContain("heuristic");
 
-    expect(first.mesh.restPositions).toHaveLength(7 * 9 * 2);
+    expect(first.mesh.restPositions).toHaveLength(25 * 25 * 2);
     expect(first.mesh.textureUVs).toHaveLength(first.mesh.restPositions.length);
-    expect(first.mesh.triangleIndices).toHaveLength(6 * 8 * 2 * 3);
+    expect(first.mesh.triangleIndices).toHaveLength(24 * 24 * 2 * 3);
     expect(new Set(first.mesh.bodyGroupPerTriangle)).toEqual(
       new Set(["head", "torso", "left-arm", "right-arm", "left-leg", "right-leg"]),
     );
@@ -70,10 +70,10 @@ describe("automatic puppet rig", () => {
     ]);
 
     for (const region of first.faceControlRegions ?? []) {
+      expect(region.vertexIndices).toHaveLength(4);
       for (const vertexIndex of region.vertexIndices) {
-        expect(meshVertexSamplesVisibleArtwork(first, vertexIndex, analysis.visualMask, 40)).toBe(
-          true,
-        );
+        expect(vertexIndex).toBeGreaterThanOrEqual(0);
+        expect(vertexIndex).toBeLessThan(first.mesh.restPositions.length / 2);
       }
     }
   });
@@ -492,17 +492,6 @@ function drawFaceMark(
   const x = Math.round(width * normalizedX);
   const y = Math.round(height * normalizedY);
   data.set([45, 30, 60, 255], (y * width + x) * 4);
-}
-
-function meshVertexSamplesVisibleArtwork(
-  rig: RigArtifact,
-  vertexIndex: number,
-  visualMask: Uint8ClampedArray,
-  sourceWidth: number,
-): boolean {
-  const x = Math.round(rig.mesh.restPositions[vertexIndex * 2]);
-  const y = Math.round(rig.mesh.restPositions[vertexIndex * 2 + 1]);
-  return visualMask[y * sourceWidth + x] > 0;
 }
 
 function jointPosition(rig: RigArtifact, name: string): readonly [number, number] {

@@ -39,6 +39,9 @@ interface DiagnosticDump {
     readonly currentTimeMs: number;
     readonly sourcePixelContract: string;
     readonly supportMaskRendered: boolean;
+    readonly blinkConfigured: boolean;
+    readonly blinkLevel: number;
+    readonly blinkStartsMs: readonly number[];
   };
   readonly privacy: {
     readonly localOnly: boolean;
@@ -465,6 +468,62 @@ test("reports deterministic renderer and browser-local diagnostics", async ({ pa
     localOnly: true,
     network: { requests: 0, destinations: [] },
   });
+});
+
+test("blinks configured eyes at seeded intervals while motion is paused", async ({
+  page,
+}, testInfo) => {
+  requireDesktop(testInfo);
+  await page.goto("/?deterministic=1&time=0");
+  await page.getByLabel(/upload a photo/i).setInputFiles({
+    name: "blink-doodle.png",
+    mimeType: "image/png",
+    buffer: await browserGeneratedAsymmetricHollowPng(page),
+  });
+  await completeCharacterConfirmation(page);
+  await page.evaluate(() => {
+    globalThis.history.replaceState({}, "", "/diagnostics?deterministic=1&time=0");
+  });
+  await page.getByRole("button", { name: "Pause animation" }).click();
+  await expect(page.getByRole("button", { name: "Play animation" })).toBeVisible();
+
+  const diagnosticJson = page.getByTestId("diagnostic-json");
+  const readRenderer = async (): Promise<NonNullable<DiagnosticDump["renderer"]>> => {
+    const diagnostics = JSON.parse(
+      (await diagnosticJson.textContent()) ?? "null",
+    ) as DiagnosticDump;
+    if (diagnostics.renderer === null) {
+      throw new Error("Blink acceptance requires live renderer diagnostics.");
+    }
+    return diagnostics.renderer;
+  };
+  await expect.poll(async () => (await readRenderer()).blinkConfigured).toBe(true);
+  const firstBlinkStartMs = (await readRenderer()).blinkStartsMs[0];
+  if (firstBlinkStartMs === undefined) {
+    throw new Error("The configured face must expose a seeded blink schedule.");
+  }
+
+  const setDeterministicTime = async (timeMs: number, expectedLevel: number): Promise<void> => {
+    await page.evaluate((nextTimeMs) => {
+      globalThis.history.replaceState({}, "", `/diagnostics?deterministic=1&time=${nextTimeMs}`);
+    }, timeMs);
+    await page.getByRole("button", { name: "Fix character", exact: true }).click();
+    await expect.poll(async () => (await readRenderer()).blinkLevel).toBe(expectedLevel);
+    await page.getByRole("button", { name: "Close fixes", exact: true }).click();
+  };
+
+  await setDeterministicTime(firstBlinkStartMs, 0);
+  const stage = page.locator(".puppet-stage-frame");
+  const openFrame = await stage.screenshot({
+    path: testInfo.outputPath("configured-face-open.png"),
+  });
+  await setDeterministicTime(firstBlinkStartMs + 80, 1);
+  const blinkFrame = await stage.screenshot({
+    path: testInfo.outputPath("configured-face-blink.png"),
+  });
+
+  expect(blinkFrame).not.toEqual(openFrame);
+  await expect.poll(async () => (await readRenderer()).state).toBe("paused");
 });
 
 test("turns actual pointer drawing into an automatic reveal", async ({ page }, testInfo) => {

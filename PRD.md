@@ -193,6 +193,7 @@ Corrections must preserve both the automatic prediction and the accepted result 
 - Offer labeled Rest and Happy preview modes without manufacturing a facial expression: Rest holds the motion clip while voice deformation plays, and Happy keeps the selected motion playing.
 - Derive an audio-amplitude envelope locally.
 - Animate only existing face or body regions using deterministic geometric deformation.
+- When at least one eye region is configured, blink those existing eye pixels at source-seeded intervals while the character is visible, including while its body motion is paused. Keep deterministic-time playback reproducible, leave mouth-only or unconfigured faces unchanged, and never add eyelids or other marks.
 - If no mouth is present, use head and body movement rather than adding one.
 - Do not synthesize speech, clone the voice, or use voice recordings for model training.
 

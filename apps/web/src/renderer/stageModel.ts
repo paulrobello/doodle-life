@@ -34,6 +34,10 @@ export interface StageDiagnostics {
   readonly currentTimeMs: number;
   readonly vertexCount: number;
   readonly triangleCount: number;
+  readonly blinkConfigured: boolean;
+  readonly blinkLevel: number;
+  readonly blinkCycleDurationMs: number;
+  readonly blinkStartsMs: readonly number[];
 }
 
 export interface PlaybackClock {
@@ -51,6 +55,26 @@ export interface VoiceDeformation {
   readonly vertexPositions: readonly number[];
   readonly mode: "body" | "mouth" | "none";
 }
+
+export interface BlinkDeformation {
+  readonly vertexPositions: readonly number[];
+  readonly mode: "eyes" | "none";
+  readonly level: number;
+}
+
+export interface BlinkCycle {
+  readonly startsMs: readonly number[];
+  readonly durationMs: number;
+}
+
+export const BLINK_TIMING = {
+  minimumGapMs: 2_400,
+  maximumGapMs: 5_800,
+  closingMs: 80,
+  holdMs: 50,
+  openingMs: 130,
+  blinksPerCycle: 8,
+} as const;
 
 export interface SkeletonJointBinding {
   readonly jointIndex: number;
@@ -142,6 +166,115 @@ export function applyVoiceDeformation(
     deformed[index * 2 + 1] = centerY + yOffset * verticalScale;
   }
   return { vertexPositions: deformed, mode: "mouth" };
+}
+
+function blinkDurationMs(): number {
+  return BLINK_TIMING.closingMs + BLINK_TIMING.holdMs + BLINK_TIMING.openingMs;
+}
+
+function sourceSeed(sourceHash: string): number {
+  let hash = 2_166_136_261;
+  for (let index = 0; index < sourceHash.length; index += 1) {
+    hash ^= sourceHash.charCodeAt(index);
+    hash = Math.imul(hash, 16_777_619);
+  }
+  return hash >>> 0;
+}
+
+function seededUnit(seed: number, index: number): number {
+  let value = seed ^ Math.imul(index + 1, -1_640_531_527);
+  value = Math.imul(value ^ (value >>> 16), -2_048_142_035);
+  value = Math.imul(value ^ (value >>> 13), -1_028_477_389);
+  return ((value ^ (value >>> 16)) >>> 0) / 4_294_967_296;
+}
+
+export function createBlinkCycle(sourceHash: string): BlinkCycle {
+  const seed = sourceSeed(sourceHash);
+  const startsMs: number[] = [];
+  const duration = blinkDurationMs();
+  let cursorMs = 0;
+  for (let blinkIndex = 0; blinkIndex < BLINK_TIMING.blinksPerCycle; blinkIndex += 1) {
+    const gapMs = Math.round(
+      BLINK_TIMING.minimumGapMs +
+        seededUnit(seed, blinkIndex) * (BLINK_TIMING.maximumGapMs - BLINK_TIMING.minimumGapMs),
+    );
+    cursorMs += gapMs;
+    startsMs.push(cursorMs);
+    cursorMs += duration;
+  }
+  return { startsMs, durationMs: cursorMs };
+}
+
+function smoothStep(progress: number): number {
+  const clamped = Math.max(0, Math.min(1, progress));
+  return clamped * clamped * (3 - 2 * clamped);
+}
+
+export function sampleBlinkLevel(cycle: BlinkCycle, timeMs: number): number {
+  if (!Number.isFinite(timeMs) || timeMs < 0) {
+    return 0;
+  }
+  const cycleTimeMs = timeMs % cycle.durationMs;
+  const totalBlinkMs = blinkDurationMs();
+  for (const startMs of cycle.startsMs) {
+    const elapsedMs = cycleTimeMs - startMs;
+    if (elapsedMs < 0 || elapsedMs >= totalBlinkMs) {
+      continue;
+    }
+    if (elapsedMs < BLINK_TIMING.closingMs) {
+      return smoothStep(elapsedMs / BLINK_TIMING.closingMs);
+    }
+    const openingStartMs = BLINK_TIMING.closingMs + BLINK_TIMING.holdMs;
+    if (elapsedMs < openingStartMs) {
+      return 1;
+    }
+    return 1 - smoothStep((elapsedMs - openingStartMs) / BLINK_TIMING.openingMs);
+  }
+  return 0;
+}
+
+export function applyBlinkDeformation(
+  rig: RigArtifact,
+  vertexPositions: readonly number[],
+  blinkLevel: number,
+): BlinkDeformation {
+  const level = Math.max(0, Math.min(1, blinkLevel));
+  if (level === 0) {
+    return { vertexPositions, mode: "none", level: 0 };
+  }
+
+  const eyeRegions =
+    rig.faceControlRegions?.filter(
+      (region) => region.name === "left-eye" || region.name === "right-eye",
+    ) ?? [];
+  const deformed = [...vertexPositions];
+  const deformedIndices = new Set<number>();
+  let hasValidEye = false;
+  for (const region of eyeRegions) {
+    const validIndices = region.vertexIndices.filter(
+      (index) =>
+        Number.isInteger(index) &&
+        index >= 0 &&
+        index * 2 + 1 < vertexPositions.length &&
+        !deformedIndices.has(index),
+    );
+    if (validIndices.length === 0) {
+      continue;
+    }
+    hasValidEye = true;
+    const centerY =
+      validIndices.reduce((sum, index) => sum + (vertexPositions[index * 2 + 1] ?? 0), 0) /
+      validIndices.length;
+    const verticalScale = 1 - level * 0.92;
+    for (const index of validIndices) {
+      const yOffset = (vertexPositions[index * 2 + 1] ?? centerY) - centerY;
+      deformed[index * 2 + 1] = centerY + yOffset * verticalScale;
+      deformedIndices.add(index);
+    }
+  }
+  return hasValidEye
+    ? { vertexPositions: deformed, mode: "eyes", level }
+    : { vertexPositions, mode: "none", level: 0 };
 }
 
 function barycentricWeights(
@@ -294,6 +427,8 @@ export function createStageDiagnostics(
   renderer: string,
   playing: boolean,
   currentTimeMs: number,
+  blinkLevel = 0,
+  blinkCycle = createBlinkCycle(rig.sourceHash),
 ): StageDiagnostics {
   return {
     sourceHash: rig.sourceHash,
@@ -307,5 +442,14 @@ export function createStageDiagnostics(
     currentTimeMs: Math.round(currentTimeMs),
     vertexCount: rig.mesh.restPositions.length / 2,
     triangleCount: rig.mesh.triangleIndices.length / 3,
+    blinkConfigured:
+      rig.faceControlRegions?.some(
+        (region) =>
+          (region.name === "left-eye" || region.name === "right-eye") &&
+          region.vertexIndices.length > 0,
+      ) ?? false,
+    blinkLevel,
+    blinkCycleDurationMs: blinkCycle.durationMs,
+    blinkStartsMs: blinkCycle.startsMs,
   };
 }

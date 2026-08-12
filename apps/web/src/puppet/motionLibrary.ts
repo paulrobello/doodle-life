@@ -97,7 +97,8 @@ function createMotionClip(id: CuratedMotionId, rig: RigArtifact): MotionClip {
     const pose = poseFor(id, phase);
     return {
       timeMs: specification.durationMs * phase,
-      vertexPositions: applyPose(rig, vertexGroups, bounds, pose),
+      vertexPositions:
+        phase === 0 ? rig.mesh.restPositions : applyPose(rig, vertexGroups, bounds, pose),
       rootTranslation: [(pose.rootX ?? 0) * bounds.width, (pose.rootY ?? 0) * bounds.height],
     };
   });

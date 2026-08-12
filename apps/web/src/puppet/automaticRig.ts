@@ -11,8 +11,8 @@ import {
 import type { LocalArtworkAnalysis } from "../artwork/analysis";
 import { assertValidPixels, type CanonicalArtwork } from "../artwork/core";
 
-const GRID_COLUMNS = 7;
-const GRID_ROWS = 9;
+const GRID_COLUMNS = 25;
+const GRID_ROWS = 25;
 const SHA_256_PATTERN = /^[0-9a-f]{64}$/u;
 
 const JOINT_NAMES = [
@@ -628,23 +628,54 @@ function findExistingFaceRegions(
     return [];
   }
 
-  const targets = [
-    { name: "left-eye", minimumX: 0.28, maximumX: 0.47, minimumY: 0.08, maximumY: 0.18 },
-    { name: "right-eye", minimumX: 0.53, maximumX: 0.72, minimumY: 0.08, maximumY: 0.18 },
-    { name: "mouth", minimumX: 0.36, maximumX: 0.64, minimumY: 0.21, maximumY: 0.29 },
-  ] as const;
   const headPixels = collectVisiblePixels(artwork, analysis, bounds, 0.08, 0.92, 0, 0.34);
   const headArea = Math.max(1, Math.ceil(bounds.width * 0.84) * Math.ceil(bounds.height * 0.34));
   const sparseLineArtwork = headPixels.length / headArea < 0.65;
+  const headBounds = headPixels.reduce(
+    (current, pixelIndex) => {
+      const x = pixelIndex % artwork.width;
+      const y = Math.floor(pixelIndex / artwork.width);
+      return {
+        minimumX: Math.min(current.minimumX, x),
+        maximumX: Math.max(current.maximumX, x),
+        minimumY: Math.min(current.minimumY, y),
+        maximumY: Math.max(current.maximumY, y),
+      };
+    },
+    {
+      minimumX: artwork.width,
+      maximumX: 0,
+      minimumY: artwork.height,
+      maximumY: 0,
+    },
+  );
+  const faceBounds =
+    sparseLineArtwork && headPixels.length > 0
+      ? {
+          x: headBounds.minimumX,
+          y: headBounds.minimumY,
+          width: headBounds.maximumX - headBounds.minimumX + 1,
+          height: headBounds.maximumY - headBounds.minimumY + 1,
+        }
+      : bounds;
+  const targets = sparseLineArtwork
+    ? ([
+        { name: "left-eye", minimumX: 0.18, maximumX: 0.5, minimumY: 0.38, maximumY: 0.68 },
+        { name: "right-eye", minimumX: 0.5, maximumX: 0.82, minimumY: 0.38, maximumY: 0.68 },
+        { name: "mouth", minimumX: 0.2, maximumX: 0.8, minimumY: 0.58, maximumY: 0.88 },
+      ] as const)
+    : ([
+        { name: "left-eye", minimumX: 0.28, maximumX: 0.47, minimumY: 0.08, maximumY: 0.18 },
+        { name: "right-eye", minimumX: 0.53, maximumX: 0.72, minimumY: 0.08, maximumY: 0.18 },
+        { name: "mouth", minimumX: 0.36, maximumX: 0.64, minimumY: 0.21, maximumY: 0.29 },
+      ] as const);
   const headColor = medianColor(headPixels, artwork.data);
   const candidates: Array<{ readonly index: number; readonly x: number; readonly y: number }> = [];
   for (let index = 0; index < mesh.restPositions.length; index += 2) {
     const x = mesh.restPositions[index];
     const y = mesh.restPositions[index + 1];
-    const pixelX = Math.max(0, Math.min(artwork.width - 1, Math.round(x)));
-    const pixelY = Math.max(0, Math.min(artwork.height - 1, Math.round(y)));
     const normalizedY = (y - bounds.y) / Math.max(1, bounds.height - 1);
-    if (normalizedY <= 0.34 && analysis.visualMask[pixelY * artwork.width + pixelX] > 0) {
+    if (normalizedY <= 0.34) {
       candidates.push({ index: index / 2, x, y });
     }
   }
@@ -653,7 +684,7 @@ function findExistingFaceRegions(
     const featurePixels = collectVisiblePixels(
       artwork,
       analysis,
-      bounds,
+      faceBounds,
       target.minimumX,
       target.maximumX,
       target.minimumY,
@@ -688,7 +719,7 @@ function findExistingFaceRegions(
         const rightDistance = Math.hypot(right.x - targetX, right.y - targetY);
         return leftDistance - rightDistance || left.index - right.index;
       })
-      .slice(0, 3)
+      .slice(0, 4)
       .map((candidate) => candidate.index);
     return nearest.length === 0 ? [] : [{ name: target.name, vertexIndices: nearest }];
   });

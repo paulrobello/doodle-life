@@ -12,9 +12,11 @@ import {
 import { useEffect, useId, useRef, useState } from "react";
 import { assertSourceOnlyCanvasMatchesRig, type SourceOnlyCanvas } from "./sourceCanvas";
 import {
+  applyBlinkDeformation,
   applyVoiceDeformation,
   assertStageMotionCompatible,
   bindSkeletonToMesh,
+  createBlinkCycle,
   createPlaybackClock,
   createStageDiagnostics,
   groupRigTriangles,
@@ -25,6 +27,7 @@ import {
   type StageLayerOverrides,
   type StageSceneTransform,
   type StageShape,
+  sampleBlinkLevel,
   samplePlaybackClock,
 } from "./stageModel";
 
@@ -66,6 +69,9 @@ interface Runtime {
   texture: Texture;
   backdrop: BackdropAsset | null;
   playbackClock: ReturnType<typeof createPlaybackClock>;
+  readonly blinkStartedAtMs: number;
+  blinkSourceHash: string;
+  blinkCycle: ReturnType<typeof createBlinkCycle>;
   validatedClip: MotionClip;
   clipCompatible: boolean;
   lastDiagnosticAt: number;
@@ -233,6 +239,9 @@ export function PuppetStage(props: PuppetStageProps) {
         texture,
         backdrop: null,
         playbackClock: createPlaybackClock(initialClip.id),
+        blinkStartedAtMs: performance.now(),
+        blinkSourceHash: props.rig.sourceHash,
+        blinkCycle: createBlinkCycle(props.rig.sourceHash),
         validatedClip: initialClip,
         clipCompatible: true,
         lastDiagnosticAt: -Infinity,
@@ -275,8 +284,19 @@ export function PuppetStage(props: PuppetStageProps) {
         const sample = sampleMotionClip(latest.clip, currentTimeMs);
         const voiceLevel = Math.max(0, Math.min(1, latest.voiceLevel ?? 0));
         const voice = applyVoiceDeformation(latest.rig, sample.vertexPositions, voiceLevel);
+        const blinkTimeMs =
+          latest.deterministicTimeMs ?? Math.max(0, now - runtime.blinkStartedAtMs);
+        if (runtime.blinkSourceHash !== latest.rig.sourceHash) {
+          runtime.blinkSourceHash = latest.rig.sourceHash;
+          runtime.blinkCycle = createBlinkCycle(latest.rig.sourceHash);
+        }
+        const blink = applyBlinkDeformation(
+          latest.rig,
+          voice.vertexPositions,
+          sampleBlinkLevel(runtime.blinkCycle, blinkTimeMs),
+        );
         for (const [group, mesh] of runtime.meshes) {
-          mesh.vertices = new Float32Array(voice.vertexPositions);
+          mesh.vertices = new Float32Array(blink.vertexPositions);
           mesh.zIndex = resolveBodyGroupDepth(latest.clip, group, latest.layerOverrides);
         }
         drawSkeletonDebug(
@@ -328,6 +348,8 @@ export function PuppetStage(props: PuppetStageProps) {
               `PixiJS 8 / ${runtime.app.renderer.name}`,
               latest.playing,
               sample.sourceTimeMs,
+              blink.level,
+              runtime.blinkCycle,
             ),
           );
         }
