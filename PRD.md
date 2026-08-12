@@ -207,6 +207,7 @@ Corrections must preserve both the automatic prediction and the accepted result 
 ### FR-7: Saving and sharing
 
 - Support local project persistence without requiring an account.
+- Make the secure web app installable as a standalone PWA with local browser, Apple touch, and installable-app icons plus a same-origin web app manifest.
 - Save the original artwork, accepted rig, selected motion, scene settings, and voice recording as separately replaceable assets.
 - Export a deterministic video or shareable project only through a parent-gated action.
 - Do not make a child's project publicly discoverable by default.

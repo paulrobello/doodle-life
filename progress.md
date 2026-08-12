@@ -64,3 +64,10 @@ Original prompt: it got worse, how is this passing your tests? another reference
 - Blink now moves both the upper and lower eye pixels toward the detected eye midpoint; the eye midpoint remains fixed instead of pinning the lower edge and closing only downward.
 - Unit coverage requires the two automatic eye regions to equal every blue eye pixel and the mouth region to equal every coral mouth pixel while excluding outline and hair colors.
 - Headed Chrome verifies that the filled-face Face map tints only the two eyes and mouth, and that peak Blink reduces eye height around an unchanged midpoint without moving pixels below the eyes.
+
+## Project icon set and PWA installation
+
+- Generated an original text-free Doodle Life master icon using the existing coral, navy, cream, and gold visual language, then derived browser, Apple touch, and installable-app sizes from that source.
+- Added a dedicated 16 px crop so the face, raised arms, and gold spark remain identifiable at browser-tab scale; 32 px retains the complete jumping character.
+- Added a same-origin web app manifest with the required name, start URL, standalone display mode, theme/background colors, 192 px and 512 px icons, and a maskable 512 px icon.
+- Headed Chrome parses the manifest without errors, validates each declared image dimension, loads the local favicon and Apple touch icon, and reports no failed resource requests. A persistent non-incognito Chrome profile reports zero installability errors.

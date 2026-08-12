@@ -43,6 +43,80 @@ test("presents upload and drawing entries", async ({ page }) => {
   await expect(page.getByText(/stays in this browser/i)).toBeVisible();
 });
 
+test("exposes a valid installable PWA manifest and local icon suite", async ({ page }) => {
+  const failedResources: string[] = [];
+  page.on("response", (response) => {
+    if (response.status() >= 400) {
+      failedResources.push(`${response.status()} ${new URL(response.url()).pathname}`);
+    }
+  });
+  page.on("requestfailed", (request) => {
+    failedResources.push(`failed ${new URL(request.url()).pathname}`);
+  });
+  await page.goto("/");
+
+  await expect(page.locator('link[rel="manifest"]')).toHaveAttribute("href", "/site.webmanifest");
+  await expect(page.locator('link[rel="apple-touch-icon"]')).toHaveAttribute(
+    "href",
+    "/apple-touch-icon.png",
+  );
+  const manifestResponse = await page.request.get("/site.webmanifest");
+  expect(manifestResponse.ok()).toBe(true);
+  expect(manifestResponse.headers()["content-type"]).toContain("application/manifest+json");
+  const manifest = (await manifestResponse.json()) as {
+    readonly name: string;
+    readonly start_url: string;
+    readonly scope: string;
+    readonly display: string;
+    readonly icons: readonly {
+      readonly src: string;
+      readonly sizes: string;
+      readonly purpose: string;
+    }[];
+  };
+  expect(manifest).toMatchObject({
+    name: "Doodle Life",
+    start_url: "/",
+    scope: "/",
+    display: "standalone",
+  });
+  expect(manifest.icons).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ sizes: "192x192", purpose: "any" }),
+      expect.objectContaining({ sizes: "512x512", purpose: "any" }),
+      expect.objectContaining({ sizes: "512x512", purpose: "maskable" }),
+    ]),
+  );
+
+  const iconSizes = [
+    ["/favicon-16x16.png", 16],
+    ["/favicon-32x32.png", 32],
+    ["/apple-touch-icon.png", 180],
+    ["/favicon-192x192.png", 192],
+    ["/favicon-512x512.png", 512],
+    ["/icon-maskable-512x512.png", 512],
+  ] as const;
+  for (const [source, expectedSize] of iconSizes) {
+    const dimensions = await page.evaluate(
+      async ([iconSource, size]) => {
+        const image = new Image();
+        image.src = iconSource;
+        await image.decode();
+        return { width: image.naturalWidth, height: image.naturalHeight, size };
+      },
+      [source, expectedSize] as const,
+    );
+    expect(dimensions).toEqual({ width: expectedSize, height: expectedSize, size: expectedSize });
+  }
+  expect((await page.request.get("/favicon.ico")).ok()).toBe(true);
+
+  const browserManifest = await page.context().newCDPSession(page);
+  const parsed = await browserManifest.send("Page.getAppManifest");
+  expect(parsed.url).toContain("/site.webmanifest");
+  expect(parsed.errors).toEqual([]);
+  expect(failedResources).toEqual([]);
+});
+
 test("follows live system color-scheme changes without touching artwork pixels", async ({
   page,
 }) => {
