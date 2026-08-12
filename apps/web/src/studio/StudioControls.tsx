@@ -35,13 +35,16 @@ export interface StudioMotionOption {
   readonly name: string;
 }
 
-export interface StudioControlsProps {
+export interface MotionControlsProps {
   readonly motions: readonly StudioMotionOption[];
   readonly selectedMotion: string;
   readonly playing: boolean;
-  readonly scene: SceneSettings;
   readonly onMotionChange: (motionId: string) => void;
   readonly onPlayingChange: (playing: boolean) => void;
+}
+
+export interface StudioControlsProps {
+  readonly scene: SceneSettings;
   readonly onSceneChange: (scene: SceneSettings) => void;
   readonly onBackdropFile: (file: File) => void;
 }
@@ -99,35 +102,15 @@ function RangeControl({ label, value, min, max, step, unit = "", onChange }: Ran
   );
 }
 
-export function StudioControls({
+export function MotionControls({
   motions,
   selectedMotion,
   playing,
-  scene,
   onMotionChange,
   onPlayingChange,
-  onSceneChange,
-  onBackdropFile,
-}: StudioControlsProps) {
-  const customColorId = useId();
-  const backdropFileId = useId();
-  const captionId = useId();
-
-  const updateBackdropTransform = (next: Partial<SceneTransform>): void => {
-    onSceneChange({
-      ...scene,
-      backdropTransform: { ...scene.backdropTransform, ...next },
-    });
-  };
-  const updateCharacterTransform = (next: Partial<CharacterTransform>): void => {
-    onSceneChange({
-      ...scene,
-      characterTransform: { ...scene.characterTransform, ...next },
-    });
-  };
-
+}: MotionControlsProps) {
   return (
-    <aside className="studio-controls studio-card" aria-label="Scene and motion controls">
+    <aside className="motion-controls studio-controls studio-card" aria-label="Motion controls">
       <fieldset>
         <legend>{`Motions (${motions.length})`}</legend>
         {motions.map((motion) => (
@@ -153,7 +136,30 @@ export function StudioControls({
           {playing ? "Pause" : "Play"}
         </button>
       </fieldset>
+    </aside>
+  );
+}
 
+export function StudioControls({ scene, onSceneChange, onBackdropFile }: StudioControlsProps) {
+  const customColorId = useId();
+  const backdropFileId = useId();
+  const captionId = useId();
+
+  const updateBackdropTransform = (next: Partial<SceneTransform>): void => {
+    onSceneChange({
+      ...scene,
+      backdropTransform: { ...scene.backdropTransform, ...next },
+    });
+  };
+  const updateCharacterTransform = (next: Partial<CharacterTransform>): void => {
+    onSceneChange({
+      ...scene,
+      characterTransform: { ...scene.characterTransform, ...next },
+    });
+  };
+
+  return (
+    <aside className="studio-controls studio-card" aria-label="Scene controls">
       <fieldset>
         <legend>Background color</legend>
         {BACKGROUND_PRESETS.map((preset) => (

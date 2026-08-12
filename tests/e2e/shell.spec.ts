@@ -113,6 +113,21 @@ test("styles reveal actions in both system color schemes", async ({ page }) => {
   await expect(fixCharacter).toHaveCSS("background-color", "rgb(244, 185, 66)");
 });
 
+test("places motion controls directly below the animated canvas", async ({ page }) => {
+  await page.goto("/?fixture=1&deterministic=1&time=500");
+
+  const motionControls = page.locator(".stage-column > .puppet-stage-frame + .motion-controls");
+  await expect(motionControls).toBeVisible();
+  await expect(motionControls.getByRole("group", { name: "Motions (10)" })).toBeVisible();
+
+  const sceneControls = page.locator(".controls-column");
+  await expect(sceneControls.locator(".motion-controls")).toHaveCount(0);
+  await expect(sceneControls.getByRole("group", { name: "Background color" })).toBeVisible();
+  await expect(sceneControls.getByRole("group", { name: "Character placement" })).toBeVisible();
+  await expect(sceneControls.getByLabel("Caption", { exact: true })).toBeVisible();
+  await expect(sceneControls.getByRole("group", { name: "Scene shape" })).toBeVisible();
+});
+
 test("keeps the page stationary when a drawing stroke starts", async ({ page }, testInfo) => {
   await page.goto("/");
   await page.getByRole("button", { name: /draw it here/i }).click();

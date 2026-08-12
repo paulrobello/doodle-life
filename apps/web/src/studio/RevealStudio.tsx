@@ -8,7 +8,7 @@ import { PuppetStage } from "../renderer/PuppetStage";
 import { createSourceOnlyCanvas } from "../renderer/sourceCanvas";
 import type { StageDiagnostics } from "../renderer/stageModel";
 import { correctionJointsFromRig } from "./projectState";
-import { type SceneSettings, StudioControls } from "./StudioControls";
+import { MotionControls, type SceneSettings, StudioControls } from "./StudioControls";
 import { VoiceControls } from "./VoiceControls";
 
 export interface SavedProjectSummary {
@@ -109,6 +109,14 @@ export function RevealStudio(props: RevealStudioProps) {
             onDiagnostics={props.onDiagnostics}
           />
 
+          <MotionControls
+            motions={props.motions}
+            selectedMotion={props.selectedMotion}
+            playing={props.playing}
+            onMotionChange={props.onSelectedMotionChange}
+            onPlayingChange={props.onPlayingChange}
+          />
+
           <div className="project-actions studio-card">
             <div>
               <p className="eyebrow">Keep the magic</p>
@@ -139,12 +147,7 @@ export function RevealStudio(props: RevealStudioProps) {
 
         <div className="controls-column">
           <StudioControls
-            motions={props.motions}
-            selectedMotion={props.selectedMotion}
-            playing={props.playing}
             scene={props.scene}
-            onMotionChange={props.onSelectedMotionChange}
-            onPlayingChange={props.onPlayingChange}
             onSceneChange={props.onSceneChange}
             onBackdropFile={props.onBackdropFile}
           />

@@ -3,7 +3,12 @@ import { createRoot, type Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { DEFAULT_SCENE_SETTINGS, type SceneSettings, StudioControls } from "./StudioControls";
+import {
+  DEFAULT_SCENE_SETTINGS,
+  MotionControls,
+  type SceneSettings,
+  StudioControls,
+} from "./StudioControls";
 
 const MOTIONS = [
   { id: "idle", name: "Idle" },
@@ -23,7 +28,7 @@ afterEach(() => {
   container = null;
 });
 
-function mountControls(overrides: Partial<React.ComponentProps<typeof StudioControls>> = {}): {
+function mountControls(scene: SceneSettings = DEFAULT_SCENE_SETTINGS): {
   readonly onMotionChange: ReturnType<typeof vi.fn>;
   readonly onPlayingChange: ReturnType<typeof vi.fn>;
   readonly onSceneChange: ReturnType<typeof vi.fn>;
@@ -38,17 +43,20 @@ function mountControls(overrides: Partial<React.ComponentProps<typeof StudioCont
   root = createRoot(container);
   act(() => {
     root?.render(
-      <StudioControls
-        motions={MOTIONS}
-        selectedMotion="idle"
-        playing={true}
-        scene={DEFAULT_SCENE_SETTINGS}
-        onMotionChange={onMotionChange}
-        onPlayingChange={onPlayingChange}
-        onSceneChange={onSceneChange}
-        onBackdropFile={onBackdropFile}
-        {...overrides}
-      />,
+      <>
+        <MotionControls
+          motions={MOTIONS}
+          selectedMotion="idle"
+          playing={true}
+          onMotionChange={onMotionChange}
+          onPlayingChange={onPlayingChange}
+        />
+        <StudioControls
+          scene={scene}
+          onSceneChange={onSceneChange}
+          onBackdropFile={onBackdropFile}
+        />
+      </>,
     );
   });
   return { onMotionChange, onPlayingChange, onSceneChange, onBackdropFile };
@@ -64,30 +72,35 @@ function requiredElement<T extends Element>(selector: string): T {
 
 describe("StudioControls", () => {
   it("renders the named motion count and every controlled scene input", () => {
-    const markup = renderToStaticMarkup(
-      <StudioControls
+    const motionMarkup = renderToStaticMarkup(
+      <MotionControls
         motions={MOTIONS}
         selectedMotion="wave"
         playing={false}
-        scene={DEFAULT_SCENE_SETTINGS}
         onMotionChange={vi.fn()}
         onPlayingChange={vi.fn()}
+      />,
+    );
+    const sceneMarkup = renderToStaticMarkup(
+      <StudioControls
+        scene={DEFAULT_SCENE_SETTINGS}
         onSceneChange={vi.fn()}
         onBackdropFile={vi.fn()}
       />,
     );
 
-    expect(markup).toContain("Motions (3)");
-    expect(markup.match(/data-motion-id=/gu)).toHaveLength(3);
-    expect(markup).toContain("Idle");
-    expect(markup).toContain("Wave");
-    expect(markup).toContain("Happy dance");
-    expect(markup).toContain("Play animation");
-    expect(markup).toContain('accept="image/png,image/jpeg,image/webp"');
-    expect(markup).toContain("Backdrop horizontal position");
-    expect(markup).toContain("Character rotation");
-    expect(markup).toContain("Caption");
-    expect(markup).toContain("Scene shape");
+    expect(motionMarkup).toContain("Motions (3)");
+    expect(motionMarkup.match(/data-motion-id=/gu)).toHaveLength(3);
+    expect(motionMarkup).toContain("Idle");
+    expect(motionMarkup).toContain("Wave");
+    expect(motionMarkup).toContain("Happy dance");
+    expect(motionMarkup).toContain("Play animation");
+    expect(sceneMarkup).not.toContain("Motions");
+    expect(sceneMarkup).toContain('accept="image/png,image/jpeg,image/webp"');
+    expect(sceneMarkup).toContain("Backdrop horizontal position");
+    expect(sceneMarkup).toContain("Character rotation");
+    expect(sceneMarkup).toContain("Caption");
+    expect(sceneMarkup).toContain("Scene shape");
   });
 
   it("delivers motion, playback, scene, and local backdrop callbacks", () => {
@@ -123,7 +136,7 @@ describe("StudioControls", () => {
       backdropName: "paper.png",
       backdropTransform: { x: 12, y: -8, scale: 1.4 },
     };
-    const { onSceneChange } = mountControls({ scene });
+    const { onSceneChange } = mountControls(scene);
 
     const remove = Array.from(container?.querySelectorAll("button") ?? []).find(
       (button) => button.textContent === "Remove backdrop",
