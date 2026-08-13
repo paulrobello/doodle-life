@@ -1,8 +1,9 @@
 import {
   type FaceControlRegion,
-  type MotionClip,
   type RigArtifact,
+  sampleJointMotionClip,
   sampleMotionClip,
+  type VersionedMotionClip,
 } from "@doodle-life/rig-format";
 import {
   Application,
@@ -27,6 +28,7 @@ import {
   applyVoiceDeformation,
   assertStageMotionCompatible,
   bindSkeletonToMesh,
+  blendJointMotionTransition,
   blendMotionTransition,
   createBlinkPlayback,
   createBodyGroupDepthLookup,
@@ -34,6 +36,7 @@ import {
   createStageDiagnostics,
   deformMouthPlane,
   groupRigTriangles,
+  isJointMotionClip,
   resolveBodyVoiceTransform,
   resolveBodyGroupDepth,
   resolveEyeSpriteScaleY,
@@ -51,12 +54,19 @@ import {
   samplePlaybackClock,
   uploadSampledVertexPositions,
 } from "./stageModel";
+import {
+  createSkeletalRuntime,
+  evaluateForwardKinematics,
+  skinVerticesLinearBlend,
+  type SkeletalRuntime,
+} from "./skeletalMotion";
 
 const STAGE_SIZE = 720;
+const EMPTY_JOINT_POSITIONS: readonly number[] = [];
 
 export interface PuppetStageProps {
   readonly rig: RigArtifact;
-  readonly clip: MotionClip;
+  readonly clip: VersionedMotionClip;
   readonly sourceCanvas: SourceOnlyCanvas;
   readonly playing: boolean;
   readonly deterministicTimeMs?: number;
@@ -112,15 +122,55 @@ interface Runtime {
   backdrop: BackdropAsset | null;
   playbackClock: ReturnType<typeof createPlaybackClock>;
   blinkPlayback: ReturnType<typeof createBlinkPlayback>;
-  validatedClip: MotionClip;
+  validatedClip: VersionedMotionClip;
   depthByBodyGroup: ReturnType<typeof createBodyGroupDepthLookup>;
+  readonly skeletalRuntime: SkeletalRuntime;
   readonly sampledVertexPositions: Float32Array;
   readonly sampledRootTranslation: Float32Array;
+  sampledTrackRotations: Float32Array;
+  jointTrackToRigIndices: Int16Array;
+  readonly sampledLocalRotations: Float32Array;
+  readonly sampledNormalizedRootTranslation: Float32Array;
+  readonly fkRootTranslation: Float32Array;
+  readonly worldJointPositions: Float32Array;
+  readonly worldJointRotations: Float32Array;
   readonly transitionFromVertexPositions: Float32Array;
   readonly transitionFromRootTranslation: Float32Array;
+  readonly transitionFromLocalRotations: Float32Array;
+  readonly transitionFromNormalizedRootTranslation: Float32Array;
+  transitionUsesJointAngles: boolean;
+  readonly rootScaleX: number;
+  readonly rootScaleY: number;
   transitionStartedAtMs: number | null;
   clipCompatible: boolean;
   lastDiagnosticAt: number;
+}
+
+function createJointTrackMapping(clip: VersionedMotionClip, rig: RigArtifact): Int16Array {
+  if (!isJointMotionClip(clip)) {
+    return new Int16Array(0);
+  }
+  const rigIndexes = new Map(rig.skeleton.jointNames.map((name, index) => [name, index]));
+  const mapping = new Int16Array(clip.jointNames.length);
+  mapping.fill(-1);
+  clip.jointNames.forEach((name, index) => {
+    mapping[index] = rigIndexes.get(name) ?? -1;
+  });
+  return mapping;
+}
+
+function meshSize(restPositions: readonly number[]): readonly [number, number] {
+  let minimumX = Number.POSITIVE_INFINITY;
+  let minimumY = Number.POSITIVE_INFINITY;
+  let maximumX = Number.NEGATIVE_INFINITY;
+  let maximumY = Number.NEGATIVE_INFINITY;
+  for (let index = 0; index < restPositions.length; index += 2) {
+    minimumX = Math.min(minimumX, restPositions[index] ?? minimumX);
+    minimumY = Math.min(minimumY, restPositions[index + 1] ?? minimumY);
+    maximumX = Math.max(maximumX, restPositions[index] ?? maximumX);
+    maximumY = Math.max(maximumY, restPositions[index + 1] ?? maximumY);
+  }
+  return [Math.max(1, maximumX - minimumX), Math.max(1, maximumY - minimumY)];
 }
 
 function drawStageShape(graphics: Graphics, shape: StageShape): void {
@@ -146,7 +196,7 @@ function drawStageShape(graphics: Graphics, shape: StageShape): void {
 function drawSkeletonDebug(
   graphics: Graphics,
   rig: RigArtifact,
-  jointPositions: readonly number[],
+  jointPositions: ArrayLike<number>,
   visible: boolean,
 ): void {
   graphics.clear();
@@ -328,6 +378,8 @@ export function PuppetStage(props: PuppetStageProps) {
       nextApp.stage.addChild(puppet);
       nextApp.stage.addChild(caption);
 
+      const skeletalRuntime = createSkeletalRuntime(props.rig);
+      const [rootScaleX, rootScaleY] = meshSize(props.rig.mesh.restPositions);
       const runtime: Runtime = {
         app: nextApp,
         puppet,
@@ -342,11 +394,26 @@ export function PuppetStage(props: PuppetStageProps) {
         playbackClock: createPlaybackClock(initialClip.id),
         blinkPlayback: createBlinkPlayback(props.rig.sourceHash),
         validatedClip: initialClip,
-        depthByBodyGroup: createBodyGroupDepthLookup(initialClip),
+        depthByBodyGroup: createBodyGroupDepthLookup(initialClip, props.rig),
+        skeletalRuntime,
         sampledVertexPositions: new Float32Array(props.rig.mesh.restPositions),
         sampledRootTranslation: new Float32Array(2),
+        sampledTrackRotations: new Float32Array(
+          isJointMotionClip(initialClip) ? initialClip.jointNames.length : 0,
+        ),
+        jointTrackToRigIndices: createJointTrackMapping(initialClip, props.rig),
+        sampledLocalRotations: new Float32Array(skeletalRuntime.jointCount),
+        sampledNormalizedRootTranslation: new Float32Array(2),
+        fkRootTranslation: new Float32Array(2),
+        worldJointPositions: new Float32Array(skeletalRuntime.jointCount * 2),
+        worldJointRotations: new Float32Array(skeletalRuntime.jointCount),
         transitionFromVertexPositions: new Float32Array(props.rig.mesh.restPositions.length),
         transitionFromRootTranslation: new Float32Array(2),
+        transitionFromLocalRotations: new Float32Array(skeletalRuntime.jointCount),
+        transitionFromNormalizedRootTranslation: new Float32Array(2),
+        transitionUsesJointAngles: false,
+        rootScaleX,
+        rootScaleY,
         transitionStartedAtMs: null,
         clipCompatible: true,
         lastDiagnosticAt: -Infinity,
@@ -362,14 +429,28 @@ export function PuppetStage(props: PuppetStageProps) {
         const latest = latestPropsRef.current;
         const now = performance.now();
         if (runtime.validatedClip !== latest.clip) {
+          const previousWasJointClip = isJointMotionClip(runtime.validatedClip);
           runtime.transitionFromVertexPositions.set(runtime.sampledVertexPositions);
           runtime.transitionFromRootTranslation.set(runtime.sampledRootTranslation);
+          runtime.transitionFromLocalRotations.set(runtime.sampledLocalRotations);
+          runtime.transitionFromNormalizedRootTranslation.set(
+            runtime.sampledNormalizedRootTranslation,
+          );
+          runtime.transitionUsesJointAngles =
+            previousWasJointClip && isJointMotionClip(latest.clip);
           runtime.transitionStartedAtMs = now;
           runtime.validatedClip = latest.clip;
+          if (
+            isJointMotionClip(latest.clip) &&
+            runtime.sampledTrackRotations.length !== latest.clip.jointNames.length
+          ) {
+            runtime.sampledTrackRotations = new Float32Array(latest.clip.jointNames.length);
+          }
+          runtime.jointTrackToRigIndices = createJointTrackMapping(latest.clip, latest.rig);
           try {
             assertStageMotionCompatible(latest.rig, latest.clip);
             runtime.clipCompatible = true;
-            runtime.depthByBodyGroup = createBodyGroupDepthLookup(latest.clip);
+            runtime.depthByBodyGroup = createBodyGroupDepthLookup(latest.clip, latest.rig);
             runtime.puppet.label = `puppet-${latest.clip.id}`;
             setRendererName(`PixiJS 8 / ${runtime.app.renderer.name}`);
           } catch (error) {
@@ -390,14 +471,75 @@ export function PuppetStage(props: PuppetStageProps) {
         );
         runtime.playbackClock = playback.clock;
         const currentTimeMs = latest.deterministicTimeMs ?? playback.timeMs;
-        const sample = sampleMotionClip(latest.clip, currentTimeMs, runtime.sampledVertexPositions);
-        runtime.sampledRootTranslation.set(sample.rootTranslation);
-        if (runtime.transitionStartedAtMs !== null) {
+        let sourceTimeMs = 0;
+        if (isJointMotionClip(latest.clip)) {
+          const sample = sampleJointMotionClip(
+            latest.clip,
+            currentTimeMs,
+            runtime.sampledTrackRotations,
+            runtime.sampledNormalizedRootTranslation,
+          );
+          sourceTimeMs = sample.sourceTimeMs;
+          runtime.sampledLocalRotations.fill(0);
+          for (
+            let trackIndex = 0;
+            trackIndex < runtime.jointTrackToRigIndices.length;
+            trackIndex += 1
+          ) {
+            const rigJointIndex = runtime.jointTrackToRigIndices[trackIndex] ?? -1;
+            if (rigJointIndex >= 0) {
+              runtime.sampledLocalRotations[rigJointIndex] =
+                runtime.sampledTrackRotations[trackIndex] ?? 0;
+            }
+          }
+          if (runtime.transitionStartedAtMs !== null && runtime.transitionUsesJointAngles) {
+            const progress = blendJointMotionTransition(
+              runtime.transitionFromLocalRotations,
+              runtime.sampledLocalRotations,
+              runtime.transitionFromNormalizedRootTranslation,
+              runtime.sampledNormalizedRootTranslation,
+              now - runtime.transitionStartedAtMs,
+              runtime.sampledNormalizedRootTranslation,
+            );
+            if (progress >= 1) {
+              runtime.transitionStartedAtMs = null;
+            }
+          }
+          runtime.fkRootTranslation[0] =
+            (runtime.sampledNormalizedRootTranslation[0] ?? 0) * runtime.rootScaleX;
+          runtime.fkRootTranslation[1] =
+            (runtime.sampledNormalizedRootTranslation[1] ?? 0) * runtime.rootScaleY;
+          evaluateForwardKinematics(
+            runtime.skeletalRuntime,
+            runtime.sampledLocalRotations,
+            runtime.fkRootTranslation,
+            runtime.worldJointPositions,
+            runtime.worldJointRotations,
+          );
+          skinVerticesLinearBlend(
+            runtime.skeletalRuntime,
+            runtime.worldJointPositions,
+            runtime.worldJointRotations,
+            runtime.sampledVertexPositions,
+          );
+          runtime.sampledRootTranslation.fill(0);
+        } else {
+          const sample = sampleMotionClip(
+            latest.clip,
+            currentTimeMs,
+            runtime.sampledVertexPositions,
+          );
+          sourceTimeMs = sample.sourceTimeMs;
+          runtime.sampledRootTranslation.set(sample.rootTranslation);
+          runtime.sampledLocalRotations.fill(0);
+          runtime.sampledNormalizedRootTranslation.fill(0);
+        }
+        if (runtime.transitionStartedAtMs !== null && !runtime.transitionUsesJointAngles) {
           const progress = blendMotionTransition(
             runtime.transitionFromVertexPositions,
             runtime.sampledVertexPositions,
             runtime.transitionFromRootTranslation,
-            sample.rootTranslation,
+            runtime.sampledRootTranslation,
             now - runtime.transitionStartedAtMs,
             runtime.sampledRootTranslation,
           );
@@ -417,7 +559,7 @@ export function PuppetStage(props: PuppetStageProps) {
         runtime.blinkPlayback = blinkSample.playback;
         const blink = applyBlinkDeformation(latest.rig, blinkSample.level);
         for (const [group, { mesh, positionBuffer }] of runtime.meshes) {
-          uploadSampledVertexPositions(positionBuffer, sample.vertexPositions);
+          uploadSampledVertexPositions(positionBuffer, runtime.sampledVertexPositions);
           mesh.zIndex = resolveBodyGroupDepth(
             runtime.depthByBodyGroup,
             group,
@@ -432,7 +574,7 @@ export function PuppetStage(props: PuppetStageProps) {
           const pose = resolveFacePose(
             latest.rig,
             faceSprite.region,
-            sample.vertexPositions,
+            runtime.sampledVertexPositions,
             faceSprite.anchorX,
             faceSprite.anchorY,
           );
@@ -461,14 +603,19 @@ export function PuppetStage(props: PuppetStageProps) {
           faceSprite.sprite.zIndex = faceLayerDepth;
         }
         const showSkeletonDebug = latest.showSkeletonDebug ?? false;
+        const debugJointPositions = showSkeletonDebug
+          ? isJointMotionClip(latest.clip)
+            ? runtime.worldJointPositions
+            : (resolveSkeletonDebugJointPositions(
+                true,
+                skeletonBindings,
+                runtime.sampledVertexPositions,
+              ) ?? EMPTY_JOINT_POSITIONS)
+          : EMPTY_JOINT_POSITIONS;
         drawSkeletonDebug(
           runtime.skeletonDebug,
           latest.rig,
-          resolveSkeletonDebugJointPositions(
-            showSkeletonDebug,
-            skeletonBindings,
-            sample.vertexPositions,
-          ) ?? [],
+          debugJointPositions,
           showSkeletonDebug,
         );
 
@@ -513,7 +660,7 @@ export function PuppetStage(props: PuppetStageProps) {
               latest.clip,
               `PixiJS 8 / ${runtime.app.renderer.name}`,
               latest.playing,
-              sample.sourceTimeMs,
+              sourceTimeMs,
               blink.level,
               runtime.blinkPlayback.cycle,
             ),

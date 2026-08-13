@@ -1,12 +1,16 @@
 import { createHash } from "node:crypto";
 
 import type { RigArtifact } from "@doodle-life/rig-format";
+import { JOINT_MOTION_FORMAT_VERSION, validateJointMotionClip } from "@doodle-life/rig-format";
 import { HAND_AUTHORED_FIXTURE_RIG } from "@doodle-life/rig-format/fixture";
 import { describe, expect, it, vi } from "vitest";
 
 import {
   CANONICAL_BODY_GROUP_DEPTH,
+  CANONICAL_JOINT_NAMES,
+  createCuratedJointMotionLibrary,
   createCuratedMotionLibrary,
+  createRigBodyGroupDepth,
   type MotionLibraryBuildMeasurement,
   UNKNOWN_BODY_GROUP_DEPTH,
 } from "./motionLibrary";
@@ -33,6 +37,33 @@ const CORRECTED_FIXTURE_RIG = {
 } satisfies RigArtifact;
 
 describe("curated motion influence preparation", () => {
+  it("authors ten rig-independent normalized joint-angle clips", () => {
+    const clips = createCuratedJointMotionLibrary();
+
+    expect(clips.map(({ id }) => id)).toEqual([
+      "idle",
+      "walk",
+      "run",
+      "wave",
+      "jump",
+      "happy-dance",
+      "surprise",
+      "bow",
+      "sway",
+      "rest",
+    ]);
+    for (const clip of clips) {
+      expect(clip.motionFormatVersion).toBe(JOINT_MOTION_FORMAT_VERSION);
+      expect(clip.jointNames).toEqual(CANONICAL_JOINT_NAMES);
+      expect(clip.projection.coordinateSpace).toBe("character-normalized");
+      expect(clip.frames).toHaveLength(9);
+      expect(validateJointMotionClip(clip)).toEqual({ success: true, value: clip });
+      expect("rigSourceHash" in clip).toBe(false);
+      expect("vertexCount" in clip).toBe(false);
+    }
+    expect(createCuratedJointMotionLibrary()).toBe(clips);
+  });
+
   it("preserves every nine-sample curated clip byte for byte", () => {
     const clips = createCuratedMotionLibrary(HAND_AUTHORED_FIXTURE_RIG);
 
@@ -99,6 +130,9 @@ describe("curated motion influence preparation", () => {
     expect(rightDepths.get("left-arm")).toBe(CANONICAL_BODY_GROUP_DEPTH["left-arm"]);
     expect(leftDepths.get("left-arm")).toBe(CANONICAL_BODY_GROUP_DEPTH["right-arm"]);
     expect(leftDepths.get("right-arm")).toBe(CANONICAL_BODY_GROUP_DEPTH["left-arm"]);
+    expect(
+      new Map(createRigBodyGroupDepth(leftFront).map(({ bodyGroup, depth }) => [bodyGroup, depth])),
+    ).toEqual(leftDepths);
   });
 });
 

@@ -4,6 +4,7 @@ import {
   HAND_AUTHORED_WAVE_CLIP,
 } from "@doodle-life/rig-format/fixture";
 import { describe, expect, it, vi } from "vitest";
+import { createCuratedJointMotionLibrary } from "../puppet/motionLibrary";
 import {
   ARM_LAYER_OVERRIDE_DEPTH,
   applyBlinkDeformation,
@@ -12,6 +13,7 @@ import {
   BLINK_CLOSE_FACTOR,
   BLINK_TIMING,
   blendMotionTransition,
+  blendJointMotionTransition,
   bindSkeletonToMesh,
   createBlinkPlayback,
   createBlinkCycle,
@@ -178,6 +180,26 @@ describe("renderer stage model", () => {
     ).toBe(1);
     expect(targetPositions).toEqual(new Float32Array([0, 2, 4, 6]));
     expect(root).toEqual(new Float32Array([0, 0]));
+  });
+
+  it("cross-fades joint tracks through the deterministic shortest angular arc", () => {
+    const fromRotations = new Float32Array([(170 * Math.PI) / 180, 0.25]);
+    const targetRotations = new Float32Array([(-170 * Math.PI) / 180, -0.25]);
+    const root = new Float32Array(2);
+
+    const progress = blendJointMotionTransition(
+      fromRotations,
+      targetRotations,
+      new Float32Array([0.1, -0.2]),
+      new Float32Array([0.3, 0.2]),
+      MOTION_CROSS_FADE_DURATION_MS / 2,
+      root,
+    );
+
+    expect(progress).toBeCloseTo(0.5, 8);
+    expect(Math.abs(targetRotations[0] ?? 0)).toBeCloseTo(Math.PI, 5);
+    expect(targetRotations[1]).toBeCloseTo(0, 5);
+    expect(Array.from(root)).toEqual([0.20000000298023224, 0]);
   });
 
   it("selects the live mouth and body voice transformations", () => {
@@ -399,5 +421,15 @@ describe("renderer stage model", () => {
     expect(() => assertStageMotionCompatible(HAND_AUTHORED_FIXTURE_RIG, incompatible)).toThrow(
       /rigSourceHash/,
     );
+  });
+
+  it("accepts rig-independent joint clips and derives target-rig layer depth", () => {
+    const wave = createCuratedJointMotionLibrary().find(({ id }) => id === "wave");
+    if (wave === undefined) {
+      throw new Error("Missing joint Wave fixture");
+    }
+
+    expect(() => assertStageMotionCompatible(HAND_AUTHORED_FIXTURE_RIG, wave)).not.toThrow();
+    expect(createBodyGroupDepthLookup(wave, HAND_AUTHORED_FIXTURE_RIG).get("right-arm")).toBe(20);
   });
 });

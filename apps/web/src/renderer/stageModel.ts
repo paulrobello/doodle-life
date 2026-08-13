@@ -1,9 +1,12 @@
 import {
   assertMotionCompatible,
   type FaceControlRegion,
-  type MotionClip,
+  JOINT_MOTION_FORMAT_VERSION,
+  type JointMotionClip,
   type RigArtifact,
+  type VersionedMotionClip,
 } from "@doodle-life/rig-format";
+import { createRigBodyGroupDepth } from "../puppet/motionLibrary";
 
 export type ArmLayerMode = "automatic" | "behind" | "front";
 export type MouthExpression = "neutral" | "happy" | "frown";
@@ -221,8 +224,24 @@ export interface SkeletonJointBinding {
   readonly weights: readonly [number, number, number];
 }
 
-export function assertStageMotionCompatible(rig: RigArtifact, clip: MotionClip): void {
-  assertMotionCompatible(clip, rig);
+export function isJointMotionClip(clip: VersionedMotionClip): clip is JointMotionClip {
+  return clip.motionFormatVersion === JOINT_MOTION_FORMAT_VERSION;
+}
+
+export function assertStageMotionCompatible(rig: RigArtifact, clip: VersionedMotionClip): void {
+  if (!isJointMotionClip(clip)) {
+    assertMotionCompatible(clip, rig);
+    return;
+  }
+  const rigJointNames = new Set(rig.skeleton.jointNames);
+  if (!clip.jointNames.some((name) => rigJointNames.has(name))) {
+    throw new RangeError("Joint motion clip must share at least one joint with the target rig.");
+  }
+  for (const contact of clip.footContacts) {
+    if (!rigJointNames.has(contact.jointName)) {
+      throw new RangeError(`Foot contact ${contact.jointName} is missing from the target rig.`);
+    }
+  }
 }
 
 export interface TriangleGroup {
@@ -303,6 +322,43 @@ export function blendMotionTransition(
     outputRootTranslation[index] = from + (target - from) * progress;
   }
   return progress;
+}
+
+export function blendJointMotionTransition(
+  fromRotations: Float32Array,
+  targetRotations: Float32Array,
+  fromRootTranslation: Float32Array,
+  targetRootTranslation: Float32Array,
+  elapsedMs: number,
+  outputRootTranslation: Float32Array,
+): number {
+  if (fromRotations.length !== targetRotations.length) {
+    throw new RangeError("Motion transition joint buffers must have matching lengths.");
+  }
+  if (
+    fromRootTranslation.length !== 2 ||
+    targetRootTranslation.length !== 2 ||
+    outputRootTranslation.length !== 2
+  ) {
+    throw new RangeError("Motion transition root translations must contain x and y values.");
+  }
+  const progress = smoothStep(elapsedMs / MOTION_CROSS_FADE_DURATION_MS);
+  for (let index = 0; index < targetRotations.length; index += 1) {
+    const from = fromRotations[index] ?? 0;
+    const target = targetRotations[index] ?? 0;
+    targetRotations[index] = from + shortestAngleDelta(from, target) * progress;
+  }
+  for (let index = 0; index < 2; index += 1) {
+    const from = fromRootTranslation[index] ?? 0;
+    const target = targetRootTranslation[index] ?? 0;
+    outputRootTranslation[index] = from + (target - from) * progress;
+  }
+  return progress;
+}
+
+function shortestAngleDelta(from: number, target: number): number {
+  const fullTurn = Math.PI * 2;
+  return ((((target - from + Math.PI) % fullTurn) + fullTurn) % fullTurn) - Math.PI;
 }
 
 export function applyVoiceDeformation(rig: RigArtifact, voiceLevel: number): VoiceDeformation {
@@ -606,8 +662,12 @@ export function groupRigTriangles(rig: RigArtifact): readonly TriangleGroup[] {
 
 export type BodyGroupDepthLookup = ReadonlyMap<string, number>;
 
-export function createBodyGroupDepthLookup(clip: MotionClip): BodyGroupDepthLookup {
-  return new Map(clip.bodyGroupDepth.map((entry) => [entry.bodyGroup, entry.depth]));
+export function createBodyGroupDepthLookup(
+  clip: VersionedMotionClip,
+  rig?: RigArtifact,
+): BodyGroupDepthLookup {
+  const entries = rig === undefined ? clip.bodyGroupDepth : createRigBodyGroupDepth(rig);
+  return new Map(entries.map((entry) => [entry.bodyGroup, entry.depth]));
 }
 
 export function resolveBodyGroupDepth(
@@ -655,7 +715,7 @@ export function uploadSampledVertexPositions(
 
 export function createStageDiagnostics(
   rig: RigArtifact,
-  clip: MotionClip,
+  clip: VersionedMotionClip,
   renderer: string,
   playing: boolean,
   currentTimeMs: number,

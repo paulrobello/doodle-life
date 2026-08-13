@@ -1,5 +1,5 @@
 import {
-  type MotionClip,
+  type JointMotionClip,
   parseRigArtifact,
   type RigArtifact,
   type SourceHash,
@@ -31,7 +31,7 @@ import {
 } from "../local/guardian";
 import { createLocalProjectStore, type LocalProjectRecord } from "../local/persistence";
 import { deleteVoiceRecording, EMPTY_VOICE_SESSION, type VoiceSessionState } from "../local/voice";
-import { createAutomaticRig, createCuratedMotionLibrary } from "../puppet";
+import { createAutomaticRig, createCuratedJointMotionLibrary } from "../puppet";
 import type { StageDiagnostics } from "../renderer/stageModel";
 import { parseProjectBundle, serializeProjectBundle } from "./projectBundle";
 import { createAcceptedCharacter } from "./projectState";
@@ -53,7 +53,7 @@ export interface ActiveDoodleProject {
   readonly automaticAnalysis: LocalArtworkAnalysis;
   readonly analysis: LocalArtworkAnalysis;
   readonly rig: RigArtifact;
-  readonly motions: readonly MotionClip[];
+  readonly motions: readonly JointMotionClip[];
   readonly fixture: boolean;
 }
 
@@ -115,7 +115,7 @@ export function useDoodleProject() {
                   ...current,
                   analysis: accepted.analysis,
                   rig: accepted.rig,
-                  motions: createCuratedMotionLibrary(accepted.rig),
+                  motions: createCuratedJointMotionLibrary(),
                   updatedAt: Date.now(),
                 },
           );
@@ -159,7 +159,7 @@ export function useDoodleProject() {
           automaticAnalysis: nextAnalysis,
           analysis: nextAnalysis,
           rig: nextRig,
-          motions: createCuratedMotionLibrary(nextRig),
+          motions: createCuratedJointMotionLibrary(),
           fixture: fixture !== undefined,
         });
         setCorrections(createCorrectionState());
@@ -326,7 +326,7 @@ export function useDoodleProject() {
       if ((record.voiceRecording === undefined) !== (storedScene.voice === undefined)) {
         throw new Error("The saved voice recording and its metadata must appear together.");
       }
-      const motions = createCuratedMotionLibrary(acceptedRig);
+      const motions = createCuratedJointMotionLibrary();
       if (!motions.some((motion) => motion.id === record.selectedMotion)) {
         throw new Error("The saved motion is not available for this character.");
       }

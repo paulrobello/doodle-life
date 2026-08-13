@@ -10,11 +10,16 @@ import {
   assertObservedSourceHash,
   ContractValidationError,
   createSourceOnlyRenderBinding,
+  JOINT_MOTION_FORMAT_VERSION,
   normalizeMotionTime,
+  parseJointMotionClip,
   parseMotionClip,
+  parseVersionedMotionClip,
   parseRigArtifact,
   SOURCE_ONLY_RENDER_FORMULA,
   sampleMotionClip,
+  sampleJointMotionClip,
+  type JointMotionClip,
   type ValidationIssue,
   type ValidationResult,
   validateMotionClip,
@@ -210,6 +215,32 @@ describe("motion clip contract", () => {
     expect(result.success).toBe(false);
     expect(issuePaths(result)).toContain("$.rigSourceHash");
   });
+
+  it("loads a serialized legacy baked clip without migrating or rewriting it", () => {
+    const serialized = JSON.stringify(HAND_AUTHORED_WAVE_CLIP);
+
+    const parsed = parseVersionedMotionClip(JSON.parse(serialized));
+
+    expect(parsed).toEqual(HAND_AUTHORED_WAVE_CLIP);
+    expect(JSON.stringify(parsed)).toBe(serialized);
+  });
+
+  it("accepts rig-independent versioned joint-angle and root tracks", () => {
+    const clip = fixtureJointClip();
+
+    expect(parseVersionedMotionClip(jsonClone(clip))).toEqual(clip);
+    expect(parseJointMotionClip(jsonClone(clip))).toEqual(clip);
+    expect(() => parseMotionClip(jsonClone(clip))).toThrow(ContractValidationError);
+  });
+
+  it("rejects joint frames whose rotations do not match their named tracks", () => {
+    const candidate = jsonClone(fixtureJointClip()) as unknown as {
+      frames: Array<{ localRotations: number[] }>;
+    };
+    requiredEntry(candidate.frames, 1).localRotations.pop();
+
+    expect(() => parseJointMotionClip(candidate)).toThrow(ContractValidationError);
+  });
 });
 
 describe("deterministic motion sampling", () => {
@@ -298,4 +329,47 @@ describe("deterministic motion sampling", () => {
       requiredEntry(clip.frames, clip.frames.length - 1).vertexPositions,
     );
   });
+
+  it("samples joint rotations over the deterministic shortest angular arc", () => {
+    const clip = fixtureJointClip();
+    const rotations = new Float32Array(clip.jointNames.length);
+    const root = new Float32Array(2);
+
+    const sample = sampleJointMotionClip(clip, 500, rotations, root);
+
+    expect(sample.localRotations).toBe(rotations);
+    expect(sample.rootTranslation).toBe(root);
+    expect(Math.abs(rotations[1] ?? 0)).toBeCloseTo(Math.PI, 5);
+    expect(Array.from(root)).toEqual([12, -4]);
+  });
 });
+
+function fixtureJointClip(): JointMotionClip {
+  return {
+    motionFormatVersion: JOINT_MOTION_FORMAT_VERSION,
+    id: "joint-wave",
+    name: "Joint wave",
+    provenance: {
+      kind: "hand-authored-fixture",
+      description: "Rig-independent joint-angle fixture.",
+    },
+    jointNames: ["torso", "right-shoulder"],
+    durationMs: 1000,
+    loop: false,
+    projection: { kind: "orthographic-2d", coordinateSpace: "character-normalized" },
+    frames: [
+      {
+        timeMs: 0,
+        localRotations: [0, (170 * Math.PI) / 180],
+        rootTranslation: [0, 0],
+      },
+      {
+        timeMs: 1000,
+        localRotations: [0, (-170 * Math.PI) / 180],
+        rootTranslation: [24, -8],
+      },
+    ],
+    footContacts: [],
+    bodyGroupDepth: [{ bodyGroup: "torso", depth: 0 }],
+  };
+}

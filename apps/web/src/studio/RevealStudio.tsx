@@ -1,4 +1,4 @@
-import type { MotionClip, RigArtifact } from "@doodle-life/rig-format";
+import type { JointMotionClip, RigArtifact } from "@doodle-life/rig-format";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { type CanonicalArtwork, type LocalArtworkAnalysis, writePixelsToCanvas } from "../artwork";
@@ -22,7 +22,7 @@ export interface RevealStudioProps {
   readonly artwork: CanonicalArtwork;
   readonly analysis: LocalArtworkAnalysis;
   readonly rig: RigArtifact;
-  readonly motions: readonly MotionClip[];
+  readonly motions: readonly JointMotionClip[];
   readonly selectedMotion: string;
   readonly playing: boolean;
   readonly scene: SceneSettings;

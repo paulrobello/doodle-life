@@ -2,9 +2,13 @@ import {
   assertMotionCompatible,
   deepFreezeContract,
   type FootContact,
+  JOINT_MOTION_FORMAT_VERSION,
+  type JointMotionClip,
+  type JointMotionFrame,
   MOTION_FORMAT_VERSION,
   type MotionClip,
   type MotionFrame,
+  parseJointMotionClip,
   parseMotionClip,
   parseRigArtifact,
   type RigArtifact,
@@ -36,6 +40,19 @@ export type CuratedMotionLibrary = readonly [
   MotionClip,
   MotionClip,
   MotionClip,
+];
+
+export type CuratedJointMotionLibrary = readonly [
+  JointMotionClip,
+  JointMotionClip,
+  JointMotionClip,
+  JointMotionClip,
+  JointMotionClip,
+  JointMotionClip,
+  JointMotionClip,
+  JointMotionClip,
+  JointMotionClip,
+  JointMotionClip,
 ];
 
 export interface MotionLibraryBuildMeasurement {
@@ -71,6 +88,12 @@ interface NormalizedPose {
   readonly wristRotations?: Readonly<Record<string, number>>;
 }
 
+interface NormalizedJointPose {
+  readonly rootX?: number;
+  readonly rootY?: number;
+  readonly rotations?: Readonly<Record<string, number>>;
+}
+
 const SPECIFICATIONS: Readonly<Record<CuratedMotionId, MotionSpecification>> = {
   idle: { name: "Idle", durationMs: 2000, loop: true },
   walk: { name: "Walk", durationMs: 1200, loop: true },
@@ -101,6 +124,42 @@ export const CANONICAL_BODY_GROUP_DEPTH: Readonly<Record<string, number>> = Obje
 /** Unrecognized groups stay behind every canonical body group instead of becoming frontmost. */
 export const UNKNOWN_BODY_GROUP_DEPTH = -40;
 const DEPTH_PRIORITY = Object.keys(CANONICAL_BODY_GROUP_DEPTH);
+
+export const CANONICAL_JOINT_NAMES = [
+  "pelvis",
+  "torso",
+  "head",
+  "left-shoulder",
+  "left-elbow",
+  "left-hand",
+  "right-shoulder",
+  "right-elbow",
+  "right-hand",
+  "left-hip",
+  "left-knee",
+  "left-foot",
+  "right-hip",
+  "right-knee",
+  "right-foot",
+] as const;
+
+const CURATED_JOINT_MOTION_LIBRARY: CuratedJointMotionLibrary = deepFreezeContract([
+  createJointMotionClip("idle"),
+  createJointMotionClip("walk"),
+  createJointMotionClip("run"),
+  createJointMotionClip("wave"),
+  createJointMotionClip("jump"),
+  createJointMotionClip("happy-dance"),
+  createJointMotionClip("surprise"),
+  createJointMotionClip("bow"),
+  createJointMotionClip("sway"),
+  createJointMotionClip("rest"),
+]);
+
+/** Returns shared rig-independent angle tracks; target proportions are applied by FK at runtime. */
+export function createCuratedJointMotionLibrary(): CuratedJointMotionLibrary {
+  return CURATED_JOINT_MOTION_LIBRARY;
+}
 
 /** Bakes ten deterministic geometry-only motion tracks for one validated rig. */
 export function createCuratedMotionLibrary(
@@ -198,10 +257,44 @@ function createMotionClip(id: CuratedMotionId, context: MotionBuildContext): Mot
     projection: { kind: "orthographic-2d", coordinateSpace: "source-pixels" },
     frames,
     footContacts,
-    bodyGroupDepth: createBodyGroupDepth(rig),
+    bodyGroupDepth: createRigBodyGroupDepth(rig),
   } satisfies MotionClip);
   assertMotionCompatible(candidate, rig);
   return deepFreezeContract(candidate);
+}
+
+function createJointMotionClip(id: CuratedMotionId): JointMotionClip {
+  const specification = SPECIFICATIONS[id];
+  const frames = CURATED_MOTION_FRAME_PHASES.map((phase): JointMotionFrame => {
+    const pose = jointPoseFor(id, phase);
+    return {
+      timeMs: specification.durationMs * phase,
+      localRotations: CANONICAL_JOINT_NAMES.map((name) => pose.rotations?.[name] ?? 0),
+      rootTranslation: [pose.rootX ?? 0, pose.rootY ?? 0],
+    };
+  });
+  return deepFreezeContract(
+    parseJointMotionClip({
+      motionFormatVersion: JOINT_MOTION_FORMAT_VERSION,
+      id,
+      name: specification.name,
+      provenance: {
+        kind: "curated-motion",
+        description:
+          "Curated deterministic rig-independent local joint-angle and normalized root track.",
+      },
+      jointNames: CANONICAL_JOINT_NAMES,
+      durationMs: specification.durationMs,
+      loop: specification.loop,
+      projection: { kind: "orthographic-2d", coordinateSpace: "character-normalized" },
+      frames,
+      footContacts: createFootContacts(id, specification.durationMs),
+      bodyGroupDepth: DEPTH_PRIORITY.map((bodyGroup) => ({
+        bodyGroup,
+        depth: CANONICAL_BODY_GROUP_DEPTH[bodyGroup] ?? UNKNOWN_BODY_GROUP_DEPTH,
+      })),
+    } satisfies JointMotionClip),
+  );
 }
 
 interface MeshBounds {
@@ -653,6 +746,117 @@ function poseFor(id: CuratedMotionId, phase: number): NormalizedPose {
   }
 }
 
+function jointPoseFor(id: CuratedMotionId, phase: number): NormalizedJointPose {
+  const endpoint = phase === 0 || phase === 1;
+  const cycle = endpoint ? 0 : Math.sin(phase * Math.PI * 2);
+  const pulse = endpoint ? 0 : Math.sin(phase * Math.PI);
+  const bounce = endpoint ? 0 : Math.abs(cycle);
+  switch (id) {
+    case "idle":
+      return { rotations: { torso: 0.025 * cycle, head: -0.04 * cycle } };
+    case "walk":
+      return {
+        rootX: 0.11 * cycle,
+        rootY: -0.025 * bounce,
+        rotations: {
+          pelvis: 0.04 * cycle,
+          "left-shoulder": 0.42 * cycle,
+          "right-shoulder": -0.42 * cycle,
+          "left-hip": -0.34 * cycle,
+          "right-hip": 0.34 * cycle,
+          "left-knee": 0.18 * Math.max(0, cycle),
+          "right-knee": -0.18 * Math.min(0, cycle),
+        },
+      };
+    case "run":
+      return {
+        rootX: 0.21 * cycle,
+        rootY: -0.05 * bounce,
+        rotations: {
+          pelvis: 0.08 * pulse,
+          "left-shoulder": 0.72 * cycle,
+          "right-shoulder": -0.72 * cycle,
+          "left-hip": -0.58 * cycle,
+          "right-hip": 0.58 * cycle,
+          "left-knee": 0.34 * Math.max(0, cycle),
+          "right-knee": -0.34 * Math.min(0, cycle),
+        },
+      };
+    case "wave":
+      return {
+        rotations: {
+          torso: -0.04 * pulse,
+          head: 0.08 * pulse,
+          "right-shoulder": -1.35 * pulse,
+          "right-elbow": -0.5 * pulse + 0.18 * cycle,
+          "right-hand": 0.85 * cycle,
+        },
+      };
+    case "jump":
+      return {
+        rootY: -0.24 * pulse,
+        rotations: {
+          "left-shoulder": 0.65 * pulse,
+          "right-shoulder": -0.65 * pulse,
+          "left-hip": 0.22 * pulse,
+          "right-hip": -0.22 * pulse,
+          "left-knee": -0.5 * pulse,
+          "right-knee": 0.5 * pulse,
+        },
+      };
+    case "happy-dance":
+      return {
+        rootX: 0.04 * cycle,
+        rootY: -0.04 * bounce,
+        rotations: {
+          pelvis: -0.12 * cycle,
+          torso: 0.16 * cycle,
+          head: -0.2 * cycle,
+          "left-shoulder": 0.8 * cycle + 0.35 * pulse,
+          "right-shoulder": -0.8 * cycle - 0.35 * pulse,
+          "left-hip": -0.36 * cycle,
+          "right-hip": 0.36 * cycle,
+        },
+      };
+    case "surprise":
+      return {
+        rootY: -0.03 * pulse,
+        rotations: {
+          head: -0.1 * pulse,
+          "left-shoulder": 1.05 * pulse,
+          "right-shoulder": -1.05 * pulse,
+          "left-elbow": -0.2 * pulse,
+          "right-elbow": 0.2 * pulse,
+        },
+      };
+    case "bow":
+      return {
+        rootY: 0.03 * pulse,
+        rotations: {
+          torso: 0.48 * pulse,
+          head: -0.12 * pulse,
+          "left-shoulder": -0.12 * pulse,
+          "right-shoulder": 0.12 * pulse,
+        },
+      };
+    case "sway":
+      return {
+        rootX: 0.055 * cycle,
+        rotations: { pelvis: -0.12 * cycle, torso: 0.16 * cycle, head: -0.08 * cycle },
+      };
+    case "rest":
+      return {
+        rootY: 0.012 * pulse,
+        rotations: {
+          torso: 0.018 * cycle,
+          head: -0.025 * cycle,
+          "left-shoulder": 0.025 * pulse,
+          "right-shoulder": -0.025 * pulse,
+        },
+      };
+  }
+}
+
 function createFootContacts(id: CuratedMotionId, durationMs: number): readonly FootContact[] {
   if (id === "walk" || id === "run" || id === "happy-dance") {
     return [
@@ -674,7 +878,7 @@ function createFootContacts(id: CuratedMotionId, durationMs: number): readonly F
   ];
 }
 
-function createBodyGroupDepth(rig: RigArtifact) {
+export function createRigBodyGroupDepth(rig: RigArtifact) {
   const groups = [...new Set(rig.mesh.bodyGroupPerTriangle)];
   groups.sort((left, right) => {
     const leftPriority = DEPTH_PRIORITY.indexOf(left);

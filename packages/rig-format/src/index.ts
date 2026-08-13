@@ -1,5 +1,6 @@
 export const RIG_FORMAT_VERSION = "1.0.0" as const;
 export const MOTION_FORMAT_VERSION = "1.0.0" as const;
+export const JOINT_MOTION_FORMAT_VERSION = "2.0.0" as const;
 export const SOURCE_ONLY_RENDER_FORMULA = "originalTexture × visualMask" as const;
 
 export type SourceHash = `sha256:${string}`;
@@ -102,6 +103,11 @@ export interface MotionProjection {
   readonly coordinateSpace: "source-pixels";
 }
 
+export interface JointMotionProjection {
+  readonly kind: "orthographic-2d";
+  readonly coordinateSpace: "character-normalized";
+}
+
 export interface MotionFrame {
   readonly timeMs: number;
   readonly vertexPositions: readonly number[];
@@ -137,12 +143,46 @@ export interface MotionClip {
   readonly bodyGroupDepth: readonly BodyGroupDepth[];
 }
 
+export interface JointMotionFrame {
+  readonly timeMs: number;
+  readonly localRotations: readonly number[];
+  readonly rootTranslation: readonly [number, number];
+}
+
+export interface JointMotionClip {
+  readonly motionFormatVersion: typeof JOINT_MOTION_FORMAT_VERSION;
+  readonly id: string;
+  readonly name: string;
+  readonly provenance: {
+    readonly kind: MotionProvenanceKind;
+    readonly description: string;
+  };
+  readonly jointNames: readonly string[];
+  readonly durationMs: number;
+  readonly loop: boolean;
+  readonly projection: JointMotionProjection;
+  readonly frames: readonly JointMotionFrame[];
+  readonly footContacts: readonly FootContact[];
+  readonly bodyGroupDepth: readonly BodyGroupDepth[];
+}
+
+export type VersionedMotionClip = MotionClip | JointMotionClip;
+
 export interface MotionSample<Positions extends ArrayLike<number> = readonly number[]> {
   readonly sourceTimeMs: number;
   readonly vertexPositions: Positions;
   readonly rootTranslation: readonly [number, number];
   readonly activeFootJoints: readonly string[];
   readonly projection: MotionProjection;
+  readonly bodyGroupDepth: readonly BodyGroupDepth[];
+}
+
+export interface JointMotionSample<Rotations extends ArrayLike<number> = readonly number[]> {
+  readonly sourceTimeMs: number;
+  readonly localRotations: Rotations;
+  readonly rootTranslation: ArrayLike<number>;
+  readonly activeFootJoints: readonly string[];
+  readonly projection: JointMotionProjection;
   readonly bodyGroupDepth: readonly BodyGroupDepth[];
 }
 
@@ -901,6 +941,142 @@ export function validateMotionClip(value: unknown): ValidationResult<MotionClip>
     }
   }
 
+  validateMotionMetadata(value, durationMs, issues);
+
+  return issues.length === 0
+    ? { success: true, value: value as unknown as MotionClip }
+    : { success: false, issues };
+}
+
+export function parseMotionClip(value: unknown): MotionClip {
+  const result = validateMotionClip(value);
+  if (!result.success) {
+    throw new ContractValidationError("Motion clip", result.issues);
+  }
+  return result.value;
+}
+
+function validateJointMotionFrame(
+  value: unknown,
+  frameIndex: number,
+  jointCount: number,
+  issues: ValidationIssue[],
+): value is JointMotionFrame {
+  const path = `$.frames[${frameIndex}]`;
+  if (!isRecord(value)) {
+    addIssue(issues, path, "must be an object");
+    return false;
+  }
+  if (typeof value.timeMs !== "number" || !Number.isFinite(value.timeMs) || value.timeMs < 0) {
+    addIssue(issues, `${path}.timeMs`, "must be a finite non-negative number");
+  }
+  if (validateFiniteNumberArray(value.localRotations, `${path}.localRotations`, issues)) {
+    if (value.localRotations.length !== jointCount) {
+      addIssue(issues, `${path}.localRotations`, `must contain exactly ${jointCount} joint angles`);
+    }
+  }
+  if (
+    !validateFiniteNumberArray(value.rootTranslation, `${path}.rootTranslation`, issues) ||
+    value.rootTranslation.length !== 2
+  ) {
+    addIssue(issues, `${path}.rootTranslation`, "must contain exactly one x/y pair");
+  }
+  return issues.every((issue) => !issue.path.startsWith(path));
+}
+
+export function validateJointMotionClip(value: unknown): ValidationResult<JointMotionClip> {
+  const issues: ValidationIssue[] = [];
+  if (!isRecord(value)) {
+    return { success: false, issues: [{ path: "$", message: "must be an object" }] };
+  }
+
+  if (value.motionFormatVersion !== JOINT_MOTION_FORMAT_VERSION) {
+    addIssue(issues, "$.motionFormatVersion", `must be ${JOINT_MOTION_FORMAT_VERSION}`);
+  }
+  validateNonEmptyString(value.id, "$.id", issues);
+  validateNonEmptyString(value.name, "$.name", issues);
+  if (!isRecord(value.provenance)) {
+    addIssue(issues, "$.provenance", "must be an object");
+  } else {
+    if (!MOTION_PROVENANCE_KINDS.has(value.provenance.kind as MotionProvenanceKind)) {
+      addIssue(issues, "$.provenance.kind", "has an unsupported provenance kind");
+    }
+    validateNonEmptyString(value.provenance.description, "$.provenance.description", issues);
+  }
+
+  const jointNames = value.jointNames;
+  if (!Array.isArray(jointNames) || jointNames.length === 0) {
+    addIssue(issues, "$.jointNames", "must be a non-empty array");
+  } else {
+    jointNames.forEach((name: unknown, index: number) => {
+      validateNonEmptyString(name, `$.jointNames[${index}]`, issues);
+    });
+    if (new Set(jointNames).size !== jointNames.length) {
+      addIssue(issues, "$.jointNames", "must contain unique names");
+    }
+  }
+
+  const durationMs = value.durationMs;
+  if (typeof durationMs !== "number" || !Number.isFinite(durationMs) || durationMs <= 0) {
+    addIssue(issues, "$.durationMs", "must be a finite positive number");
+  }
+  if (typeof value.loop !== "boolean") {
+    addIssue(issues, "$.loop", "must be a boolean");
+  }
+  if (
+    !isRecord(value.projection) ||
+    value.projection.kind !== "orthographic-2d" ||
+    value.projection.coordinateSpace !== "character-normalized"
+  ) {
+    addIssue(
+      issues,
+      "$.projection",
+      "must use orthographic-2d projection in character-normalized coordinates",
+    );
+  }
+
+  if (!Array.isArray(value.frames) || value.frames.length < 2) {
+    addIssue(issues, "$.frames", "must contain at least two frames");
+  } else if (Array.isArray(jointNames) && jointNames.length > 0) {
+    value.frames.forEach((frame: unknown, index: number) => {
+      validateJointMotionFrame(frame, index, jointNames.length, issues);
+    });
+    const validFrames = value.frames.every((frame: unknown): frame is Record<string, unknown> =>
+      isRecord(frame),
+    );
+    if (validFrames) {
+      if (value.frames[0]?.timeMs !== 0) {
+        addIssue(issues, "$.frames[0].timeMs", "must be 0");
+      }
+      const lastIndex = value.frames.length - 1;
+      if (typeof durationMs === "number" && value.frames[lastIndex]?.timeMs !== durationMs) {
+        addIssue(issues, `$.frames[${lastIndex}].timeMs`, "must equal durationMs");
+      }
+      for (let index = 1; index < value.frames.length; index += 1) {
+        const previousTime = value.frames[index - 1]?.timeMs;
+        const currentTime = value.frames[index]?.timeMs;
+        if (
+          typeof previousTime === "number" &&
+          typeof currentTime === "number" &&
+          currentTime <= previousTime
+        ) {
+          addIssue(issues, `$.frames[${index}].timeMs`, "must be strictly increasing");
+        }
+      }
+    }
+  }
+
+  validateMotionMetadata(value, durationMs, issues);
+  return issues.length === 0
+    ? { success: true, value: value as unknown as JointMotionClip }
+    : { success: false, issues };
+}
+
+function validateMotionMetadata(
+  value: Record<string, unknown>,
+  durationMs: unknown,
+  issues: ValidationIssue[],
+): void {
   if (!Array.isArray(value.footContacts)) {
     addIssue(issues, "$.footContacts", "must be an array");
   } else {
@@ -930,37 +1106,39 @@ export function validateMotionClip(value: unknown): ValidationResult<MotionClip>
 
   if (!Array.isArray(value.bodyGroupDepth) || value.bodyGroupDepth.length === 0) {
     addIssue(issues, "$.bodyGroupDepth", "must be a non-empty array");
-  } else {
-    const seenGroups = new Set<string>();
-    value.bodyGroupDepth.forEach((entry: unknown, index: number) => {
-      const path = `$.bodyGroupDepth[${index}]`;
-      if (!isRecord(entry)) {
-        addIssue(issues, path, "must be an object");
-        return;
-      }
-      if (validateNonEmptyString(entry.bodyGroup, `${path}.bodyGroup`, issues)) {
-        if (seenGroups.has(entry.bodyGroup)) {
-          addIssue(issues, `${path}.bodyGroup`, "must be unique");
-        }
-        seenGroups.add(entry.bodyGroup);
-      }
-      if (typeof entry.depth !== "number" || !Number.isInteger(entry.depth)) {
-        addIssue(issues, `${path}.depth`, "must be an integer");
-      }
-    });
+    return;
   }
-
-  return issues.length === 0
-    ? { success: true, value: value as unknown as MotionClip }
-    : { success: false, issues };
+  const seenGroups = new Set<string>();
+  value.bodyGroupDepth.forEach((entry: unknown, index: number) => {
+    const path = `$.bodyGroupDepth[${index}]`;
+    if (!isRecord(entry)) {
+      addIssue(issues, path, "must be an object");
+      return;
+    }
+    if (validateNonEmptyString(entry.bodyGroup, `${path}.bodyGroup`, issues)) {
+      if (seenGroups.has(entry.bodyGroup)) {
+        addIssue(issues, `${path}.bodyGroup`, "must be unique");
+      }
+      seenGroups.add(entry.bodyGroup);
+    }
+    if (typeof entry.depth !== "number" || !Number.isInteger(entry.depth)) {
+      addIssue(issues, `${path}.depth`, "must be an integer");
+    }
+  });
 }
 
-export function parseMotionClip(value: unknown): MotionClip {
-  const result = validateMotionClip(value);
+export function parseJointMotionClip(value: unknown): JointMotionClip {
+  const result = validateJointMotionClip(value);
   if (!result.success) {
-    throw new ContractValidationError("Motion clip", result.issues);
+    throw new ContractValidationError("Joint motion clip", result.issues);
   }
   return result.value;
+}
+
+export function parseVersionedMotionClip(value: unknown): VersionedMotionClip {
+  return isRecord(value) && value.motionFormatVersion === JOINT_MOTION_FORMAT_VERSION
+    ? parseJointMotionClip(value)
+    : parseMotionClip(value);
 }
 
 export function validateMotionCompatibility(
@@ -1006,7 +1184,10 @@ export function assertMotionCompatible(clip: MotionClip, rig: RigArtifact): void
   }
 }
 
-export function normalizeMotionTime(clip: MotionClip, elapsedMs: number): number {
+export function normalizeMotionTime(
+  clip: Pick<VersionedMotionClip, "durationMs" | "loop">,
+  elapsedMs: number,
+): number {
   if (!Number.isFinite(elapsedMs)) {
     throw new TypeError("elapsedMs must be finite");
   }
@@ -1086,6 +1267,85 @@ export function sampleMotionClip(
   return {
     sourceTimeMs,
     vertexPositions: sampledVertexPositions,
+    rootTranslation,
+    activeFootJoints,
+    projection: clip.projection,
+    bodyGroupDepth: clip.bodyGroupDepth,
+  };
+}
+
+function shortestAngleDelta(left: number, right: number): number {
+  const fullTurn = Math.PI * 2;
+  return ((((right - left + Math.PI) % fullTurn) + fullTurn) % fullTurn) - Math.PI;
+}
+
+export function sampleJointMotionClip(
+  clip: JointMotionClip,
+  elapsedMs: number,
+  localRotations: Float32Array,
+  rootTranslation: Float32Array,
+): JointMotionSample<Float32Array> {
+  if (
+    !(localRotations instanceof Float32Array) ||
+    localRotations.length !== clip.jointNames.length
+  ) {
+    throw new TypeError(
+      `localRotations must be a Float32Array with ${clip.jointNames.length} entries`,
+    );
+  }
+  if (!(rootTranslation instanceof Float32Array) || rootTranslation.length !== 2) {
+    throw new TypeError("rootTranslation must be a Float32Array with 2 entries");
+  }
+  const sourceTimeMs = normalizeMotionTime(clip, elapsedMs);
+  let lowerSearchIndex = 0;
+  let upperSearchIndex = clip.frames.length - 1;
+  while (lowerSearchIndex < upperSearchIndex) {
+    const middleIndex = lowerSearchIndex + Math.floor((upperSearchIndex - lowerSearchIndex) / 2);
+    const middleFrame = clip.frames[middleIndex];
+    if (middleFrame !== undefined && middleFrame.timeMs < sourceTimeMs) {
+      lowerSearchIndex = middleIndex + 1;
+    } else {
+      upperSearchIndex = middleIndex;
+    }
+  }
+  const upperIndex = lowerSearchIndex;
+  const lowerIndex = Math.max(0, upperIndex - 1);
+  const lowerFrame = clip.frames[lowerIndex];
+  const upperFrame = clip.frames[upperIndex];
+  if (lowerFrame === undefined || upperFrame === undefined) {
+    throw new ContractValidationError("Joint motion clip", [
+      { path: "$.frames", message: "must be parsed before sampling" },
+    ]);
+  }
+  const spanMs = upperFrame.timeMs - lowerFrame.timeMs;
+  const progress = spanMs === 0 ? 0 : (sourceTimeMs - lowerFrame.timeMs) / spanMs;
+  for (let index = 0; index < localRotations.length; index += 1) {
+    const lowerRotation = lowerFrame.localRotations[index];
+    const upperRotation = upperFrame.localRotations[index];
+    if (lowerRotation === undefined || upperRotation === undefined) {
+      throw new ContractValidationError("Joint motion clip", [
+        { path: `$.frames[${upperIndex}].localRotations[${index}]`, message: "is missing" },
+      ]);
+    }
+    localRotations[index] =
+      lowerRotation + shortestAngleDelta(lowerRotation, upperRotation) * progress;
+  }
+  rootTranslation[0] = interpolateNumber(
+    lowerFrame.rootTranslation[0],
+    upperFrame.rootTranslation[0],
+    progress,
+  );
+  rootTranslation[1] = interpolateNumber(
+    lowerFrame.rootTranslation[1],
+    upperFrame.rootTranslation[1],
+    progress,
+  );
+  const activeFootJoints = clip.footContacts
+    .filter((contact) => contact.startMs <= sourceTimeMs && sourceTimeMs < contact.endMs)
+    .map((contact) => contact.jointName);
+  return {
+    sourceTimeMs,
+    localRotations,
     rootTranslation,
     activeFootJoints,
     projection: clip.projection,
