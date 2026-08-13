@@ -8,7 +8,7 @@ import {
   type CanonicalArtwork,
   dilateMask,
   type LocalArtworkAnalysis,
-  maskBounds,
+  measureCharacterMask,
 } from "../artwork";
 import {
   type CorrectionJoint,
@@ -83,12 +83,13 @@ export async function createAcceptedCharacter(
     corrections.visualMaskEdits,
   );
   const supportMask = dilateMask(visualMask, artwork.width, artwork.height);
+  const characterGeometry = measureCharacterMask(visualMask, artwork.width, artwork.height);
   const analysis: LocalArtworkAnalysis = {
     ...automaticAnalysis,
     visualMask,
     supportMask,
-    bounds: maskBounds(visualMask, artwork.width, artwork.height),
-    foregroundPixelCount: countForeground(visualMask),
+    bounds: characterGeometry.bounds,
+    foregroundPixelCount: characterGeometry.foregroundPixelCount,
   };
   const automaticRig = await createAutomaticRig(artwork, analysis);
   if (!isCorrectionStateDirty(corrections)) {
@@ -157,16 +158,6 @@ function paintMaskCircle(
       mask[maskIndex] = mode === "background" ? 0 : sourceAlpha;
     }
   }
-}
-
-function countForeground(mask: Uint8ClampedArray): number {
-  let count = 0;
-  for (const value of mask) {
-    if (value > 0) {
-      count += 1;
-    }
-  }
-  return count;
 }
 
 function correctedJointPositions(

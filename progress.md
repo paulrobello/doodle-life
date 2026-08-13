@@ -172,3 +172,11 @@ Original prompt: it got worse, how is this passing your tests? another reference
 - Focused analysis and automatic-rig coverage pass 32/32, including the existing antialiased coral-mouth regression. The full unit suite passes 141/141.
 - The antialiased-mouth flow passed in headed Chrome on isolated port 4228, and the Face overlay was inspected with all three features detected and only the mouth tinted purple. Headed thin-stick and hollow-figure captures retained their limbs, intentional holes, and joint placement; canonical headless baselines passed 9/9 without updates.
 - `make checkall` passes with exit code 0: format, lint, type-check, 141 unit tests, production build, and 63 browser paths with 60 intentional device skips. The tracked Playwright configuration remains on canonical port 4221.
+
+## Component-selected character bounds
+
+- Artwork analysis now labels eight-connected foreground components and selects the largest as the character, plus nearby support components that are at least 2% of its area and within 10% of its larger bound.
+- Character bounds and foreground count use only that selection. The full binary visual and support masks remain unchanged, so a discarded corner signature stays rendered and editable in Cutout without shifting automatic rig geometry.
+- Focused analysis, confirmation, rig-normalization, and Wave regression coverage passes 40/40; a signed fixture produces the same normalized joints as its clean counterpart while retaining the signature in `visualMask`.
+- The exact signed fixture passed headed Chrome on isolated port 4232. The Frame capture excluded the corner signature from its dotted character frame, while direct inspection of the Outline/Cutout canvas showed the same red signature still visible.
+- `make checkall` passes with exit code 0: format, lint, type-check, 145 unit tests, production build, and 63 browser paths with 60 intentional device skips. The tracked Playwright configuration remains on canonical port 4221.

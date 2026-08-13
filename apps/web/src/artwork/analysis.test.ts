@@ -42,7 +42,8 @@ describe("local artwork analysis", () => {
     expect(analysis.visualMask[1 * 5 + 1]).toBe(255);
     expect(analysis.visualMask[1 * 5 + 2]).toBe(0);
     expect(analysis.visualMask[1 * 5 + 3]).toBe(255);
-    expect(analysis.foregroundPixelCount).toBe(2);
+    expect(analysis.foregroundPixelCount).toBe(1);
+    expect([...analysis.visualMask].filter((value) => value > 0)).toHaveLength(2);
     expect(new Set(analysis.visualMask)).toEqual(new Set([0, 255]));
   });
 
@@ -84,6 +85,33 @@ describe("local artwork analysis", () => {
     expect([...analysis.visualMask]).toEqual([0, 0, 0, 0]);
     expect([...analysis.supportMask]).toEqual([0, 0, 0, 0]);
   });
+
+  it("ignores a distant signature for character bounds without removing it from the mask", () => {
+    const source = transparentPixels(20, 20);
+    fillRect(source, 8, 5, 4, 10, [20, 40, 80, 255]);
+    fillRect(source, 0, 0, 2, 2, [160, 30, 60, 255]);
+
+    const analysis = analyzeArtworkLocally(source);
+
+    expect(analysis.bounds).toEqual({ x: 8, y: 5, width: 4, height: 10 });
+    expect(analysis.foregroundPixelCount).toBe(40);
+    expect(analysis.visualMask[0]).toBe(255);
+    expect(analysis.supportMask[0]).toBe(255);
+    expect([...analysis.visualMask].filter((value) => value > 0)).toHaveLength(44);
+  });
+
+  it("includes substantial nearby components but excludes nearby specks", () => {
+    const source = transparentPixels(24, 24);
+    fillRect(source, 5, 5, 10, 10, [20, 40, 80, 255]);
+    fillRect(source, 16, 8, 2, 2, [20, 40, 80, 255]);
+    setPixel(source, 12, 16, [20, 40, 80, 255]);
+
+    const analysis = analyzeArtworkLocally(source);
+
+    expect(analysis.bounds).toEqual({ x: 5, y: 5, width: 13, height: 10 });
+    expect(analysis.foregroundPixelCount).toBe(104);
+    expect(analysis.visualMask[16 * 24 + 12]).toBe(255);
+  });
 });
 
 describe("mask geometry", () => {
@@ -120,4 +148,19 @@ function setPixel(
   color: readonly [number, number, number, number],
 ): void {
   pixels.data.set(color, (y * pixels.width + x) * 4);
+}
+
+function fillRect(
+  pixels: RgbaPixels,
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  color: readonly [number, number, number, number],
+): void {
+  for (let row = y; row < y + height; row += 1) {
+    for (let column = x; column < x + width; column += 1) {
+      setPixel(pixels, column, row, color);
+    }
+  }
 }

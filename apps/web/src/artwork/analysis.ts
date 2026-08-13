@@ -24,9 +24,24 @@ export interface LocalAnalysisOptions {
   readonly supportRadius?: number;
 }
 
+export interface CharacterMaskGeometry {
+  readonly bounds: ArtworkBounds | null;
+  readonly foregroundPixelCount: number;
+}
+
+interface MaskComponent {
+  readonly area: number;
+  readonly bounds: ArtworkBounds;
+}
+
 export const DEFAULT_ALPHA_THRESHOLD = 48;
 const DEFAULT_BACKGROUND_DISTANCE_THRESHOLD = 26;
 const DEFAULT_SUPPORT_RADIUS = 1;
+// Preserve meaningful disconnected character marks without letting distant page
+// content redefine the character: at least 2% of the primary component's area
+// and within 10% of its larger bound.
+const CHARACTER_SUPPORT_MINIMUM_AREA_FRACTION = 0.02;
+const CHARACTER_SUPPORT_PROXIMITY_RADIUS_FRACTION = 0.1;
 
 /**
  * Provides an immediate deterministic baseline while learned perception loads.
@@ -60,17 +75,53 @@ export function analyzeArtworkLocally(
       backgroundDistanceThreshold,
     );
   }
-  const bounds = maskBounds(visualMask, canonical.width, canonical.height);
-  const foregroundPixelCount = countForegroundPixels(visualMask);
+  const characterGeometry = measureCharacterMask(visualMask, canonical.width, canonical.height);
   const supportMask = dilateMask(visualMask, canonical.width, canonical.height, supportRadius);
 
   return {
     mode: hasTransparency ? "source-alpha" : "border-background",
-    bounds,
+    bounds: characterGeometry.bounds,
     visualMask,
     supportMask,
-    foregroundPixelCount,
+    foregroundPixelCount: characterGeometry.foregroundPixelCount,
     estimatedBackground,
+  };
+}
+
+/**
+ * Measures the selected character from eight-connected foreground components
+ * without changing the full visible mask used by rendering and Cutout.
+ */
+export function measureCharacterMask(
+  mask: Uint8ClampedArray,
+  width: number,
+  height: number,
+): CharacterMaskGeometry {
+  assertMaskDimensions(mask, width, height);
+  const components = collectMaskComponents(mask, width, height);
+  const primary = components.reduce<MaskComponent | undefined>(
+    (largest, component) =>
+      largest === undefined || component.area > largest.area ? component : largest,
+    undefined,
+  );
+  if (primary === undefined) {
+    return { bounds: null, foregroundPixelCount: 0 };
+  }
+
+  const minimumSupportArea = primary.area * CHARACTER_SUPPORT_MINIMUM_AREA_FRACTION;
+  const proximityRadius =
+    Math.max(primary.bounds.width, primary.bounds.height) *
+    CHARACTER_SUPPORT_PROXIMITY_RADIUS_FRACTION;
+  const selected = components.filter(
+    (component) =>
+      component === primary ||
+      (component.area >= minimumSupportArea &&
+        distanceBetweenBounds(component.bounds, primary.bounds) <= proximityRadius),
+  );
+
+  return {
+    bounds: unionBounds(selected.map((component) => component.bounds)),
+    foregroundPixelCount: selected.reduce((sum, component) => sum + component.area, 0),
   };
 }
 
@@ -79,9 +130,7 @@ export function maskBounds(
   width: number,
   height: number,
 ): ArtworkBounds | null {
-  if (mask.length !== width * height) {
-    throw new RangeError("Mask dimensions do not match its byte length.");
-  }
+  assertMaskDimensions(mask, width, height);
 
   let minimumX = width;
   let minimumY = height;
@@ -119,9 +168,7 @@ export function dilateMask(
   height: number,
   radius = DEFAULT_SUPPORT_RADIUS,
 ): Uint8ClampedArray {
-  if (mask.length !== width * height) {
-    throw new RangeError("Mask dimensions do not match its byte length.");
-  }
+  assertMaskDimensions(mask, width, height);
   const normalizedRadius = normalizeSupportRadius(radius);
   const result = new Uint8ClampedArray(mask.length);
 
@@ -224,14 +271,104 @@ function median(values: number[]): number {
   return values[Math.floor(values.length / 2)];
 }
 
-function countForegroundPixels(mask: Uint8ClampedArray): number {
-  let count = 0;
-  for (const value of mask) {
-    if (value > 0) {
-      count += 1;
+function collectMaskComponents(
+  mask: Uint8ClampedArray,
+  width: number,
+  height: number,
+): readonly MaskComponent[] {
+  const visited = new Uint8Array(mask.length);
+  const components: MaskComponent[] = [];
+  for (let start = 0; start < mask.length; start += 1) {
+    if (visited[start] === 1 || mask[start] === 0) {
+      continue;
     }
+
+    const pending = [start];
+    visited[start] = 1;
+    let area = 0;
+    let minimumX = width;
+    let minimumY = height;
+    let maximumX = -1;
+    let maximumY = -1;
+    for (let cursor = 0; cursor < pending.length; cursor += 1) {
+      const current = pending[cursor];
+      if (current === undefined) {
+        continue;
+      }
+      area += 1;
+      const x = current % width;
+      const y = Math.floor(current / width);
+      minimumX = Math.min(minimumX, x);
+      minimumY = Math.min(minimumY, y);
+      maximumX = Math.max(maximumX, x);
+      maximumY = Math.max(maximumY, y);
+
+      for (let offsetY = -1; offsetY <= 1; offsetY += 1) {
+        for (let offsetX = -1; offsetX <= 1; offsetX += 1) {
+          if (offsetX === 0 && offsetY === 0) {
+            continue;
+          }
+          const neighborX = x + offsetX;
+          const neighborY = y + offsetY;
+          if (neighborX < 0 || neighborX >= width || neighborY < 0 || neighborY >= height) {
+            continue;
+          }
+          const neighbor = neighborY * width + neighborX;
+          if (visited[neighbor] === 0 && mask[neighbor] !== 0) {
+            visited[neighbor] = 1;
+            pending.push(neighbor);
+          }
+        }
+      }
+    }
+
+    components.push({
+      area,
+      bounds: {
+        x: minimumX,
+        y: minimumY,
+        width: maximumX - minimumX + 1,
+        height: maximumY - minimumY + 1,
+      },
+    });
   }
-  return count;
+  return components;
+}
+
+function distanceBetweenBounds(left: ArtworkBounds, right: ArtworkBounds): number {
+  const horizontalGap = Math.max(
+    0,
+    left.x - (right.x + right.width),
+    right.x - (left.x + left.width),
+  );
+  const verticalGap = Math.max(
+    0,
+    left.y - (right.y + right.height),
+    right.y - (left.y + left.height),
+  );
+  return Math.hypot(horizontalGap, verticalGap);
+}
+
+function unionBounds(bounds: readonly ArtworkBounds[]): ArtworkBounds | null {
+  if (bounds.length === 0) {
+    return null;
+  }
+  const minimumX = Math.min(...bounds.map((value) => value.x));
+  const minimumY = Math.min(...bounds.map((value) => value.y));
+  const maximumX = Math.max(...bounds.map((value) => value.x + value.width - 1));
+  const maximumY = Math.max(...bounds.map((value) => value.y + value.height - 1));
+  return {
+    x: minimumX,
+    y: minimumY,
+    width: maximumX - minimumX + 1,
+    height: maximumY - minimumY + 1,
+  };
+}
+
+function assertMaskDimensions(mask: Uint8ClampedArray, width: number, height: number): void {
+  if (mask.length !== width * height) {
+    throw new RangeError("Mask dimensions do not match its byte length.");
+  }
 }
 
 function normalizeByteThreshold(value: number, name: string): number {

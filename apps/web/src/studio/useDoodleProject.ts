@@ -15,7 +15,7 @@ import {
   type CanonicalArtwork,
   decodeArtworkBlob,
   type LocalArtworkAnalysis,
-  maskBounds,
+  measureCharacterMask,
   pixelsToPngBlob,
 } from "../artwork";
 import { type CorrectionState, createCorrectionState, isCorrectionStateDirty } from "../components";
@@ -213,12 +213,13 @@ export function useDoodleProject() {
         "The hand-authored fixture texture does not match its immutable source hash.",
       );
     }
+    const characterGeometry = measureCharacterMask(visualMask, original.width, original.height);
     const analysis: LocalArtworkAnalysis = {
       mode: "source-alpha",
-      bounds: maskBounds(visualMask, original.width, original.height),
+      bounds: characterGeometry.bounds,
       visualMask,
       supportMask,
-      foregroundPixelCount: visualMask.filter((value) => value > 0).length,
+      foregroundPixelCount: characterGeometry.foregroundPixelCount,
       estimatedBackground: null,
     };
     await setActiveArtwork(original, "Fixture Friend", {

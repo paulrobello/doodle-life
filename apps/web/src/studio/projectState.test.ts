@@ -14,13 +14,16 @@ import {
   createAcceptedCharacter,
 } from "./projectState";
 
-async function artwork() {
+async function artwork(includeCornerMark = false) {
   const data = new Uint8ClampedArray(8 * 10 * 4);
   for (let y = 1; y < 9; y += 1) {
     for (let x = 2; x < 6; x += 1) {
       const index = (y * 8 + x) * 4;
       data.set([20, 40, 80, 255], index);
     }
+  }
+  if (includeCornerMark) {
+    data.set([160, 30, 60, 255], 0);
   }
   return createCanonicalArtwork({ width: 8, height: 10, data });
 }
@@ -99,6 +102,17 @@ describe("accepted project corrections", () => {
     );
 
     expect(accepted.rig.provenance.kind).toBe("automatic-analysis");
+  });
+
+  it("preserves selected character bounds while keeping a corner mark editable", async () => {
+    const source = await artwork(true);
+    const analysis = analyzeArtworkLocally(source);
+
+    const accepted = await createAcceptedCharacter(source, analysis, createCorrectionState());
+
+    expect(accepted.analysis.bounds).toEqual({ x: 2, y: 1, width: 4, height: 8 });
+    expect(accepted.analysis.foregroundPixelCount).toBe(32);
+    expect(accepted.analysis.visualMask[0]).toBe(255);
   });
 });
 
