@@ -70,6 +70,34 @@ describe("uploaded raster skeleton analysis", () => {
     expect(artwork.sourceHash).toBe(sourceHash);
     expect(artwork.data).toEqual(sourcePixels);
   });
+
+  it("keeps each lower limb when a tapered torso splits beside the leg", async () => {
+    const artwork = await createTaperedTorsoFootArtwork();
+    const sourcePixels = new Uint8ClampedArray(artwork.data);
+    const sourceHash = artwork.sourceHash;
+    const rig = await createAutomaticRig(artwork, analyzeArtworkLocally(artwork));
+    expect(
+      ["left-hip", "left-knee", "left-foot", "right-hip", "right-knee", "right-foot"].map(
+        (name) => {
+          const index = rig.skeleton.jointNames.indexOf(name);
+          return [name, rig.skeleton.visibility[index]];
+        },
+      ),
+    ).toEqual([
+      ["left-hip", "visible"],
+      ["left-knee", "visible"],
+      ["left-foot", "visible"],
+      ["right-hip", "visible"],
+      ["right-knee", "visible"],
+      ["right-foot", "visible"],
+    ]);
+    expectJointNear(rig, "left-knee", 70, 220, 12);
+    expectJointNear(rig, "left-foot", 70, 248, 12);
+    expectJointNear(rig, "right-knee", 110, 220, 12);
+    expectJointNear(rig, "right-foot", 110, 248, 12);
+    expect(artwork.sourceHash).toBe(sourceHash);
+    expect(artwork.data).toEqual(sourcePixels);
+  });
 });
 
 async function createBigHeadHangingArmArtwork(): Promise<CanonicalArtwork> {
@@ -82,6 +110,22 @@ async function createBigHeadHangingArmArtwork(): Promise<CanonicalArtwork> {
   drawSegment(data, 125, 150, 125, 215, 5);
   drawSegment(data, 83, 188, 66, 255, 5);
   drawSegment(data, 97, 188, 114, 255, 5);
+  return createCanonicalArtwork({ width: WIDTH, height: HEIGHT, data });
+}
+
+async function createTaperedTorsoFootArtwork(): Promise<CanonicalArtwork> {
+  const data = new Uint8ClampedArray(WIDTH * HEIGHT * 4);
+  drawCircleStroke(data, 90, 48, 38, 5);
+  drawSegment(data, 90, 86, 90, 112, 5);
+  paintRect(data, 64, 110, 116, 190);
+  drawSegment(data, 75, 145, 5, 175, 5);
+  drawSegment(data, 105, 145, 175, 165, 5);
+  drawSegment(data, 70, 190, 70, 248, 4);
+  paintRect(data, 95, 191, 111, 194);
+  paintRect(data, 95, 195, 99, 198);
+  drawSegment(data, 109, 191, 109, 248, 2);
+  drawSegment(data, 50, 248, 72, 248, 5);
+  drawSegment(data, 108, 248, 135, 248, 5);
   return createCanonicalArtwork({ width: WIDTH, height: HEIGHT, data });
 }
 
@@ -103,6 +147,24 @@ function paintDisk(
         data.set(INK, (y * WIDTH + x) * 4);
       }
     }
+  }
+}
+
+function drawCircleStroke(
+  data: Uint8ClampedArray,
+  centerX: number,
+  centerY: number,
+  radius: number,
+  strokeRadius: number,
+): void {
+  for (let step = 0; step < 360; step += 1) {
+    const angle = (step / 360) * Math.PI * 2;
+    paintDiskAt(
+      data,
+      Math.round(centerX + Math.cos(angle) * radius),
+      Math.round(centerY + Math.sin(angle) * radius),
+      strokeRadius,
+    );
   }
 }
 
@@ -176,5 +238,5 @@ function expectJointNear(
   expect(
     Math.abs((rig.skeleton.restPositions[index * 2 + 1] ?? 0) - expectedY),
   ).toBeLessThanOrEqual(tolerance);
-  expect(rig.skeleton.visibility[index]).toBe("visible");
+  expect(rig.skeleton.visibility[index], `${name} should be measured`).toBe("visible");
 }

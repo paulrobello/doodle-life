@@ -1,5 +1,13 @@
 Original prompt: it got worse, how is this passing your tests? another reference image for you
 
+## Uploaded foot split correction — 2026-08-13
+
+- Replayed the supplied private `doodle-test.png` through the upload-only raster path. The prior result found 13 of 15 joints; Right Knee and Right Foot were template fallbacks even though the right leg and horizontal foot were clear.
+- The lower-limb row tracker followed a short center fragment when the tapered torso split beside the true right leg. It now preserves side identity at multi-run splits, so the left tracker follows the outer-left run and the right tracker follows the outer-right run.
+- A synthetic tapered-torso regression reproduces the ambiguous split without committing the private artwork. It checks measured hips, knees, and feet, exact joint proximity, immutable source bytes, and an unchanged source hash.
+- Headed desktop Chrome replay of the exact private PNG reports 15 of 15 found with zero template fallbacks. The inspected Joints and reveal captures place the right knee at `(305, 508)` and the right heel at `(317, 563)` on the original dark strokes; no console errors occurred.
+- The required headed web-game client rendered the source-only fixture cleanly with no console-error artifact. `make checkall` passes with exit code 0 on isolated port 4251: format, lint, type-check, 207 unit tests, production build, and 144 browser paths with 72 passed and 72 intentional skips. The tracked Playwright configuration remains on canonical port 4221.
+
 ## Direct export and visible correction entry — 2026-08-13
 
 - Local project export now downloads immediately and produces byte-stable project bundles without an adult check. Privacy diagnostics and PRD 0.3 distinguish this local download from future outward sharing or publishing.

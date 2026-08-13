@@ -1178,7 +1178,7 @@ function traceLowerLimb(
       .filter((run) => run.right - run.left + 1 <= maximumRunWidth)
       .map((run) => ({ x: (run.left + run.right) / 2, y }))
       .filter((point) => Math.abs(point.x - previousX) <= maximumStep)
-      .sort((left, right) => Math.abs(left.x - previousX) - Math.abs(right.x - previousX))[0];
+      .sort((left, right) => (side === "left" ? left.x - right.x : right.x - left.x))[0];
 
     if (candidate === undefined) {
       missingRows += 1;
