@@ -84,7 +84,13 @@ const SPECIFICATIONS: Readonly<Record<CuratedMotionId, MotionSpecification>> = {
   rest: { name: "Rest", durationMs: 2800, loop: true },
 };
 
-const FRAME_PHASES = [0, 0.25, 0.5, 0.75, 1] as const;
+/** Nine uniformly spaced samples keep curved authored motion smooth without changing the clip format. */
+export const CURATED_MOTION_FRAME_PHASES = [
+  0, 0.125, 0.25, 0.375, 0.5, 0.625, 0.75, 0.875, 1,
+] as const;
+export const VERTEX_INFLUENCE_BLEND_RADIUS_DIVISOR = 24;
+export const BODY_GROUP_DEPTH_CENTER_INDEX = 3;
+export const BODY_GROUP_DEPTH_STEP = 10;
 const DEPTH_PRIORITY = ["left-leg", "right-leg", "torso", "head", "left-arm", "right-arm"] as const;
 
 /** Bakes ten deterministic geometry-only motion tracks for one validated rig. */
@@ -147,7 +153,7 @@ function createMotionClip(id: CuratedMotionId, context: MotionBuildContext): Mot
   const specification = SPECIFICATIONS[id];
   const vertexCount = rig.mesh.restPositions.length / 2;
   const footContacts = createFootContacts(id, specification.durationMs);
-  const frames = FRAME_PHASES.map((phase): MotionFrame => {
+  const frames = CURATED_MOTION_FRAME_PHASES.map((phase): MotionFrame => {
     const pose = poseFor(id, phase);
     const timeMs = specification.durationMs * phase;
     return {
@@ -232,7 +238,10 @@ function inferVertexInfluences(
   counters: { vertexInfluencePassCount: number },
 ): readonly (readonly VertexInfluence[])[] {
   counters.vertexInfluencePassCount += 1;
-  const blendRadius = Math.max(1, Math.min(bounds.width, bounds.height) / 24);
+  const blendRadius = Math.max(
+    1,
+    Math.min(bounds.width, bounds.height) / VERTEX_INFLUENCE_BLEND_RADIUS_DIVISOR,
+  );
   const bodyGroupsByVertex = Array.from(
     { length: rig.mesh.restPositions.length / 2 },
     () => new Set<string>(),
@@ -674,5 +683,8 @@ function createBodyGroupDepth(rig: RigArtifact) {
         (rightPriority < 0 ? DEPTH_PRIORITY.length : rightPriority) || left.localeCompare(right)
     );
   });
-  return groups.map((bodyGroup, index) => ({ bodyGroup, depth: (index - 3) * 10 }));
+  return groups.map((bodyGroup, index) => ({
+    bodyGroup,
+    depth: (index - BODY_GROUP_DEPTH_CENTER_INDEX) * BODY_GROUP_DEPTH_STEP,
+  }));
 }

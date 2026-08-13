@@ -5,24 +5,29 @@ import {
 } from "@doodle-life/rig-format/fixture";
 import { describe, expect, it, vi } from "vitest";
 import {
+  ARM_LAYER_OVERRIDE_DEPTH,
   applyBlinkDeformation,
   applyVoiceDeformation,
   assertStageMotionCompatible,
   BLINK_CLOSE_FACTOR,
   BLINK_TIMING,
+  blendMotionTransition,
   bindSkeletonToMesh,
+  createBlinkPlayback,
   createBlinkCycle,
   createBodyGroupDepthLookup,
   createPlaybackClock,
   createStageDiagnostics,
   deformMouthPlane,
   groupRigTriangles,
+  MOTION_CROSS_FADE_DURATION_MS,
   resolveBodyVoiceTransform,
   resolveBodyGroupDepth,
   resolveEyeSpriteScaleY,
   resolveFacePose,
   resolveSkeletonDebugJointPositions,
   resolveSkeletonJointPositions,
+  sampleBlinkPlayback,
   sampleBlinkLevel,
   samplePlaybackClock,
   uploadSampledVertexPositions,
@@ -40,8 +45,8 @@ describe("renderer stage model", () => {
   it("applies explicit arm layering without changing automatic groups", () => {
     const overrides = { leftArm: "behind", rightArm: "front" } as const;
     const depths = createBodyGroupDepthLookup(HAND_AUTHORED_WAVE_CLIP);
-    expect(resolveBodyGroupDepth(depths, "left-arm", overrides)).toBe(-1000);
-    expect(resolveBodyGroupDepth(depths, "right-arm", overrides)).toBe(1000);
+    expect(resolveBodyGroupDepth(depths, "left-arm", overrides)).toBe(-ARM_LAYER_OVERRIDE_DEPTH);
+    expect(resolveBodyGroupDepth(depths, "right-arm", overrides)).toBe(ARM_LAYER_OVERRIDE_DEPTH);
     expect(resolveBodyGroupDepth(depths, "torso", overrides)).toBe(0);
   });
 
@@ -114,6 +119,46 @@ describe("renderer stage model", () => {
     expect(sample.timeMs).toBe(0);
   });
 
+  it("cross-fades the first switched frame from the last rendered pose", () => {
+    const fromPositions = new Float32Array([8, 12, 16, 20]);
+    const targetPositions = new Float32Array([0, 2, 4, 6]);
+    const root = new Float32Array(2);
+
+    expect(blendMotionTransition(fromPositions, targetPositions, [10, -4], [0, 0], 0, root)).toBe(
+      0,
+    );
+    expect(targetPositions).toEqual(fromPositions);
+    expect(root).toEqual(new Float32Array([10, -4]));
+
+    targetPositions.set([0, 2, 4, 6]);
+    expect(
+      blendMotionTransition(
+        fromPositions,
+        targetPositions,
+        [10, -4],
+        [0, 0],
+        MOTION_CROSS_FADE_DURATION_MS / 2,
+        root,
+      ),
+    ).toBeCloseTo(0.5, 8);
+    expect(targetPositions).toEqual(new Float32Array([4, 7, 10, 13]));
+    expect(root).toEqual(new Float32Array([5, -2]));
+
+    targetPositions.set([0, 2, 4, 6]);
+    expect(
+      blendMotionTransition(
+        fromPositions,
+        targetPositions,
+        [10, -4],
+        [0, 0],
+        MOTION_CROSS_FADE_DURATION_MS,
+        root,
+      ),
+    ).toBe(1);
+    expect(targetPositions).toEqual(new Float32Array([0, 2, 4, 6]));
+    expect(root).toEqual(new Float32Array([0, 0]));
+  });
+
   it("selects the live mouth and body voice transformations", () => {
     const mouthResult = applyVoiceDeformation(HAND_AUTHORED_FIXTURE_RIG, 1);
     const bodyResult = applyVoiceDeformation(
@@ -156,9 +201,10 @@ describe("renderer stage model", () => {
     }
   });
 
-  it("repeats varied source-seeded blink intervals deterministically", () => {
+  it("uses a deterministic but newly seeded schedule after each blink cycle", () => {
     const first = createBlinkCycle(HAND_AUTHORED_FIXTURE_RIG.sourceHash);
     const repeated = createBlinkCycle(HAND_AUTHORED_FIXTURE_RIG.sourceHash);
+    const next = createBlinkCycle(HAND_AUTHORED_FIXTURE_RIG.sourceHash, 1);
     const other = createBlinkCycle(`sha256:${"b".repeat(64)}`);
     const blinkDurationMs = BLINK_TIMING.closingMs + BLINK_TIMING.holdMs + BLINK_TIMING.openingMs;
     const openEyeGaps = first.startsMs.map((startMs, index) =>
@@ -166,6 +212,7 @@ describe("renderer stage model", () => {
     );
 
     expect(first).toEqual(repeated);
+    expect(next.startsMs).not.toEqual(first.startsMs);
     expect(first.startsMs).not.toEqual(other.startsMs);
     expect(first.startsMs).toHaveLength(BLINK_TIMING.blinksPerCycle);
     for (const gapMs of openEyeGaps) {
@@ -177,7 +224,39 @@ describe("renderer stage model", () => {
     const peakMs = firstStartMs + BLINK_TIMING.closingMs;
     expect(sampleBlinkLevel(first, firstStartMs)).toBe(0);
     expect(sampleBlinkLevel(first, peakMs)).toBe(1);
-    expect(sampleBlinkLevel(first, first.durationMs + peakMs)).toBe(1);
+    expect(sampleBlinkLevel(first, first.durationMs + peakMs)).toBe(0);
+
+    const nextPeakMs = first.durationMs + (next.startsMs[0] ?? 0) + BLINK_TIMING.closingMs;
+    const advanced = sampleBlinkPlayback(
+      createBlinkPlayback(HAND_AUTHORED_FIXTURE_RIG.sourceHash),
+      HAND_AUTHORED_FIXTURE_RIG.sourceHash,
+      false,
+      0,
+      nextPeakMs,
+    );
+    expect(advanced.playback.cycleIndex).toBe(1);
+    expect(advanced.playback.cycle).toEqual(next);
+    expect(advanced.level).toBe(1);
+  });
+
+  it("freezes blink timing while playback is paused and resumes from that instant", () => {
+    const sourceHash = HAND_AUTHORED_FIXTURE_RIG.sourceHash;
+    const firstBlinkPeakMs =
+      (createBlinkCycle(sourceHash).startsMs[0] ?? 0) + BLINK_TIMING.closingMs;
+    let sample = sampleBlinkPlayback(createBlinkPlayback(sourceHash), sourceHash, true, 0);
+    sample = sampleBlinkPlayback(sample.playback, sourceHash, true, firstBlinkPeakMs);
+    expect(sample.level).toBe(1);
+
+    sample = sampleBlinkPlayback(sample.playback, sourceHash, false, firstBlinkPeakMs);
+    const pausedTimeMs = sample.timeMs;
+    sample = sampleBlinkPlayback(sample.playback, sourceHash, false, firstBlinkPeakMs + 5_000);
+    expect(sample.timeMs).toBe(pausedTimeMs);
+    expect(sample.level).toBe(1);
+
+    sample = sampleBlinkPlayback(sample.playback, sourceHash, true, firstBlinkPeakMs + 6_000);
+    sample = sampleBlinkPlayback(sample.playback, sourceHash, true, firstBlinkPeakMs + 6_195);
+    expect(sample.timeMs).toBe(pausedTimeMs + 195);
+    expect(sample.level).toBeLessThan(1);
   });
 
   it("positions and closes configured eye sprites without changing source vertices", () => {

@@ -7,16 +7,16 @@ import { describe, expect, it, vi } from "vitest";
 import { createCuratedMotionLibrary, type MotionLibraryBuildMeasurement } from "./motionLibrary";
 
 const BASELINE_CLIP_HASHES = {
-  idle: "cceeea0801a309ad6b735cd7fe642aeffbca2f7955b186c3fa3cc6026af68c3c",
-  walk: "b607ad7b0b1beb2235604d80e9ce30c2391e3f4228e636b19772cdc0ef4313d3",
-  run: "acc141710d645654616c0e68cb36481646363b0db11420c135d666f8d9b14e14",
-  wave: "335c7b420edccc04b3188b824a44534683e0e761dd7c16ec0463c36b997e30f7",
-  jump: "e56af4528dc3a4dce86b7476f9149ee1020d4967906f1fe71414defd682df7e4",
-  "happy-dance": "144222c04226c36fde9f51b1ca9b623682d7dbb9a02bae42be49d17936eb7e22",
-  surprise: "5d8920f2f9ddd570ceb4ee97e2805afa269f367cb2e3db6fec21ed27016f18e9",
-  bow: "cfd7f4f14531914a146d44b5fc4f788eb81c1d913d27a35ff5da307d682abc21",
-  sway: "8f37c00510a8f623172d54a19be9dbfa15098906774f10ed23a1e4a0d23c7b51",
-  rest: "823755b1e43c13a36752953d211d219fb79a170b659d66433f817569d9f93953",
+  idle: "33262520a5bd6e321dbbcece91c14aa3a2d000099d5752d5a127aaa51c838dd7",
+  walk: "63e939946827279de31749d79d7e0980cf819bb62c71f35ae7cb508a6c838776",
+  run: "a5c91dbcfeb554b5c9c9b1093df661c95c44db754a20b0f7dd593d5ec59b6f18",
+  wave: "c0f3073dbc3cbf71a249f6473ab7dc172d761b471d47603feef28c5ebfa9aad2",
+  jump: "2f14833f6cffc8da8ffdc213c8875ec9d794a03ad9c279df2db5e1b2208e5086",
+  "happy-dance": "b99becf6cc532cf66191df8b638e17b99829a5bf3480b8cd93125094472e71c1",
+  surprise: "d7a88b757faefe6b5ac51097cd8ab666b14f98a661431c92ff4ec305d23ce7da",
+  bow: "3d647e17ea7e7a3bf4be6b1615199a499ec73eaa389049acb6b33a855997874d",
+  sway: "dd265d021c42eafa9956a82539311a0659f770d791f50a3ca1da99481b9d9ddd",
+  rest: "d30202295767ae096b532121be76c576812bb4be6cc4e3a86d32972e560976c3",
 } as const;
 
 const CORRECTED_FIXTURE_RIG = {
@@ -28,7 +28,7 @@ const CORRECTED_FIXTURE_RIG = {
 } satisfies RigArtifact;
 
 describe("curated motion influence preparation", () => {
-  it("preserves every pre-refactor curated clip byte for byte", () => {
+  it("preserves every nine-sample curated clip byte for byte", () => {
     const clips = createCuratedMotionLibrary(HAND_AUTHORED_FIXTURE_RIG);
 
     expect(

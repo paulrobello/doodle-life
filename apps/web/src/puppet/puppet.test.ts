@@ -18,7 +18,11 @@ import {
   createStrokeConnectivityGraph,
   normalizeSourceHash,
 } from "./automaticRig";
-import { CURATED_MOTION_IDS, createCuratedMotionLibrary } from "./motionLibrary";
+import {
+  CURATED_MOTION_FRAME_PHASES,
+  CURATED_MOTION_IDS,
+  createCuratedMotionLibrary,
+} from "./motionLibrary";
 
 const SOURCE_DIGEST = "a".repeat(64);
 
@@ -543,6 +547,10 @@ describe("curated puppet motions", () => {
       expect(new Set(clip.bodyGroupDepth.map((entry) => entry.bodyGroup))).toEqual(
         new Set(rig.mesh.bodyGroupPerTriangle),
       );
+      expect(clip.frames).toHaveLength(9);
+      expect(clip.frames.map((frame) => frame.timeMs)).toEqual(
+        CURATED_MOTION_FRAME_PHASES.map((phase) => clip.durationMs * phase),
+      );
       expect(clip.frames[0]?.vertexPositions).toEqual(rig.mesh.restPositions);
       expect(maximumVertexDisplacement(clip, rig)).toBeGreaterThan(0.25);
     }
@@ -636,8 +644,8 @@ describe("curated puppet motions", () => {
     });
     const automaticWave = clipById(createCuratedMotionLibrary(rig), "wave");
     const correctedWave = clipById(createCuratedMotionLibrary(correctedRig), "wave");
-    const automaticApex = automaticWave.frames[2]?.vertexPositions;
-    const correctedApex = correctedWave.frames[2]?.vertexPositions;
+    const automaticApex = automaticWave.frames[4]?.vertexPositions;
+    const correctedApex = correctedWave.frames[4]?.vertexPositions;
     if (automaticApex === undefined || correctedApex === undefined) {
       throw new Error("Wave needs an apex frame.");
     }
@@ -671,7 +679,7 @@ describe("curated puppet motions", () => {
     const artwork = await createOutstretchedReferenceFigureArtwork(220, 360);
     const rig = await createAutomaticRig(artwork, analyzeArtworkLocally(artwork));
     const wave = clipById(createCuratedMotionLibrary(rig), "wave");
-    const apex = wave.frames[2]?.vertexPositions;
+    const apex = wave.frames[4]?.vertexPositions;
     if (apex === undefined) {
       throw new Error("Wave needs an apex frame.");
     }
@@ -704,7 +712,7 @@ describe("curated puppet motions", () => {
     const artwork = await createOutstretchedReferenceFigureArtwork(220, 360);
     const rig = await createAutomaticRig(artwork, analyzeArtworkLocally(artwork));
     const wave = clipById(createCuratedMotionLibrary(rig), "wave");
-    const clockwiseFrame = wave.frames[1]?.vertexPositions;
+    const clockwiseFrame = wave.frames[2]?.vertexPositions;
     if (clockwiseFrame === undefined) {
       throw new Error("Wave needs a clockwise frame.");
     }
@@ -724,8 +732,8 @@ describe("curated puppet motions", () => {
     const artwork = await createOutstretchedReferenceFigureArtwork(220, 360, true);
     const rig = await createAutomaticRig(artwork, analyzeArtworkLocally(artwork));
     const wave = clipById(createCuratedMotionLibrary(rig), "wave");
-    const clockwiseFrame = wave.frames[1]?.vertexPositions;
-    const counterclockwiseFrame = wave.frames[3]?.vertexPositions;
+    const clockwiseFrame = wave.frames[2]?.vertexPositions;
+    const counterclockwiseFrame = wave.frames[6]?.vertexPositions;
     if (clockwiseFrame === undefined || counterclockwiseFrame === undefined) {
       throw new Error("Wave needs both wrist-rotation phases.");
     }

@@ -27,7 +27,8 @@ import {
   applyVoiceDeformation,
   assertStageMotionCompatible,
   bindSkeletonToMesh,
-  createBlinkCycle,
+  blendMotionTransition,
+  createBlinkPlayback,
   createBodyGroupDepthLookup,
   createPlaybackClock,
   createStageDiagnostics,
@@ -38,13 +39,14 @@ import {
   resolveEyeSpriteScaleY,
   resolveFacePose,
   resolveSkeletonDebugJointPositions,
+  sampleBlinkPlayback,
+  STAGE_SOURCE_FIT_RATIO,
   type StageBackdropTransform,
   type StageDiagnostics,
   type StageLayerOverrides,
   type StageSceneTransform,
   type StageShape,
   type MouthExpression,
-  sampleBlinkLevel,
   samplePlaybackClock,
   uploadSampledVertexPositions,
 } from "./stageModel";
@@ -108,12 +110,14 @@ interface Runtime {
   readonly faceTextures: readonly Texture[];
   backdrop: BackdropAsset | null;
   playbackClock: ReturnType<typeof createPlaybackClock>;
-  readonly blinkStartedAtMs: number;
-  blinkSourceHash: string;
-  blinkCycle: ReturnType<typeof createBlinkCycle>;
+  blinkPlayback: ReturnType<typeof createBlinkPlayback>;
   validatedClip: MotionClip;
   depthByBodyGroup: ReturnType<typeof createBodyGroupDepthLookup>;
   readonly sampledVertexPositions: Float32Array;
+  readonly sampledRootTranslation: Float32Array;
+  readonly transitionFromVertexPositions: Float32Array;
+  readonly transitionFromRootTranslation: Float32Array;
+  transitionStartedAtMs: number | null;
   clipCompatible: boolean;
   lastDiagnosticAt: number;
 }
@@ -327,12 +331,14 @@ export function PuppetStage(props: PuppetStageProps) {
         faceTextures,
         backdrop: null,
         playbackClock: createPlaybackClock(initialClip.id),
-        blinkStartedAtMs: performance.now(),
-        blinkSourceHash: props.rig.sourceHash,
-        blinkCycle: createBlinkCycle(props.rig.sourceHash),
+        blinkPlayback: createBlinkPlayback(props.rig.sourceHash),
         validatedClip: initialClip,
         depthByBodyGroup: createBodyGroupDepthLookup(initialClip),
-        sampledVertexPositions: new Float32Array(props.rig.mesh.restPositions.length),
+        sampledVertexPositions: new Float32Array(props.rig.mesh.restPositions),
+        sampledRootTranslation: new Float32Array(2),
+        transitionFromVertexPositions: new Float32Array(props.rig.mesh.restPositions.length),
+        transitionFromRootTranslation: new Float32Array(2),
+        transitionStartedAtMs: null,
         clipCompatible: true,
         lastDiagnosticAt: -Infinity,
       };
@@ -347,6 +353,9 @@ export function PuppetStage(props: PuppetStageProps) {
         const latest = latestPropsRef.current;
         const now = performance.now();
         if (runtime.validatedClip !== latest.clip) {
+          runtime.transitionFromVertexPositions.set(runtime.sampledVertexPositions);
+          runtime.transitionFromRootTranslation.set(runtime.sampledRootTranslation);
+          runtime.transitionStartedAtMs = now;
           runtime.validatedClip = latest.clip;
           try {
             assertStageMotionCompatible(latest.rig, latest.clip);
@@ -373,18 +382,31 @@ export function PuppetStage(props: PuppetStageProps) {
         runtime.playbackClock = playback.clock;
         const currentTimeMs = latest.deterministicTimeMs ?? playback.timeMs;
         const sample = sampleMotionClip(latest.clip, currentTimeMs, runtime.sampledVertexPositions);
+        runtime.sampledRootTranslation.set(sample.rootTranslation);
+        if (runtime.transitionStartedAtMs !== null) {
+          const progress = blendMotionTransition(
+            runtime.transitionFromVertexPositions,
+            runtime.sampledVertexPositions,
+            runtime.transitionFromRootTranslation,
+            sample.rootTranslation,
+            now - runtime.transitionStartedAtMs,
+            runtime.sampledRootTranslation,
+          );
+          if (progress >= 1) {
+            runtime.transitionStartedAtMs = null;
+          }
+        }
         const voiceLevel = Math.max(0, Math.min(1, latest.voiceLevel ?? 0));
         const voice = applyVoiceDeformation(latest.rig, voiceLevel);
-        const blinkTimeMs =
-          latest.deterministicTimeMs ?? Math.max(0, now - runtime.blinkStartedAtMs);
-        if (runtime.blinkSourceHash !== latest.rig.sourceHash) {
-          runtime.blinkSourceHash = latest.rig.sourceHash;
-          runtime.blinkCycle = createBlinkCycle(latest.rig.sourceHash);
-        }
-        const blink = applyBlinkDeformation(
-          latest.rig,
-          sampleBlinkLevel(runtime.blinkCycle, blinkTimeMs),
+        const blinkSample = sampleBlinkPlayback(
+          runtime.blinkPlayback,
+          latest.rig.sourceHash,
+          latest.playing,
+          now,
+          latest.deterministicTimeMs,
         );
+        runtime.blinkPlayback = blinkSample.playback;
+        const blink = applyBlinkDeformation(latest.rig, blinkSample.level);
         for (const [group, { mesh, positionBuffer }] of runtime.meshes) {
           uploadSampledVertexPositions(positionBuffer, sample.vertexPositions);
           mesh.zIndex = resolveBodyGroupDepth(
@@ -439,8 +461,8 @@ export function PuppetStage(props: PuppetStageProps) {
         );
 
         const baseScale = Math.min(
-          (STAGE_SIZE * 0.68) / sourceWidth,
-          (STAGE_SIZE * 0.68) / sourceHeight,
+          (STAGE_SIZE * STAGE_SOURCE_FIT_RATIO) / sourceWidth,
+          (STAGE_SIZE * STAGE_SOURCE_FIT_RATIO) / sourceHeight,
         );
         const bodyVoiceTransform = resolveBodyVoiceTransform(voice.mode, voiceLevel);
         runtime.puppet.scale.set(
@@ -449,10 +471,10 @@ export function PuppetStage(props: PuppetStageProps) {
         );
         runtime.puppet.rotation = (latest.transform.rotationDegrees * Math.PI) / 180;
         runtime.puppet.position.set(
-          STAGE_SIZE / 2 + latest.transform.x + sample.rootTranslation[0] * baseScale,
+          STAGE_SIZE / 2 + latest.transform.x + runtime.sampledRootTranslation[0] * baseScale,
           STAGE_SIZE / 2 +
             latest.transform.y +
-            sample.rootTranslation[1] * baseScale +
+            runtime.sampledRootTranslation[1] * baseScale +
             bodyVoiceTransform.yOffset,
         );
         if (runtime.backdrop?.sprite !== null && runtime.backdrop?.sprite !== undefined) {
@@ -481,7 +503,7 @@ export function PuppetStage(props: PuppetStageProps) {
               latest.playing,
               sample.sourceTimeMs,
               blink.level,
-              runtime.blinkCycle,
+              runtime.blinkPlayback.cycle,
             ),
           );
         }

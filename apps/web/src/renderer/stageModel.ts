@@ -8,6 +8,11 @@ import {
 export type ArmLayerMode = "automatic" | "behind" | "front";
 export type MouthExpression = "neutral" | "happy" | "frown";
 
+export const STAGE_SOURCE_FIT_RATIO = 0.68;
+export const MOUTH_VOICE_OPEN_SCALE_FACTOR = 0.65;
+export const ARM_LAYER_OVERRIDE_DEPTH = 1_000;
+export const MOTION_CROSS_FADE_DURATION_MS = 180;
+
 export interface StageLayerOverrides {
   readonly leftArm: ArmLayerMode;
   readonly rightArm: ArmLayerMode;
@@ -84,6 +89,20 @@ export interface BlinkCycle {
   readonly durationMs: number;
 }
 
+export interface BlinkPlayback {
+  readonly sourceHash: string;
+  readonly clock: PlaybackClock;
+  readonly cycleIndex: number;
+  readonly cycleStartedAtMs: number;
+  readonly cycle: BlinkCycle;
+}
+
+export interface BlinkPlaybackSample {
+  readonly playback: BlinkPlayback;
+  readonly timeMs: number;
+  readonly level: number;
+}
+
 export function deformMouthPlane(
   restPositions: Float32Array,
   width: number,
@@ -96,7 +115,7 @@ export function deformMouthPlane(
   const centerY = height / 2;
   const halfWidth = Math.max(1, width / 2);
   const level = Math.max(0, Math.min(1, voiceLevel));
-  const openScale = 1 + level * 0.65;
+  const openScale = 1 + level * MOUTH_VOICE_OPEN_SCALE_FACTOR;
   const expressionDirection = expression === "happy" ? 1 : expression === "frown" ? -1 : 0;
   const curveMagnitude = Math.max(1.5, Math.min(10, height * 0.45 + width * 0.06));
 
@@ -253,6 +272,37 @@ export function samplePlaybackClock(
   };
 }
 
+export function blendMotionTransition(
+  fromVertexPositions: ArrayLike<number>,
+  targetVertexPositions: Float32Array,
+  fromRootTranslation: ArrayLike<number>,
+  targetRootTranslation: ArrayLike<number>,
+  elapsedMs: number,
+  outputRootTranslation: Float32Array,
+): number {
+  if (fromVertexPositions.length !== targetVertexPositions.length) {
+    throw new RangeError("Motion transition vertex buffers must have matching lengths.");
+  }
+  if (fromRootTranslation.length < 2 || targetRootTranslation.length < 2) {
+    throw new RangeError("Motion transition root translations must contain x and y values.");
+  }
+  if (outputRootTranslation.length < 2) {
+    throw new RangeError("Motion transition output root translation must contain x and y values.");
+  }
+  const progress = smoothStep(elapsedMs / MOTION_CROSS_FADE_DURATION_MS);
+  for (let index = 0; index < targetVertexPositions.length; index += 1) {
+    const from = fromVertexPositions[index] ?? 0;
+    const target = targetVertexPositions[index] ?? 0;
+    targetVertexPositions[index] = from + (target - from) * progress;
+  }
+  for (let index = 0; index < 2; index += 1) {
+    const from = fromRootTranslation[index] ?? 0;
+    const target = targetRootTranslation[index] ?? 0;
+    outputRootTranslation[index] = from + (target - from) * progress;
+  }
+  return progress;
+}
+
 export function applyVoiceDeformation(rig: RigArtifact, voiceLevel: number): VoiceDeformation {
   const level = Math.max(0, Math.min(1, voiceLevel));
   if (level === 0) {
@@ -294,8 +344,11 @@ function seededUnit(seed: number, index: number): number {
   return ((value ^ (value >>> 16)) >>> 0) / 4_294_967_296;
 }
 
-export function createBlinkCycle(sourceHash: string): BlinkCycle {
-  const seed = sourceSeed(sourceHash);
+export function createBlinkCycle(sourceHash: string, cycleIndex = 0): BlinkCycle {
+  if (!Number.isInteger(cycleIndex) || cycleIndex < 0) {
+    throw new RangeError("Blink cycle index must be a non-negative integer.");
+  }
+  const seed = sourceSeed(sourceHash) ^ Math.imul(cycleIndex, -1_640_531_527);
   const startsMs: number[] = [];
   const duration = blinkDurationMs();
   let cursorMs = 0;
@@ -317,13 +370,12 @@ function smoothStep(progress: number): number {
 }
 
 export function sampleBlinkLevel(cycle: BlinkCycle, timeMs: number): number {
-  if (!Number.isFinite(timeMs) || timeMs < 0) {
+  if (!Number.isFinite(timeMs) || timeMs < 0 || timeMs >= cycle.durationMs) {
     return 0;
   }
-  const cycleTimeMs = timeMs % cycle.durationMs;
   const totalBlinkMs = blinkDurationMs();
   for (const startMs of cycle.startsMs) {
-    const elapsedMs = cycleTimeMs - startMs;
+    const elapsedMs = timeMs - startMs;
     if (elapsedMs < 0 || elapsedMs >= totalBlinkMs) {
       continue;
     }
@@ -337,6 +389,54 @@ export function sampleBlinkLevel(cycle: BlinkCycle, timeMs: number): number {
     return 1 - smoothStep((elapsedMs - openingStartMs) / BLINK_TIMING.openingMs);
   }
   return 0;
+}
+
+export function createBlinkPlayback(sourceHash: string): BlinkPlayback {
+  return {
+    sourceHash,
+    clock: createPlaybackClock(sourceHash),
+    cycleIndex: 0,
+    cycleStartedAtMs: 0,
+    cycle: createBlinkCycle(sourceHash),
+  };
+}
+
+export function sampleBlinkPlayback(
+  playback: BlinkPlayback,
+  sourceHash: string,
+  playing: boolean,
+  nowMs: number,
+  deterministicTimeMs?: number,
+): BlinkPlaybackSample {
+  let current = playback.sourceHash === sourceHash ? playback : createBlinkPlayback(sourceHash);
+  const clockSample = samplePlaybackClock(current.clock, sourceHash, playing, nowMs);
+  const timeMs = deterministicTimeMs ?? clockSample.timeMs;
+  if (!Number.isFinite(timeMs) || timeMs < 0) {
+    throw new RangeError("Blink playback time must be a non-negative finite number.");
+  }
+  if (timeMs < current.cycleStartedAtMs) {
+    current = createBlinkPlayback(sourceHash);
+  }
+  let cycleIndex = current.cycleIndex;
+  let cycleStartedAtMs = current.cycleStartedAtMs;
+  let cycle = current.cycle;
+  while (timeMs >= cycleStartedAtMs + cycle.durationMs) {
+    cycleStartedAtMs += cycle.durationMs;
+    cycleIndex += 1;
+    cycle = createBlinkCycle(sourceHash, cycleIndex);
+  }
+  const next = {
+    sourceHash,
+    clock: clockSample.clock,
+    cycleIndex,
+    cycleStartedAtMs,
+    cycle,
+  };
+  return {
+    playback: next,
+    timeMs,
+    level: sampleBlinkLevel(cycle, timeMs - cycleStartedAtMs),
+  };
 }
 
 export function applyBlinkDeformation(rig: RigArtifact, blinkLevel: number): BlinkDeformation {
@@ -514,10 +614,10 @@ export function resolveBodyGroupDepth(
   overrides: StageLayerOverrides,
 ): number {
   if (group === "left-arm" && overrides.leftArm !== "automatic") {
-    return overrides.leftArm === "front" ? 1_000 : -1_000;
+    return overrides.leftArm === "front" ? ARM_LAYER_OVERRIDE_DEPTH : -ARM_LAYER_OVERRIDE_DEPTH;
   }
   if (group === "right-arm" && overrides.rightArm !== "automatic") {
-    return overrides.rightArm === "front" ? 1_000 : -1_000;
+    return overrides.rightArm === "front" ? ARM_LAYER_OVERRIDE_DEPTH : -ARM_LAYER_OVERRIDE_DEPTH;
   }
   return depthByBodyGroup.get(group) ?? 0;
 }
