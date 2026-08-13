@@ -118,3 +118,13 @@ Original prompt: it got worse, how is this passing your tests? another reference
 - The responsive Face color contract passes on desktop, tablet, and phone. The exact fused-mouth flow passes in headed Chrome, and its screenshot was inspected with `3 of 3 found`, `Mouth Auto`, and a clearly purple mouth overlay.
 - The required web-game client produced a clean headed renderer frame with no console-error artifact.
 - `make checkall` passes with exit code 0: format, lint, type-check, 127 unit tests, production build, and 111 browser paths with 54 intentional device skips. The gate used isolated port 4222 because the supervised main dev server owns canonical port 4221.
+
+## Antialiased coral-mouth detection
+
+- Reproduced the fresh-start failure on a browser-generated narrow-head doodle: the Face editor reported `2 of 3 found` even though the coral mouth was visibly isolated.
+- Direct inspection of the live source canvas showed that low-contrast antialias fringe joined the mouth to the chin inside the foreground mask, producing one oversized head, neck, and arm component that the locality guard correctly rejected.
+- Sparse opaque artwork now forms face-feature components only from pixels with strong contrast against the estimated paper color. Transparent artwork and filled-face classification retain their existing behavior.
+- Unit coverage requires the mouth region to equal every coral mouth pixel while excluding a deliberately connected faint bridge. The fresh browser fixture requires `3 of 3 found`, automatic purple Mouth provenance, and no purple head, neck, or hair pixels.
+- The same headed browser path records and plays a local voice take, verifies that Talk changes the mouth, and requires eye, hair, and outline coordinate sets to remain identical.
+- The focused automatic-rig suite passes 22/22. Three exact Face and Talk regressions pass in headed desktop Chrome, and the Face overlay was inspected with only the coral mouth tinted purple. The required web-game client produced a clean headed renderer capture with no console-error artifact.
+- `make checkall` passes with exit code 0: format, lint, type-check, 128 unit tests, production build, and 114 browser paths with 56 intentional device skips. The gate used isolated port 4222 because the supervised main dev server owns canonical port 4221.

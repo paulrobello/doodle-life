@@ -158,6 +158,25 @@ describe("automatic puppet rig", () => {
     );
   });
 
+  it("separates a coral mouth from a faint antialiased bridge into the head", async () => {
+    const artwork = await createAntialiasedBridgeFaceArtwork(220, 520);
+    const rig = await createAutomaticRig(artwork, analyzeArtworkLocally(artwork));
+    const mouth = rig.faceControlRegions?.find((region) => region.name === "mouth");
+    const expectedMouthPixels = new Set<number>();
+    for (let pixelIndex = 0; pixelIndex < artwork.width * artwork.height; pixelIndex += 1) {
+      const dataIndex = pixelIndex * 4;
+      if (
+        artwork.data[dataIndex] === 239 &&
+        artwork.data[dataIndex + 1] === 106 &&
+        artwork.data[dataIndex + 2] === 82
+      ) {
+        expectedMouthPixels.add(pixelIndex);
+      }
+    }
+
+    expect(new Set(mouth?.sourcePixelIndices ?? [])).toEqual(expectedMouthPixels);
+  });
+
   it("places proximal joints on a thin stick figure's actual torso junctions", async () => {
     const artwork = await createStickFigureArtwork(96, 144);
     const analysis = analyzeArtworkLocally(artwork);
@@ -657,6 +676,34 @@ async function createFusedFaceArtwork(width: number, height: number): Promise<Ca
   paintCircle(data, width, height, 100, 68, 3, [43, 138, 198, 255]);
   paintCircle(data, width, height, 120, 68, 3, [65, 150, 100, 255]);
   drawThickSegment(data, width, height, 98, 84, 122, 84, 4, [240, 100, 85, 255]);
+  return createCanonicalArtwork({ width, height, data });
+}
+
+async function createAntialiasedBridgeFaceArtwork(
+  width: number,
+  height: number,
+): Promise<CanonicalArtwork> {
+  const data = new Uint8ClampedArray(width * height * 4);
+  const ink = [39, 32, 56, 255] as const;
+  for (let pixelIndex = 0; pixelIndex < width * height; pixelIndex += 1) {
+    data.set([255, 250, 240, 255], pixelIndex * 4);
+  }
+  drawRing(data, width, height, 110, 70, 34, 4, ink);
+  drawThickSegment(data, width, height, 110, 104, 110, 160, 4, ink);
+  drawThickSegment(data, width, height, 110, 160, 35, 160, 4, ink);
+  drawThickSegment(data, width, height, 110, 160, 185, 160, 4, ink);
+  drawThickSegment(data, width, height, 110, 160, 110, 350, 4, ink);
+  drawThickSegment(data, width, height, 110, 350, 72, 510, 4, ink);
+  drawThickSegment(data, width, height, 110, 350, 148, 510, 4, ink);
+  drawThickSegment(data, width, height, 82, 47, 92, 20, 4, [244, 185, 66, 255]);
+  drawThickSegment(data, width, height, 92, 20, 102, 46, 4, [244, 185, 66, 255]);
+  drawThickSegment(data, width, height, 102, 46, 113, 22, 4, [244, 185, 66, 255]);
+  drawThickSegment(data, width, height, 113, 22, 124, 48, 4, [244, 185, 66, 255]);
+  drawThickSegment(data, width, height, 124, 48, 136, 27, 4, [244, 185, 66, 255]);
+  paintCircle(data, width, height, 100, 68, 3, [43, 138, 198, 255]);
+  paintCircle(data, width, height, 120, 68, 3, [65, 150, 100, 255]);
+  drawThickSegment(data, width, height, 98, 84, 122, 84, 4, [239, 106, 82, 255]);
+  drawThickSegment(data, width, height, 122, 88, 110, 103, 1, [235, 230, 222, 255]);
   return createCanonicalArtwork({ width, height, data });
 }
 

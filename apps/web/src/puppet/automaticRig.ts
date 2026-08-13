@@ -14,6 +14,7 @@ import { assertValidPixels, type CanonicalArtwork } from "../artwork/core";
 const GRID_COLUMNS = 25;
 const GRID_ROWS = 25;
 const SHA_256_PATTERN = /^[0-9a-f]{64}$/u;
+const SPARSE_FEATURE_BACKGROUND_DISTANCE = 90;
 
 const JOINT_NAMES = [
   "pelvis",
@@ -1187,7 +1188,17 @@ function findExistingFaceRegions(
   const headColor = medianColor(headPixels, artwork.data);
   const featureCandidates = headPixels.filter((pixelIndex) => {
     if (sparseLineArtwork) {
-      return true;
+      if (analysis.estimatedBackground === null) {
+        return true;
+      }
+      const dataIndex = pixelIndex * 4;
+      return (
+        Math.hypot(
+          artwork.data[dataIndex] - analysis.estimatedBackground[0],
+          artwork.data[dataIndex + 1] - analysis.estimatedBackground[1],
+          artwork.data[dataIndex + 2] - analysis.estimatedBackground[2],
+        ) >= SPARSE_FEATURE_BACKGROUND_DISTANCE
+      );
     }
     const dataIndex = pixelIndex * 4;
     return (

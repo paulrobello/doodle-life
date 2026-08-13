@@ -1,4 +1,5 @@
 import { Buffer } from "node:buffer";
+import { writeFile } from "node:fs/promises";
 import {
   type Download,
   expect,
@@ -707,6 +708,88 @@ async function browserGeneratedFusedFacePng(page: Page): Promise<Buffer> {
     context.beginPath();
     context.moveTo(98, 84);
     context.lineTo(122, 84);
+    context.stroke();
+
+    const blob = await new Promise<Blob>((resolve, reject) => {
+      canvas.toBlob((value) => {
+        if (value === null) reject(new Error("PNG encoding failed."));
+        else resolve(value);
+      }, "image/png");
+    });
+    return Array.from(new Uint8Array(await blob.arrayBuffer()));
+  });
+  return Buffer.from(bytes);
+}
+
+async function browserGeneratedNarrowFacePng(page: Page): Promise<Buffer> {
+  const bytes = await page.evaluate(async () => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 326;
+    canvas.height = 427;
+    const context = canvas.getContext("2d");
+    if (context === null) {
+      throw new Error("A 2D canvas is required to make the narrow face fixture.");
+    }
+    context.fillStyle = "#fffaf0";
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    context.strokeStyle = "#272038";
+    context.lineWidth = 8;
+    context.lineCap = "round";
+    context.lineJoin = "round";
+    context.beginPath();
+    context.moveTo(139, 83);
+    context.lineTo(126, 92);
+    context.lineTo(126, 111);
+    context.lineTo(140, 131);
+    context.lineTo(154, 134);
+    context.lineTo(177, 127);
+    context.lineTo(190, 119);
+    context.lineTo(190, 92);
+    context.lineTo(177, 82);
+    context.moveTo(153, 134);
+    context.lineTo(153, 166);
+    context.lineTo(48, 165);
+    context.moveTo(48, 151);
+    context.lineTo(48, 179);
+    context.moveTo(153, 166);
+    context.lineTo(289, 163);
+    context.moveTo(270, 148);
+    context.lineTo(270, 181);
+    context.moveTo(140, 166);
+    context.lineTo(134, 283);
+    context.moveTo(166, 166);
+    context.lineTo(175, 281);
+    context.lineTo(153, 294);
+    context.lineTo(134, 283);
+    context.moveTo(143, 289);
+    context.lineTo(105, 371);
+    context.moveTo(164, 290);
+    context.lineTo(192, 371);
+    context.stroke();
+
+    context.strokeStyle = "#f4b942";
+    context.beginPath();
+    context.moveTo(137, 84);
+    context.lineTo(143, 56);
+    context.lineTo(152, 82);
+    context.lineTo(161, 53);
+    context.lineTo(171, 83);
+    context.lineTo(183, 61);
+    context.stroke();
+
+    context.fillStyle = "#2b8ac6";
+    context.beginPath();
+    context.arc(150, 94, 3, 0, Math.PI * 2);
+    context.fill();
+    context.fillStyle = "#419664";
+    context.beginPath();
+    context.arc(165, 96, 3, 0, Math.PI * 2);
+    context.fill();
+    context.strokeStyle = "#ef6a52";
+    context.lineWidth = 7;
+    context.beginPath();
+    context.moveTo(145, 120);
+    context.lineTo(169, 120);
     context.stroke();
 
     const blob = await new Promise<Blob>((resolve, reject) => {
@@ -1483,6 +1566,118 @@ test("keeps the automatic mouth off a fused body stroke and shows it in purple",
   expect(sampled.rightArm).toEqual([45, 30, 60]);
   await faceEditor.screenshot({
     path: testInfo.outputPath("automatic-fused-face-map-purple-mouth.png"),
+  });
+});
+
+test("detects a coral mouth whose antialiased fringe touches the head outline", async ({
+  page,
+}, testInfo) => {
+  requireDesktop(testInfo);
+  await installAudibleTestMicrophone(page);
+  await page.goto("/?deterministic=1&time=0");
+  const artworkBuffer = await browserGeneratedNarrowFacePng(page);
+  await writeFile(testInfo.outputPath("connected-fringe-source.png"), artworkBuffer);
+  await page.getByLabel(/upload a photo/i).setInputFiles({
+    name: "connected-fringe-mouth.png",
+    mimeType: "image/png",
+    buffer: artworkBuffer,
+  });
+  await completeCharacterConfirmation(page);
+  await page.getByRole("button", { name: "Fix character", exact: true }).click();
+  await page.getByRole("tab", { name: "Face" }).click();
+
+  const faceEditor = page.getByRole("region", { name: "Fix character" });
+  await expect(faceEditor.locator(".dl-face-map-summary")).toContainText("3 of 3 found");
+  const mouthRegion = faceEditor.getByRole("button", { name: "Mouth", exact: true });
+  await expect(mouthRegion).toHaveAttribute("data-face-source", "automatic");
+  expect(Number(await mouthRegion.getAttribute("data-face-pixel-count"))).toBeGreaterThan(0);
+  await expect(mouthRegion.locator(".dl-face-color")).toHaveCSS(
+    "background-color",
+    "rgb(124, 58, 237)",
+  );
+  await mouthRegion.click();
+  const canvas = faceEditor.getByRole("img", {
+    name: "Automatic face map and brush for mouth",
+  });
+  const sampled = await canvas.evaluate((element) => {
+    if (!(element instanceof HTMLCanvasElement)) {
+      throw new Error("The Face map must be rendered on a canvas.");
+    }
+    const context = element.getContext("2d");
+    if (context === null) {
+      throw new Error("The Face map must expose readable pixels.");
+    }
+    const pixel = (x: number, y: number): readonly number[] =>
+      Array.from(context.getImageData(x, y, 1, 1).data).slice(0, 3);
+    const countColor = (
+      minimumX: number,
+      minimumY: number,
+      maximumX: number,
+      maximumY: number,
+      color: readonly [number, number, number],
+    ): number => {
+      const pixels = context.getImageData(
+        minimumX,
+        minimumY,
+        maximumX - minimumX + 1,
+        maximumY - minimumY + 1,
+      ).data;
+      let count = 0;
+      for (let index = 0; index < pixels.length; index += 4) {
+        if (
+          pixels[index] === color[0] &&
+          pixels[index + 1] === color[1] &&
+          pixels[index + 2] === color[2]
+        ) {
+          count += 1;
+        }
+      }
+      return count;
+    };
+    return {
+      mouth: pixel(157, 120),
+      head: pixel(126, 100),
+      neck: pixel(153, 150),
+      hair: pixel(161, 53),
+      coralPixels: countColor(135, 106, 180, 128, [239, 106, 82]),
+      purplePixels: countColor(135, 106, 180, 128, [161, 73, 187]),
+      darkPurplePixels: countColor(120, 80, 195, 170, [161, 73, 187]),
+    };
+  });
+  expect(sampled.mouth).toEqual([161, 73, 187]);
+  expect(sampled.head).toEqual([39, 32, 56]);
+  expect(sampled.neck).toEqual([39, 32, 56]);
+  expect(sampled.hair).toEqual([244, 185, 66]);
+  expect(sampled.coralPixels).toBe(0);
+  expect(sampled.purplePixels).toBeGreaterThan(0);
+  expect(sampled.darkPurplePixels).toBe(sampled.purplePixels);
+  await faceEditor.screenshot({ path: testInfo.outputPath("connected-fringe-face-map.png") });
+
+  await page.getByRole("button", { name: "Close fixes", exact: true }).click();
+  await page.getByRole("button", { name: "Pause animation" }).click();
+  const restingEyes = await readFeaturePixels(page, "eyes");
+  const restingMouth = await readFeaturePixels(page, "mouth");
+  const restingHair = await readFeaturePixels(page, "hair");
+  const restingOutline = await readFeaturePixels(page, "outline");
+
+  await page.getByRole("button", { name: "Open voice step" }).click();
+  await page.getByRole("button", { name: "Record voice" }).click();
+  const stop = page.getByRole("button", { name: "Stop recording" });
+  await expect(stop).toBeVisible();
+  await page.waitForTimeout(400);
+  await stop.click();
+  await expect(page.getByText("Voice take ready")).toBeVisible();
+  await page.getByRole("button", { name: "Continue", exact: true }).click();
+  await page.getByRole("button", { name: "Play voice", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Pause voice", exact: true })).toBeVisible();
+
+  await expect.poll(() => readFeaturePixels(page, "mouth")).not.toEqual(restingMouth);
+  expect(await readFeaturePixels(page, "eyes")).toEqual(restingEyes);
+  expect(await readFeaturePixels(page, "hair")).toEqual(restingHair);
+  expect(await readFeaturePixels(page, "outline")).toEqual(restingOutline);
+  await page.screenshot({
+    path: testInfo.outputPath("connected-fringe-main-studio-talking.png"),
+    fullPage: true,
   });
 });
 
