@@ -207,15 +207,27 @@ function applyPose(
     const normalizedY = (restY - centerY) / bounds.height;
     let offsetX = 0;
     let offsetY = 0;
-    for (const influence of vertexInfluences[index / 2] ?? [{ group: "torso", weight: 1 }]) {
+    const influences = vertexInfluences[index / 2] ?? [{ group: "torso", weight: 1 }];
+    for (const influence of influences) {
       const groupOffset = pose.groupOffsets?.[influence.group] ?? [0, 0];
       const deformationWeight = groupDeformationWeight(rig, influence.group, restX, restY);
       offsetX += groupOffset[0] * bounds.width * deformationWeight * influence.weight;
       offsetY += groupOffset[1] * bounds.height * deformationWeight * influence.weight;
-      const wristRotation = pose.wristRotations?.[influence.group] ?? 0;
-      const wristOffset = rotateAroundWrist(rig, influence.group, restX, restY, wristRotation);
-      offsetX += wristOffset[0] * influence.weight;
-      offsetY += wristOffset[1] * influence.weight;
+    }
+    const dominantInfluence = influences.reduce((dominant, influence) =>
+      influence.weight > dominant.weight ? influence : dominant,
+    );
+    const wristRotation = pose.wristRotations?.[dominantInfluence.group] ?? 0;
+    if (wristRotation !== 0) {
+      const wristOffset = rotateAroundWrist(
+        rig,
+        dominantInfluence.group,
+        restX,
+        restY,
+        wristRotation,
+      );
+      offsetX += wristOffset[0];
+      offsetY += wristOffset[1];
     }
     positions.push(
       centerX +
@@ -254,23 +266,19 @@ function rotateAroundWrist(
   if (forearmLengthSquared < 1e-8) {
     return [0, 0];
   }
-  const forearmLength = Math.sqrt(forearmLengthSquared);
   const wristX = vertexX - wrist[0];
   const wristY = vertexY - wrist[1];
   const forearmProgress =
     ((vertexX - elbow[0]) * forearmX + (vertexY - elbow[1]) * forearmY) / forearmLengthSquared;
   const longitudinalWeight = smoothstep((forearmProgress - 0.68) / 0.24);
-  const rotationRadius = Math.max(12, forearmLength * 0.55);
-  const radialWeight = 1 - smoothstep((Math.hypot(wristX, wristY) / rotationRadius - 0.7) / 0.3);
-  const weight = longitudinalWeight * radialWeight;
-  if (weight <= 0) {
+  if (longitudinalWeight <= 0) {
     return [0, 0];
   }
   const cosine = Math.cos(radians);
   const sine = Math.sin(radians);
   const rotatedX = wristX * cosine - wristY * sine;
   const rotatedY = wristX * sine + wristY * cosine;
-  return [(rotatedX - wristX) * weight, (rotatedY - wristY) * weight];
+  return [(rotatedX - wristX) * longitudinalWeight, (rotatedY - wristY) * longitudinalWeight];
 }
 
 function smoothstep(value: number): number {

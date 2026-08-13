@@ -99,3 +99,13 @@ Original prompt: it got worse, how is this passing your tests? another reference
 - Headed Chrome verifies the visible Face map with Mouth selected and samples the mouth, both eyes, hair, head, neck, and both arms. A separate recorded-voice path verifies Talk changes the mouth while all non-mouth feature coordinate sets remain identical.
 - The focused automatic-rig suite passes 21/21 tests; the full unit suite passes 127/127. Seven existing and new Face, Blink, and Talk paths pass in headed desktop Chrome. The required web-game client produced a clean headed renderer frame with no console-error artifact.
 - `make checkall` passes: format, lint, type-check, 127 unit tests, production build, and 111 browser paths with 54 intentional device skips. The gate used isolated port 4222 because the supervised main dev server owns canonical port 4221.
+
+## Rigid terminal-hand Wave deformation
+
+- Reproduced the reported twist with an asymmetrical hand whose lower finger extends much farther from the wrist than its upper fork. The prior regression checked one nearby hand vertex and its wrist radius, so the longer finger could receive almost no rotation while that test still passed.
+- Removed the radius-based wrist falloff that assigned different rotation angles to pixels in the same hand. Each terminal hand now receives one rotation from its dominant arm around the wrist; only the longitudinal forearm-side blend remains.
+- Strengthened the motion regression to compare the short and long hand vertices in both Wave directions and to require both radii to remain constant.
+- Replaced the browser test's image-inequality assertion with two deterministic pixel baselines for an asymmetrical hand at the clockwise and counterclockwise Wave phases.
+- The focused puppet suite passes 21/21. The exact asymmetrical-hand flow passes in headed desktop Chrome, and both headed and headless captures were inspected with the full hand straight, the fork intact, and the gold wrist marker attached.
+- The required web-game client produced a clean headed renderer capture with no console-error artifact.
+- `make checkall` passes with exit code 0: format, lint, type-check, 127 unit tests, production build, and 111 browser paths with 54 intentional device skips. The gate used isolated port 4222 because the supervised main dev server owns canonical port 4221.

@@ -769,8 +769,10 @@ async function browserGeneratedOutstretchedReferencePng(
       context.beginPath();
       context.moveTo(12, 158);
       context.lineTo(12, 186);
+      context.moveTo(208, 132);
+      context.lineTo(208, 190);
       context.moveTo(208, 144);
-      context.lineTo(208, 172);
+      context.lineTo(217, 150);
       context.stroke();
     }
 
@@ -1618,22 +1620,21 @@ test("places the automatic outstretched skeleton at anatomical branch points", a
   await preview.screenshot({ path: testInfo.outputPath("outstretched-reference-joints.png") });
 });
 
-test("rotates a cross-shaped hand around its attached wrist during Wave", async ({
-  page,
-}, testInfo) => {
-  requireDesktop(testInfo);
-  const clockwiseStage = await openAutomaticCrossHandWave(page, 400);
-  await page.evaluate(() => document.fonts.ready);
-  const clockwise = await clockwiseStage.screenshot({
-    path: testInfo.outputPath("cross-hand-wave-clockwise.png"),
-  });
-  const counterclockwiseStage = await openAutomaticCrossHandWave(page, 1200);
-  const counterclockwise = await counterclockwiseStage.screenshot({
-    path: testInfo.outputPath("cross-hand-wave-counterclockwise.png"),
-  });
+test(
+  "keeps an asymmetrical hand rigid around its attached wrist during Wave @screenshot",
+  { tag: "@screenshot" },
+  async ({ page }, testInfo) => {
+    requireDesktop(testInfo);
+    const clockwiseStage = await openAutomaticCrossHandWave(page, 400);
+    await page.evaluate(() => document.fonts.ready);
+    await expect(clockwiseStage).toHaveScreenshot("asymmetric-hand-wave-clockwise.png");
 
-  expect(clockwise.equals(counterclockwise)).toBe(false);
-});
+    const counterclockwiseStage = await openAutomaticCrossHandWave(page, 1200);
+    await expect(counterclockwiseStage).toHaveScreenshot(
+      "asymmetric-hand-wave-counterclockwise.png",
+    );
+  },
+);
 
 test(
   "automatic stick skeleton desktop @screenshot",

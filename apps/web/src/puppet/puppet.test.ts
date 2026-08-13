@@ -499,6 +499,10 @@ describe("curated puppet motions", () => {
     const counterclockwiseWrist = jointFromPositions(counterclockwiseJoints, wristIndex);
     const rightArmVertices = bodyGroupVertices(rig, "right-arm");
     const handTipVertex = closestVertex(rig, rightArmVertices, [restWrist[0], restWrist[1] - 13]);
+    const longFingerVertex = closestVertex(rig, rightArmVertices, [
+      restWrist[0],
+      restWrist[1] + 30,
+    ]);
     const forearmVertex = closestVertex(rig, rightArmVertices, [
       elbow[0] + (restWrist[0] - elbow[0]) * 0.3,
       elbow[1] + (restWrist[1] - elbow[1]) * 0.3,
@@ -518,6 +522,20 @@ describe("curated puppet motions", () => {
       counterclockwiseWrist,
       handTipVertex,
     );
+    const clockwiseLongFingerTurn = angleChangeAroundPivot(
+      rig.mesh.restPositions,
+      restWrist,
+      clockwiseFrame,
+      clockwiseWrist,
+      longFingerVertex,
+    );
+    const counterclockwiseLongFingerTurn = angleChangeAroundPivot(
+      rig.mesh.restPositions,
+      restWrist,
+      counterclockwiseFrame,
+      counterclockwiseWrist,
+      longFingerVertex,
+    );
     const clockwiseForearmTurn = angleChangeAroundPivot(
       rig.mesh.restPositions,
       restWrist,
@@ -535,6 +553,8 @@ describe("curated puppet motions", () => {
 
     expect(clockwiseHandTurn).toBeGreaterThan(0.35);
     expect(counterclockwiseHandTurn).toBeLessThan(-0.35);
+    expect(clockwiseLongFingerTurn).toBeCloseTo(clockwiseHandTurn, 1);
+    expect(counterclockwiseLongFingerTurn).toBeCloseTo(counterclockwiseHandTurn, 1);
     expect(clockwiseHandTurn - clockwiseForearmTurn).toBeGreaterThan(0.3);
     expect(counterclockwiseHandTurn - counterclockwiseForearmTurn).toBeLessThan(-0.3);
     expect(radiusFromPivot(clockwiseFrame, clockwiseWrist, handTipVertex)).toBeCloseTo(
@@ -544,6 +564,13 @@ describe("curated puppet motions", () => {
     expect(
       radiusFromPivot(counterclockwiseFrame, counterclockwiseWrist, handTipVertex),
     ).toBeCloseTo(radiusFromPivot(rig.mesh.restPositions, restWrist, handTipVertex), 0);
+    expect(radiusFromPivot(clockwiseFrame, clockwiseWrist, longFingerVertex)).toBeCloseTo(
+      radiusFromPivot(rig.mesh.restPositions, restWrist, longFingerVertex),
+      0,
+    );
+    expect(
+      radiusFromPivot(counterclockwiseFrame, counterclockwiseWrist, longFingerVertex),
+    ).toBeCloseTo(radiusFromPivot(rig.mesh.restPositions, restWrist, longFingerVertex), 0);
   });
 
   it("emits only references, geometry, and metadata—not RGB payloads", async () => {
@@ -809,7 +836,7 @@ async function createOutstretchedReferenceFigureArtwork(
   drawThickSegment(data, width, height, 170, 158, 208, 158, 3, color);
   if (includeHands) {
     drawThickSegment(data, width, height, 12, 158, 12, 186, 3, color);
-    drawThickSegment(data, width, height, 208, 144, 208, 172, 3, color);
+    drawThickSegment(data, width, height, 208, 144, 208, 190, 3, color);
   }
   drawThickSegment(data, width, height, 100, 245, 95, 285, 3, color);
   drawThickSegment(data, width, height, 95, 285, 93, 328, 3, color);
