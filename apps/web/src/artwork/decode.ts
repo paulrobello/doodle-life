@@ -20,6 +20,18 @@ export interface ArtworkDecodeAdapter {
   readPixels(bitmap: DecodedArtworkBitmap): RgbaPixels;
 }
 
+interface ImageElementDecodePolicyTarget {
+  decoding: string;
+  readonly style: {
+    setProperty(property: string, value: string): void;
+  };
+}
+
+export function applyImageElementDecodePolicy(image: ImageElementDecodePolicyTarget): void {
+  image.decoding = "async";
+  image.style.setProperty("image-orientation", "from-image");
+}
+
 /**
  * Decodes an accepted upload into pixels, dropping the original encoded bytes
  * and all container metadata from the returned persistence artifact.
@@ -131,7 +143,7 @@ function decodeWithImageElement(blob: Blob): Promise<DecodedArtworkBitmap> {
   return new Promise<DecodedArtworkBitmap>((resolve, reject) => {
     const objectUrl = globalThis.URL.createObjectURL(blob);
     const image = new globalThis.Image();
-    image.decoding = "async";
+    applyImageElementDecodePolicy(image);
     image.onload = () => {
       resolve({
         source: image,

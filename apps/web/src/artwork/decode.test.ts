@@ -3,11 +3,25 @@ import { describe, expect, it, vi } from "vitest";
 import {
   type ArtworkDecodeAdapter,
   type DecodedArtworkBitmap,
+  applyImageElementDecodePolicy,
   decodeArtworkBlob,
   inferArtworkMimeType,
 } from "./decode";
 
 describe("artwork upload decoding", () => {
+  it("explicitly preserves EXIF orientation in the image-element fallback", () => {
+    const setProperty = vi.fn();
+    const image = {
+      decoding: "auto",
+      style: { setProperty },
+    };
+
+    applyImageElementDecodePolicy(image);
+
+    expect(image.decoding).toBe("async");
+    expect(setProperty).toHaveBeenCalledWith("image-orientation", "from-image");
+  });
+
   it("accepts PNG, JPEG, and WebP MIME types", () => {
     expect(inferArtworkMimeType(blob("image/png"))).toBe("image/png");
     expect(inferArtworkMimeType(blob("image/jpeg"))).toBe("image/jpeg");

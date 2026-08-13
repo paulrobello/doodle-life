@@ -11,6 +11,7 @@ import {
   CorrectionPanel,
   clearFacePaintRegion,
   createCorrectionState,
+  faceBrushRadiusForArtwork,
   isCorrectionStateDirty,
   normalizedPointInPreview,
   setArmLayering,
@@ -88,6 +89,11 @@ describe("DrawingStudio", () => {
 });
 
 describe("CorrectionState helpers", () => {
+  it("normalizes the Face brush against the artwork short edge", () => {
+    expect(faceBrushRadiusForArtwork(12, { width: 64, height: 96 })).toBe(12 / 64);
+    expect(faceBrushRadiusForArtwork(12, { width: 320, height: 200 })).toBe(12 / 200);
+  });
+
   it("creates mask edits immutably and clamps preview coordinates", () => {
     const automatic = createCorrectionState();
     const point = normalizedPointInPreview(250, 75, {

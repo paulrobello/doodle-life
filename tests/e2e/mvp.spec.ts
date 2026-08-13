@@ -1139,7 +1139,7 @@ test("reveals the deterministic source-only fixture before optional corrections"
   }
 });
 
-test("colors face corrections on desktop, tablet, and phone", async ({ page }) => {
+test("colors face corrections on desktop, tablet, and phone", async ({ page }, testInfo) => {
   await openFixture(page);
   await page.getByRole("button", { name: "Fix character", exact: true }).click();
   await page.getByRole("tab", { name: "Face" }).click();
@@ -1188,11 +1188,47 @@ test("colors face corrections on desktop, tablet, and phone", async ({ page }) =
   };
 
   await leftEyeButton.press("Enter");
-  await paintFeature(
-    faceEditor.getByRole("img", { name: "Automatic face map and brush for left eye" }),
-    [0.41, 0.15],
-    [0.45, 0.15],
-  );
+  const faceCanvas = faceEditor.getByRole("img", {
+    name: "Automatic face map and brush for left eye",
+  });
+  const pixelsBeforeBrush = await faceCanvas.evaluate((element) => {
+    if (!(element instanceof HTMLCanvasElement)) {
+      throw new Error("The Face map must be rendered on a canvas.");
+    }
+    const context = element.getContext("2d");
+    if (context === null) {
+      throw new Error("The Face map must expose readable pixels.");
+    }
+    return Array.from(context.getImageData(0, 0, element.width, element.height).data);
+  });
+  await paintFeature(faceCanvas, [0.41, 0.15], [0.45, 0.15]);
+  const changedBrushHeight = await faceCanvas.evaluate((element, baseline) => {
+    if (!(element instanceof HTMLCanvasElement)) {
+      throw new Error("The Face map must be rendered on a canvas.");
+    }
+    const context = element.getContext("2d");
+    if (context === null) {
+      throw new Error("The Face map must expose readable pixels.");
+    }
+    const current = context.getImageData(0, 0, element.width, element.height).data;
+    let minimumY = element.height;
+    let maximumY = -1;
+    for (let pixelIndex = 0; pixelIndex < current.length; pixelIndex += 4) {
+      if (
+        current[pixelIndex] !== baseline[pixelIndex] ||
+        current[pixelIndex + 1] !== baseline[pixelIndex + 1] ||
+        current[pixelIndex + 2] !== baseline[pixelIndex + 2] ||
+        current[pixelIndex + 3] !== baseline[pixelIndex + 3]
+      ) {
+        const y = Math.floor(pixelIndex / 4 / element.width);
+        minimumY = Math.min(minimumY, y);
+        maximumY = Math.max(maximumY, y);
+      }
+    }
+    return maximumY < minimumY ? 0 : maximumY - minimumY + 1;
+  }, pixelsBeforeBrush);
+  expect(changedBrushHeight).toBeGreaterThanOrEqual(22);
+  expect(changedBrushHeight).toBeLessThanOrEqual(26);
   await expect(faceEditor.getByRole("button", { name: "Clear selected" })).toBeEnabled();
 
   await rightEyeButton.press("Enter");
@@ -1211,6 +1247,7 @@ test("colors face corrections on desktop, tablet, and phone", async ({ page }) =
   await expect(mouthButton).toHaveAttribute("data-face-source", "edited");
   await faceEditor.getByRole("button", { name: "Clear selected" }).press("Enter");
   await expect(faceEditor.locator(".dl-correction-summary strong")).toHaveText("2");
+  await faceEditor.screenshot({ path: testInfo.outputPath("responsive-face-brush.png") });
 });
 
 test("reports deterministic renderer and browser-local diagnostics", async ({ page }, testInfo) => {

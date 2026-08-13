@@ -108,7 +108,6 @@ const FACE_REGION_NAMES: Readonly<Record<FaceControlRegion["name"], FaceRegionNa
 };
 
 const DEFAULT_FACE_BRUSH_SIZE = 12;
-const FACE_BRUSH_REFERENCE_SIZE = 640;
 
 const ARM_LABELS: Readonly<Record<ArmSide, string>> = {
   leftArm: "Left arm",
@@ -126,6 +125,13 @@ export function createCorrectionState(): CorrectionState {
     nextVisualMaskEditId: 1,
     nextFacePaintStrokeId: 1,
   };
+}
+
+export function faceBrushRadiusForArtwork(
+  brushSize: number,
+  artwork: Pick<CanonicalArtwork, "width" | "height">,
+): number {
+  return brushSize / Math.min(artwork.width, artwork.height);
 }
 
 function clampUnit(value: number): number {
@@ -792,7 +798,7 @@ function FaceEditor({
             const next = addFacePaintStroke(
               stateRef.current,
               region,
-              brushSize / FACE_BRUSH_REFERENCE_SIZE,
+              faceBrushRadiusForArtwork(brushSize, artwork),
               pointFromEvent(event),
             );
             activeStroke.current = stateRef.current.nextFacePaintStrokeId;
