@@ -156,3 +156,11 @@ Original prompt: it got worse, how is this passing your tests? another reference
 - Focused motion verification passes 4/4. The deterministic headless baseline passes, and the headed automatic hollow-character capture was inspected with stable torso sides and pelvis while the raised arm remained continuous.
 - The required headed web-game client produced a clean Wave renderer capture with the skeleton overlay and no console-error artifact.
 - `make checkall` passes with exit code 0: format, lint, type-check, 136 unit tests, production build, and 120 browser paths with 58 intentional device skips. The gate used isolated port 4222 because the supervised main dev server owns canonical port 4221.
+
+## Cyclic walk and run root motion
+
+- Replaced the monotonic Walk and Run root ramps with periodic horizontal cycles that retain the prior 22% and 42% total travel spans while returning to the starting root position at each loop boundary.
+- Added focused unit coverage for cyclic endpoints, retained travel, and equal root-motion steps across the wrap.
+- Added an isolated deterministic Playwright regression that samples real Pixi canvas pixels at equal 16 ms steps immediately before, across, and after each loop boundary. Walk's wrap changed 16,400 pixels versus a 17,258-pixel ordinary envelope; Run changed 20,682 versus 21,598.
+- The four headed Chrome boundary captures were inspected directly and remain centered and visually continuous.
+- `make checkall` passes with exit code 0 after integration with planted-foot stabilization: format, lint, type-check, 140 unit tests, production build, and 123 browser paths with 60 intentional device skips. The gate used a temporary isolated port; the tracked Playwright configuration remains on canonical port 4221.

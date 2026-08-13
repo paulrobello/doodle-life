@@ -396,9 +396,32 @@ describe("curated puppet motions", () => {
 
     expect(clips.filter((clip) => clip.loop).length).toBeGreaterThan(0);
     expect(clips.filter((clip) => !clip.loop).length).toBeGreaterThan(0);
-    expect(
-      clips.find((clip) => clip.id === "walk")?.frames.at(-1)?.rootTranslation[0],
-    ).toBeGreaterThan(0);
+  });
+
+  it("keeps walk and run root movement continuous across their loop boundaries", async () => {
+    const rig = await createRig(40, 60);
+    const clips = createCuratedMotionLibrary(rig);
+    const width = meshWidth(rig);
+
+    for (const [motionId, expectedSpan] of [
+      ["walk", 0.22],
+      ["run", 0.42],
+    ] as const) {
+      const clip = clipById(clips, motionId);
+      const rootPositions = clip.frames.map((frame) => frame.rootTranslation[0]);
+      const beforeWrap = sampleMotionClip(clip, clip.durationMs - 8).rootTranslation[0];
+      const afterWrap = sampleMotionClip(clip, 8).rootTranslation[0];
+
+      expect(rootPositions.at(-1)).toBe(rootPositions[0]);
+      expect(Math.max(...rootPositions) - Math.min(...rootPositions)).toBeCloseTo(
+        width * expectedSpan,
+        10,
+      );
+      expect(afterWrap - beforeWrap).toBeCloseTo(
+        sampleMotionClip(clip, 24).rootTranslation[0] - afterWrap,
+        10,
+      );
+    }
   });
 
   it("scales baked deformation with each rig's original proportions", async () => {
@@ -436,9 +459,10 @@ describe("curated puppet motions", () => {
       expect(Math.abs(renderedOffsetX(plantedVertex))).toBeLessThan(
         Math.abs(renderedOffsetX(movingVertex)) * 0.6,
       );
-      expect(sample.vertexPositions[plantedVertex * 2] ?? 0).toBeLessThan(
-        rig.mesh.restPositions[plantedVertex * 2] ?? 0,
-      );
+      const plantedBakedOffset =
+        (sample.vertexPositions[plantedVertex * 2] ?? 0) -
+        (rig.mesh.restPositions[plantedVertex * 2] ?? 0);
+      expect(plantedBakedOffset * sample.rootTranslation[0]).toBeLessThan(0);
     },
   );
 

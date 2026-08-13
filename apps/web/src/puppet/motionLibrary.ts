@@ -434,7 +434,7 @@ function poseFor(id: CuratedMotionId, phase: number): NormalizedPose {
       return {
         globalY: -0.024 * pulse,
         lean: 0.025 * cycle,
-        rootX: 0.22 * phase,
+        rootX: 0.11 * cycle,
         groupOffsets: {
           "left-arm": [0.045 * cycle, 0.025 * cycle],
           "right-arm": [-0.045 * cycle, -0.025 * cycle],
@@ -446,7 +446,7 @@ function poseFor(id: CuratedMotionId, phase: number): NormalizedPose {
       return {
         globalY: -0.045 * pulse,
         lean: 0.07 * pulse,
-        rootX: 0.42 * phase,
+        rootX: 0.21 * cycle,
         groupOffsets: {
           "left-arm": [0.085 * cycle, 0.04 * cycle],
           "right-arm": [-0.085 * cycle, -0.04 * cycle],
