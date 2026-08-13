@@ -145,7 +145,9 @@ async function readFeaturePixels(
       const green = pixels[pixelIndex + 1] ?? 0;
       const blue = pixels[pixelIndex + 2] ?? 0;
       const isTarget =
-        (target === "eyes" && blue > 120 && blue > red + 40 && blue > green + 20) ||
+        (target === "eyes" &&
+          ((blue > 120 && blue > red + 40 && blue > green + 20) ||
+            (green > 120 && green > red + 50 && green > blue + 20))) ||
         (target === "mouth" && red > 150 && red > green + 60 && Math.abs(green - blue) < 70) ||
         (target === "hair" && red > 170 && green > 120 && red > green + 30 && green > blue + 50) ||
         (target === "outline" && red < 110 && green < 110 && blue < 120);
@@ -640,6 +642,71 @@ async function browserGeneratedFilledFacePng(page: Page): Promise<Buffer> {
     context.beginPath();
     context.moveTo(50, 62);
     context.lineTo(70, 62);
+    context.stroke();
+
+    const blob = await new Promise<Blob>((resolve, reject) => {
+      canvas.toBlob((value) => {
+        if (value === null) reject(new Error("PNG encoding failed."));
+        else resolve(value);
+      }, "image/png");
+    });
+    return Array.from(new Uint8Array(await blob.arrayBuffer()));
+  });
+  return Buffer.from(bytes);
+}
+
+async function browserGeneratedFusedFacePng(page: Page): Promise<Buffer> {
+  const bytes = await page.evaluate(async () => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 220;
+    canvas.height = 520;
+    const context = canvas.getContext("2d");
+    if (context === null) {
+      throw new Error("A 2D canvas is required to make the fused face fixture.");
+    }
+    context.fillStyle = "#fffaf0";
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    context.strokeStyle = "#2d1e3c";
+    context.lineWidth = 9;
+    context.lineCap = "round";
+    context.lineJoin = "round";
+    context.beginPath();
+    context.arc(110, 70, 34, 0, Math.PI * 2);
+    context.moveTo(110, 104);
+    context.lineTo(110, 160);
+    context.lineTo(35, 160);
+    context.moveTo(110, 160);
+    context.lineTo(185, 160);
+    context.moveTo(110, 160);
+    context.lineTo(110, 350);
+    context.lineTo(72, 510);
+    context.moveTo(110, 350);
+    context.lineTo(148, 510);
+    context.stroke();
+
+    context.strokeStyle = "#f7b536";
+    context.beginPath();
+    context.moveTo(82, 47);
+    context.lineTo(92, 20);
+    context.lineTo(102, 46);
+    context.lineTo(113, 22);
+    context.lineTo(124, 48);
+    context.lineTo(136, 27);
+    context.stroke();
+
+    context.fillStyle = "#2b8ac6";
+    context.beginPath();
+    context.arc(100, 68, 3, 0, Math.PI * 2);
+    context.fill();
+    context.fillStyle = "#419664";
+    context.beginPath();
+    context.arc(120, 68, 3, 0, Math.PI * 2);
+    context.fill();
+    context.strokeStyle = "#f06455";
+    context.lineWidth = 9;
+    context.beginPath();
+    context.moveTo(98, 84);
+    context.lineTo(122, 84);
     context.stroke();
 
     const blob = await new Promise<Blob>((resolve, reject) => {
@@ -1355,6 +1422,59 @@ test("keeps filled-face automatic classifications off the head outline and hair"
   await faceEditor.screenshot({ path: testInfo.outputPath("automatic-filled-face-map.png") });
 });
 
+test("keeps the automatic mouth off a fused head, neck, and arm stroke", async ({
+  page,
+}, testInfo) => {
+  requireDesktop(testInfo);
+  await page.goto("/?deterministic=1&time=0");
+  await page.getByLabel(/upload a photo/i).setInputFiles({
+    name: "automatic-fused-face-map.png",
+    mimeType: "image/png",
+    buffer: await browserGeneratedFusedFacePng(page),
+  });
+  await completeCharacterConfirmation(page);
+  await page.getByRole("button", { name: "Fix character", exact: true }).click();
+  await page.getByRole("tab", { name: "Face" }).click();
+
+  const faceEditor = page.getByRole("region", { name: "Fix character" });
+  await expect(faceEditor.locator(".dl-face-map-summary")).toContainText("3 of 3 found");
+  await faceEditor.getByRole("button", { name: "Mouth", exact: true }).click();
+  const canvas = faceEditor.getByRole("img", {
+    name: "Automatic face map and brush for mouth",
+  });
+  const sampled = await canvas.evaluate((element) => {
+    if (!(element instanceof HTMLCanvasElement)) {
+      throw new Error("The Face map must be rendered on a canvas.");
+    }
+    const context = element.getContext("2d");
+    if (context === null) {
+      throw new Error("The Face map must expose readable pixels.");
+    }
+    const pixel = (x: number, y: number): readonly number[] =>
+      Array.from(context.getImageData(x, y, 1, 1).data).slice(0, 3);
+    return {
+      mouth: pixel(110, 84),
+      leftEye: pixel(100, 68),
+      rightEye: pixel(120, 68),
+      head: pixel(76, 70),
+      hair: pixel(92, 20),
+      neck: pixel(110, 125),
+      leftArm: pixel(60, 160),
+      rightArm: pixel(170, 160),
+    };
+  });
+
+  expect(sampled.mouth).not.toEqual([240, 100, 85]);
+  expect(sampled.leftEye).not.toEqual([43, 138, 198]);
+  expect(sampled.rightEye).not.toEqual([65, 150, 100]);
+  expect(sampled.head).toEqual([45, 30, 60]);
+  expect(sampled.hair).toEqual([247, 181, 54]);
+  expect(sampled.neck).toEqual([45, 30, 60]);
+  expect(sampled.leftArm).toEqual([45, 30, 60]);
+  expect(sampled.rightArm).toEqual([45, 30, 60]);
+  await faceEditor.screenshot({ path: testInfo.outputPath("automatic-fused-face-map.png") });
+});
+
 test("places automatic asymmetric arm joints on the source strokes", async ({ page }, testInfo) => {
   requireDesktop(testInfo);
   const preview = await openAutomaticAsymmetricHollowJoints(page);
@@ -1657,16 +1777,16 @@ test("records the real microphone stream and drives local voice performance", as
   await expect(page.getByText("Microphone is off")).toBeVisible();
 });
 
-test("moves only mouth pixels while the main studio plays the recorded voice", async ({
+test("moves only mouth pixels on a fused face while the main studio plays voice", async ({
   page,
 }, testInfo) => {
   requireDesktop(testInfo);
   await installAudibleTestMicrophone(page);
   await page.goto("/?deterministic=1&time=0");
   await page.getByLabel(/upload a photo/i).setInputFiles({
-    name: "talk-doodle.png",
+    name: "talk-fused-face.png",
     mimeType: "image/png",
-    buffer: await browserGeneratedAsymmetricHollowPng(page),
+    buffer: await browserGeneratedFusedFacePng(page),
   });
   await completeCharacterConfirmation(page);
   await page.getByRole("button", { name: "Pause animation" }).click();

@@ -64,6 +64,13 @@ interface PixelPoint {
   readonly y: number;
 }
 
+interface PixelBounds {
+  readonly minimumX: number;
+  readonly maximumX: number;
+  readonly minimumY: number;
+  readonly maximumY: number;
+}
+
 interface LowerLimbTrace {
   readonly knee: PixelPoint;
   readonly foot: PixelPoint;
@@ -159,7 +166,7 @@ export async function createAutomaticRig(
       visibility: JOINT_NAMES.map(() => "visible" as const),
       enabledFlags: JOINT_NAMES.map(() => true),
     },
-    faceControlRegions: findExistingFaceRegions(mesh, artwork, analysis),
+    faceControlRegions: findExistingFaceRegions(mesh, artwork, analysis, jointPoints),
     models: {
       detectorVersion: "doodle-life-local-bounds-v1",
       segmentationVersion: `doodle-life-local-${analysis.mode}-v1`,
@@ -1129,14 +1136,21 @@ function findExistingFaceRegions(
   mesh: MeshContract,
   artwork: CanonicalArtwork,
   analysis: LocalArtworkAnalysis,
+  jointPoints: readonly NormalizedPoint[],
 ): readonly FaceControlRegion[] {
   const bounds = analysis.bounds;
   if (bounds === null) {
     return [];
   }
 
-  const headPixels = collectVisiblePixels(artwork, analysis, bounds, 0.08, 0.92, 0, 0.34);
-  const headArea = Math.max(1, Math.ceil(bounds.width * 0.84) * Math.ceil(bounds.height * 0.34));
+  const headCenterX = bounds.x + (jointPoints[2]?.x ?? 0.5) * (bounds.width - 1);
+  const headBottom = findHeadBottom(analysis.visualMask, artwork.width, bounds, headCenterX);
+  const headMaximumY = normalizedY(headBottom, bounds);
+  const headPixels = collectVisiblePixels(artwork, analysis, bounds, 0.08, 0.92, 0, headMaximumY);
+  const headArea = Math.max(
+    1,
+    Math.ceil(bounds.width * 0.84) * Math.ceil((headBottom - bounds.y + 1) * 0.84),
+  );
   const sparseLineArtwork = headPixels.length / headArea < 0.65;
   const headBounds = headPixels.reduce(
     (current, pixelIndex) => {
@@ -1200,11 +1214,20 @@ function findExistingFaceRegions(
       faceBounds.x + ((target.minimumX + target.maximumX) / 2) * (faceBounds.width - 1);
     const expectedY =
       faceBounds.y + ((target.minimumY + target.maximumY) / 2) * (faceBounds.height - 1);
+    const paddingX = Math.max(1, faceBounds.width * 0.03);
+    const paddingY = Math.max(1, faceBounds.height * 0.03);
+    const targetBounds = {
+      minimumX: faceBounds.x + target.minimumX * (faceBounds.width - 1) - paddingX,
+      maximumX: faceBounds.x + target.maximumX * (faceBounds.width - 1) + paddingX,
+      minimumY: faceBounds.y + target.minimumY * (faceBounds.height - 1) - paddingY,
+      maximumY: faceBounds.y + target.maximumY * (faceBounds.height - 1) + paddingY,
+    };
     const featurePixels = nearestConnectedPixels(
       featureCandidates.filter((pixelIndex) => !claimedFeaturePixels.has(pixelIndex)),
       artwork.width,
       expectedX,
       expectedY,
+      targetBounds,
     );
     if (featurePixels.length === 0) {
       return [];
@@ -1239,6 +1262,7 @@ function nearestConnectedPixels(
   sourceWidth: number,
   expectedX: number,
   expectedY: number,
+  targetBounds: PixelBounds,
 ): readonly number[] {
   if (pixelIndices.length === 0) {
     return [];
@@ -1276,9 +1300,35 @@ function nearestConnectedPixels(
     components.push(component);
   }
 
+  const containedComponents = components.filter((component) => {
+    const bounds = component.reduce<PixelBounds>(
+      (current, pixelIndex) => {
+        const x = pixelIndex % sourceWidth;
+        const y = Math.floor(pixelIndex / sourceWidth);
+        return {
+          minimumX: Math.min(current.minimumX, x),
+          maximumX: Math.max(current.maximumX, x),
+          minimumY: Math.min(current.minimumY, y),
+          maximumY: Math.max(current.maximumY, y),
+        };
+      },
+      {
+        minimumX: Number.POSITIVE_INFINITY,
+        maximumX: Number.NEGATIVE_INFINITY,
+        minimumY: Number.POSITIVE_INFINITY,
+        maximumY: Number.NEGATIVE_INFINITY,
+      },
+    );
+    return (
+      bounds.minimumX >= targetBounds.minimumX &&
+      bounds.maximumX <= targetBounds.maximumX &&
+      bounds.minimumY >= targetBounds.minimumY &&
+      bounds.maximumY <= targetBounds.maximumY
+    );
+  });
   const normalization = Math.max(1, Math.sqrt(pixelIndices.length));
   return (
-    components.sort((left, right) => {
+    containedComponents.sort((left, right) => {
       const score = (component: readonly number[]): number => {
         const centerX =
           component.reduce((sum, pixelIndex) => sum + (pixelIndex % sourceWidth), 0) /
@@ -1294,6 +1344,49 @@ function nearestConnectedPixels(
       return score(left) - score(right) || (left[0] ?? 0) - (right[0] ?? 0);
     })[0] ?? []
   );
+}
+
+function findHeadBottom(
+  mask: Uint8ClampedArray,
+  sourceWidth: number,
+  bounds: NonNullable<LocalArtworkAnalysis["bounds"]>,
+  headCenterX: number,
+): number {
+  const maximumY = Math.round(bounds.y + 0.34 * (bounds.height - 1));
+  const searchRadius = Math.max(4, (bounds.width - 1) * 0.3);
+  const minimumX = Math.max(bounds.x, Math.floor(headCenterX - searchRadius));
+  const maximumX = Math.min(bounds.x + bounds.width - 1, Math.ceil(headCenterX + searchRadius));
+  const requiredHeadHeight = Math.max(8, Math.round(bounds.height * 0.08));
+  let widestHeadSpan = 0;
+  let establishedAt: number | null = null;
+  let narrowStart: number | null = null;
+
+  for (let y = bounds.y; y <= maximumY; y += 1) {
+    const runs = foregroundRuns(mask, sourceWidth, y, minimumX, maximumX);
+    const first = runs[0];
+    const last = runs.at(-1);
+    if (first === undefined || last === undefined) {
+      narrowStart = null;
+      continue;
+    }
+    const spanWidth = last.right - first.left + 1;
+    if (spanWidth >= Math.max(6, bounds.width * 0.1)) {
+      widestHeadSpan = Math.max(widestHeadSpan, spanWidth);
+      establishedAt ??= y;
+    }
+    const canContract =
+      establishedAt !== null && y - establishedAt >= requiredHeadHeight && widestHeadSpan > 0;
+    const isNarrow = canContract && spanWidth <= Math.max(5, widestHeadSpan * 0.42);
+    if (!isNarrow) {
+      narrowStart = null;
+      continue;
+    }
+    narrowStart ??= y;
+    if (y - narrowStart >= 2) {
+      return Math.max(bounds.y, narrowStart - 1);
+    }
+  }
+  return maximumY;
 }
 
 function collectVisiblePixels(

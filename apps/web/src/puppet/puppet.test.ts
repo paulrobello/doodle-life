@@ -127,6 +127,37 @@ describe("automatic puppet rig", () => {
     expect(mouthPixels).toEqual(sourcePixelsWithColor([240, 100, 85]));
   });
 
+  it("does not classify a connected head, neck, and arm stroke as the mouth", async () => {
+    const artwork = await createFusedFaceArtwork(220, 520);
+    const rig = await createAutomaticRig(artwork, analyzeArtworkLocally(artwork));
+    const regions = new Map(rig.faceControlRegions?.map((region) => [region.name, region]));
+
+    const sourcePixelsWithColor = (color: readonly [number, number, number]): Set<number> => {
+      const matches = new Set<number>();
+      for (let pixelIndex = 0; pixelIndex < artwork.width * artwork.height; pixelIndex += 1) {
+        const dataIndex = pixelIndex * 4;
+        if (
+          artwork.data[dataIndex] === color[0] &&
+          artwork.data[dataIndex + 1] === color[1] &&
+          artwork.data[dataIndex + 2] === color[2]
+        ) {
+          matches.add(pixelIndex);
+        }
+      }
+      return matches;
+    };
+
+    expect(new Set(regions.get("left-eye")?.sourcePixelIndices ?? [])).toEqual(
+      sourcePixelsWithColor([43, 138, 198]),
+    );
+    expect(new Set(regions.get("right-eye")?.sourcePixelIndices ?? [])).toEqual(
+      sourcePixelsWithColor([65, 150, 100]),
+    );
+    expect(new Set(regions.get("mouth")?.sourcePixelIndices ?? [])).toEqual(
+      sourcePixelsWithColor([240, 100, 85]),
+    );
+  });
+
   it("places proximal joints on a thin stick figure's actual torso junctions", async () => {
     const artwork = await createStickFigureArtwork(96, 144);
     const analysis = analyzeArtworkLocally(artwork);
@@ -577,6 +608,28 @@ async function createFilledHollowFaceArtwork(
   drawThickSegment(data, width, height, 60, 100, 90, 125, 3, ink);
   drawThickSegment(data, width, height, 60, 150, 42, 210, 3, ink);
   drawThickSegment(data, width, height, 60, 150, 78, 210, 3, ink);
+  return createCanonicalArtwork({ width, height, data });
+}
+
+async function createFusedFaceArtwork(width: number, height: number): Promise<CanonicalArtwork> {
+  const data = new Uint8ClampedArray(width * height * 4);
+  const ink = [45, 30, 60, 255] as const;
+  const hair = [247, 181, 54, 255] as const;
+  drawRing(data, width, height, 110, 70, 34, 4, ink);
+  drawThickSegment(data, width, height, 110, 104, 110, 160, 4, ink);
+  drawThickSegment(data, width, height, 110, 160, 35, 160, 4, ink);
+  drawThickSegment(data, width, height, 110, 160, 185, 160, 4, ink);
+  drawThickSegment(data, width, height, 110, 160, 110, 350, 4, ink);
+  drawThickSegment(data, width, height, 110, 350, 72, 510, 4, ink);
+  drawThickSegment(data, width, height, 110, 350, 148, 510, 4, ink);
+  drawThickSegment(data, width, height, 82, 47, 92, 20, 4, hair);
+  drawThickSegment(data, width, height, 92, 20, 102, 46, 4, hair);
+  drawThickSegment(data, width, height, 102, 46, 113, 22, 4, hair);
+  drawThickSegment(data, width, height, 113, 22, 124, 48, 4, hair);
+  drawThickSegment(data, width, height, 124, 48, 136, 27, 4, hair);
+  paintCircle(data, width, height, 100, 68, 3, [43, 138, 198, 255]);
+  paintCircle(data, width, height, 120, 68, 3, [65, 150, 100, 255]);
+  drawThickSegment(data, width, height, 98, 84, 122, 84, 4, [240, 100, 85, 255]);
   return createCanonicalArtwork({ width, height, data });
 }
 

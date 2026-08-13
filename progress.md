@@ -90,3 +90,12 @@ Original prompt: it got worse, how is this passing your tests? another reference
 - Added source-coordinate assertions for both shoulder and hip splits, midpoint checks for torso and pelvis centers, and a browser fixture that requires every key joint to remain within 10 px of the corrected reference.
 - The exact fixture passes in headed Chrome with `automatic-analysis` provenance and zero manual corrections; the rendered Joints overlay was inspected directly.
 - `make checkall` passes with exit code 0: format, lint, type-check, 126 unit tests, production build, and 56 browser paths with 52 intentional device/screenshot skips. The gate used isolated port 4222 because the supervised main dev server owns canonical port 4221.
+
+## Fused-stroke mouth locality
+
+- Reproduced the reported false positive with a tall character whose head outline continues through the neck and both arms. The prior nearest-component score assigned an eye component to the mouth after the connected body stroke displaced the head-local targets.
+- Automatic face detection now finds the head-to-neck contraction before building feature coordinates, and accepts only complete connected components contained inside the corresponding eye or mouth band. An oversized head, neck, or arm component is rejected instead of becoming a face control.
+- Unit coverage requires every blue eye, green eye, and coral mouth pixel to be classified exactly while selecting zero dark outline, neck, arm, or gold hair pixels.
+- Headed Chrome verifies the visible Face map with Mouth selected and samples the mouth, both eyes, hair, head, neck, and both arms. A separate recorded-voice path verifies Talk changes the mouth while all non-mouth feature coordinate sets remain identical.
+- The focused automatic-rig suite passes 21/21 tests; the full unit suite passes 127/127. Seven existing and new Face, Blink, and Talk paths pass in headed desktop Chrome. The required web-game client produced a clean headed renderer frame with no console-error artifact.
+- `make checkall` passes: format, lint, type-check, 127 unit tests, production build, and 111 browser paths with 54 intentional device skips. The gate used isolated port 4222 because the supervised main dev server owns canonical port 4221.
