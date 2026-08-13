@@ -623,6 +623,12 @@
   pointer-events: none;
 }
 
+.dl-skeleton-overlay [data-joint-source="fallback"] .dl-joint-marker {
+  fill: var(--dl-paper);
+  stroke: var(--dl-coral);
+  stroke-dasharray: 3 2;
+}
+
 .dl-skeleton-overlay .dl-joint-hit-target:active {
   cursor: grabbing;
 }
@@ -642,6 +648,61 @@
   text-align: center;
   background: var(--dl-artwork-overlay);
   border: 2px dashed color-mix(in srgb, var(--dl-artwork-ink) 35%, transparent);
+}
+
+.dl-joint-map-summary {
+  display: grid;
+  gap: 7px;
+  padding: 12px 14px;
+  color: var(--dl-pencil);
+  font-size: 13px;
+  background: var(--dl-paper-soft);
+  border: 2px dashed var(--dl-line-medium);
+  border-radius: 11px;
+}
+
+.dl-joint-map-summary span {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.dl-joint-map-summary strong {
+  color: var(--dl-ink);
+  font-size: 17px;
+}
+
+.dl-joint-fallback-list {
+  display: grid;
+  gap: 6px;
+  max-height: 170px;
+  padding: 0;
+  margin: 10px 0 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.dl-joint-fallback-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  font-size: 12px;
+  background: color-mix(in srgb, var(--dl-coral) 9%, var(--dl-paper));
+  border-left: 4px solid var(--dl-coral);
+  border-radius: 7px 10px 8px 6px;
+}
+
+.dl-joint-fallback-list span {
+  text-transform: capitalize;
+}
+
+.dl-joint-fallback-list strong {
+  color: var(--dl-coral);
+  font-size: 11px;
+  text-align: right;
 }
 
 .dl-layering-editor {

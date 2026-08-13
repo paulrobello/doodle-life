@@ -1,4 +1,4 @@
-import type { FaceControlRegion } from "@doodle-life/rig-format";
+import type { FaceControlRegion, JointVisibility } from "@doodle-life/rig-format";
 import { type KeyboardEvent, type PointerEvent, useEffect, useId, useRef, useState } from "react";
 
 import { type CanonicalArtwork, writePixelsToCanvas } from "../artwork";
@@ -39,6 +39,8 @@ export interface CorrectionJoint {
   readonly label: string;
   readonly parentId: string | null;
   readonly automaticPosition: NormalizedPoint;
+  readonly confidence: number;
+  readonly visibility: JointVisibility;
 }
 
 export interface CorrectionState {
@@ -546,7 +548,10 @@ function SkeletonEditor({
             const touchRadius = Math.max(8, Math.min(artwork.width, artwork.height) * 0.024);
             const markerRadius = Math.max(2.5, Math.min(artwork.width, artwork.height) * 0.01);
             return (
-              <g key={joint.id}>
+              <g
+                key={joint.id}
+                data-joint-source={joint.visibility === "inferred" ? "fallback" : "found"}
+              >
                 {/* biome-ignore lint/a11y/useSemanticElements: The draggable joint must stay in SVG coordinates. */}
                 <circle
                   className="dl-joint-hit-target"
@@ -891,6 +896,8 @@ export function CorrectionPanel({
     Object.keys(value.jointOverrides).length +
     Object.keys(value.faceRegions).length +
     Object.values(value.armLayering).filter((mode) => mode !== "automatic").length;
+  const fallbackJoints = automaticJoints.filter((joint) => joint.visibility === "inferred");
+  const foundJointCount = automaticJoints.length - fallbackJoints.length;
 
   return (
     <section className={panelClassName} aria-labelledby={`${baseId}-title`}>
@@ -989,6 +996,33 @@ export function CorrectionPanel({
               <p>
                 Drag a joint to the matching shoulder, elbow, hip, or knee. Arrow keys work too.
               </p>
+              <div
+                className="dl-joint-map-summary"
+                role="status"
+                aria-label="Automatic joint confidence"
+              >
+                <span>
+                  <strong>{foundJointCount}</strong> of {automaticJoints.length} found
+                </span>
+                <span>
+                  <strong>{fallbackJoints.length}</strong> template{" "}
+                  {fallbackJoints.length === 1 ? "fallback" : "fallbacks"}
+                </span>
+              </div>
+              {fallbackJoints.length > 0 ? (
+                <ul className="dl-joint-fallback-list" aria-label="Template fallback joints">
+                  {fallbackJoints.map((joint) => (
+                    <li key={joint.id}>
+                      <span>{joint.label}</span>
+                      <strong>
+                        {value.jointOverrides[joint.id] === undefined
+                          ? "Template fallback"
+                          : "Fallback corrected"}
+                      </strong>
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
             </div>
             <SkeletonEditor
               artwork={artwork}

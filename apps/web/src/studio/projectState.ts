@@ -131,6 +131,8 @@ export function correctionJointsFromRig(
         x: (rig.skeleton.restPositions[index * 2] ?? 0) / artwork.width,
         y: (rig.skeleton.restPositions[index * 2 + 1] ?? 0) / artwork.height,
       },
+      confidence: rig.skeleton.confidence[index] ?? 0,
+      visibility: rig.skeleton.visibility[index] ?? "inferred",
     };
   });
 }

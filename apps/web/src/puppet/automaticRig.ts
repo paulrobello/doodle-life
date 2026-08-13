@@ -83,6 +83,12 @@ interface UpperLimbTrace {
   readonly hand: PixelPoint;
 }
 
+interface JointInference {
+  readonly confidence: readonly number[];
+  readonly measured: readonly boolean[];
+  readonly points: readonly NormalizedPoint[];
+}
+
 const JOINT_POINTS: readonly NormalizedPoint[] = [
   { x: 0.5, y: 0.7 },
   { x: 0.5, y: 0.39 },
@@ -100,6 +106,10 @@ const JOINT_POINTS: readonly NormalizedPoint[] = [
   { x: 0.58, y: 0.89 },
   { x: 0.62, y: 0.98 },
 ];
+
+const TEMPLATE_FALLBACK_CONFIDENCE = [
+  0.28, 0.3, 0.26, 0.24, 0.16, 0.12, 0.24, 0.16, 0.12, 0.24, 0.16, 0.12, 0.24, 0.16, 0.12,
+] as const;
 
 /**
  * Builds an immediate geometry-only rig from local mask analysis. Artifact
@@ -123,14 +133,12 @@ export async function createAutomaticRig(
     hashMask(artwork.width, artwork.height, analysis.visualMask),
     hashMask(artwork.width, artwork.height, analysis.supportMask),
   ]);
-  const jointPoints = inferJointPoints(analysis, artwork.width);
-  const jointRestPositions = jointPoints.flatMap((point) => [
+  const jointInference = inferJointPoints(analysis, artwork.width);
+  const jointRestPositions = jointInference.points.flatMap((point) => [
     bounds.x + point.x * (bounds.width - 1),
     bounds.y + point.y * (bounds.height - 1),
   ]);
   const mesh = createGridMesh(artwork.width, artwork.height, bounds, jointRestPositions);
-  const confidence = analysis.mode === "source-alpha" ? 0.72 : 0.58;
-
   const candidate = {
     rigFormatVersion: RIG_FORMAT_VERSION,
     sourceHash,
@@ -164,30 +172,43 @@ export async function createAutomaticRig(
       jointNames: JOINT_NAMES,
       parentIndices: PARENT_INDICES,
       restPositions: jointRestPositions,
-      confidence: JOINT_NAMES.map(() => confidence),
-      visibility: JOINT_NAMES.map(() => "visible" as const),
+      confidence: jointInference.confidence,
+      visibility: jointInference.measured.map((measured) =>
+        measured ? ("visible" as const) : ("inferred" as const),
+      ),
       enabledFlags: JOINT_NAMES.map(() => true),
     },
-    faceControlRegions: findExistingFaceRegions(mesh, artwork, analysis, jointPoints),
+    faceControlRegions: findExistingFaceRegions(mesh, artwork, analysis, jointInference.points),
     models: {
       detectorVersion: "doodle-life-local-bounds-v1",
       segmentationVersion: `doodle-life-local-${analysis.mode}-v1`,
-      poseVersion: "doodle-life-mask-profile-heuristic-v6",
+      poseVersion: "doodle-life-mask-profile-heuristic-v7",
     },
   } satisfies RigArtifact;
 
   return deepFreezeContract(parseRigArtifact(candidate));
 }
 
-function inferJointPoints(
-  analysis: LocalArtworkAnalysis,
-  sourceWidth: number,
-): readonly NormalizedPoint[] {
+function inferJointPoints(analysis: LocalArtworkAnalysis, sourceWidth: number): JointInference {
   const bounds = analysis.bounds;
+  const evidenceScale = analysis.mode === "source-alpha" ? 1 : 0.82;
+  const confidence = TEMPLATE_FALLBACK_CONFIDENCE.map((value) =>
+    roundConfidence(value * evidenceScale),
+  );
+  const measured = JOINT_NAMES.map(() => false);
   if (bounds === null) {
-    return JOINT_POINTS;
+    return { confidence, measured, points: JOINT_POINTS };
   }
   const points = JOINT_POINTS.map((point) => ({ ...point }));
+  const recordMeasurement = (
+    index: number,
+    point: NormalizedPoint,
+    measuredConfidence: number,
+  ): void => {
+    points[index] = point;
+    measured[index] = true;
+    confidence[index] = roundConfidence(measuredConfidence * evidenceScale);
+  };
   let torsoCenterX = bounds.x + (bounds.width - 1) / 2;
   const hipSpan = findTorsoSpan(analysis.visualMask, sourceWidth, bounds, 0.66, 0.74, true);
   const hasSeparatedHips =
@@ -204,8 +225,8 @@ function inferJointPoints(
     const refineBodySplits =
       shoulderSpan.right - shoulderSpan.left >= Math.max(8, bounds.width * 0.04);
     torsoCenterX = (shoulderSpan.left + shoulderSpan.right) / 2;
-    points[3] = { ...points[3], x: normalizedX(shoulderSpan.left, bounds) };
-    points[6] = { ...points[6], x: normalizedX(shoulderSpan.right, bounds) };
+    recordMeasurement(3, { ...points[3], x: normalizedX(shoulderSpan.left, bounds) }, 0.62);
+    recordMeasurement(6, { ...points[6], x: normalizedX(shoulderSpan.right, bounds) }, 0.62);
     const leftArm = findUpperLimbAttachment(
       analysis.visualMask,
       sourceWidth,
@@ -215,9 +236,9 @@ function inferJointPoints(
       refineBodySplits,
     );
     if (leftArm !== null) {
-      points[3] = normalizedPoint(leftArm.shoulder, bounds);
-      points[4] = normalizedPoint(leftArm.elbow, bounds);
-      points[5] = normalizedPoint(leftArm.hand, bounds);
+      recordMeasurement(3, normalizedPoint(leftArm.shoulder, bounds), 0.88);
+      recordMeasurement(4, normalizedPoint(leftArm.elbow, bounds), 0.8);
+      recordMeasurement(5, normalizedPoint(leftArm.hand, bounds), 0.76);
     }
     const rightArm = findUpperLimbAttachment(
       analysis.visualMask,
@@ -228,9 +249,9 @@ function inferJointPoints(
       refineBodySplits,
     );
     if (rightArm !== null) {
-      points[6] = normalizedPoint(rightArm.shoulder, bounds);
-      points[7] = normalizedPoint(rightArm.elbow, bounds);
-      points[8] = normalizedPoint(rightArm.hand, bounds);
+      recordMeasurement(6, normalizedPoint(rightArm.shoulder, bounds), 0.88);
+      recordMeasurement(7, normalizedPoint(rightArm.elbow, bounds), 0.8);
+      recordMeasurement(8, normalizedPoint(rightArm.hand, bounds), 0.76);
     }
     const detectedShoulders = [leftArm?.shoulder, rightArm?.shoulder].filter(
       (shoulder): shoulder is PixelPoint => shoulder !== undefined,
@@ -252,7 +273,7 @@ function inferJointPoints(
     const torsoY =
       findTorsoJointY(analysis.visualMask, sourceWidth, bounds, torsoCenterX, shoulderCenterY) ??
       shoulderCenterY - (bounds.height - 1) * 0.04;
-    points[1] = normalizedPoint({ x: torsoCenterX, y: torsoY }, bounds);
+    recordMeasurement(1, normalizedPoint({ x: torsoCenterX, y: torsoY }, bounds), 0.82);
   }
   if (hipSpan !== null) {
     const refineBodySplits = hipSpan.right - hipSpan.left >= Math.max(8, bounds.width * 0.04);
@@ -280,14 +301,32 @@ function inferJointPoints(
         "right",
         refineBodySplits,
       ) ?? hipSpan.right;
-    points[9] = { ...points[9], x: normalizedX(leftHipX, bounds) };
-    points[12] = { ...points[12], x: normalizedX(rightHipX, bounds) };
-    points[9] = { ...points[9], y: normalizedY(hipY, bounds) };
-    points[12] = { ...points[12], y: normalizedY(hipY, bounds) };
-    points[0] = {
-      ...points[0],
-      x: normalizedX((leftHipX + rightHipX) / 2, bounds),
-    };
+    recordMeasurement(
+      9,
+      {
+        ...points[9],
+        x: normalizedX(leftHipX, bounds),
+        y: normalizedY(hipY, bounds),
+      },
+      0.84,
+    );
+    recordMeasurement(
+      12,
+      {
+        ...points[12],
+        x: normalizedX(rightHipX, bounds),
+        y: normalizedY(hipY, bounds),
+      },
+      0.84,
+    );
+    recordMeasurement(
+      0,
+      {
+        ...points[0],
+        x: normalizedX((leftHipX + rightHipX) / 2, bounds),
+      },
+      0.74,
+    );
 
     const leftLeg = traceLowerLimb(
       analysis.visualMask,
@@ -299,8 +338,8 @@ function inferJointPoints(
       "left",
     );
     if (leftLeg !== null) {
-      points[10] = normalizedPoint(leftLeg.knee, bounds);
-      points[11] = normalizedPoint(leftLeg.foot, bounds);
+      recordMeasurement(10, normalizedPoint(leftLeg.knee, bounds), 0.8);
+      recordMeasurement(11, normalizedPoint(leftLeg.foot, bounds), 0.76);
     }
     const rightLeg = traceLowerLimb(
       analysis.visualMask,
@@ -312,16 +351,21 @@ function inferJointPoints(
       "right",
     );
     if (rightLeg !== null) {
-      points[13] = normalizedPoint(rightLeg.knee, bounds);
-      points[14] = normalizedPoint(rightLeg.foot, bounds);
+      recordMeasurement(13, normalizedPoint(rightLeg.knee, bounds), 0.8);
+      recordMeasurement(14, normalizedPoint(rightLeg.foot, bounds), 0.76);
     }
   }
   const headCenterX = findHeadCenter(analysis.visualMask, sourceWidth, bounds, torsoCenterX);
-  points[2] = {
-    ...points[2],
-    x: normalizedX(headCenterX ?? torsoCenterX, bounds),
-  };
-  return points;
+  if (headCenterX !== null) {
+    recordMeasurement(2, { ...points[2], x: normalizedX(headCenterX, bounds) }, 0.72);
+  } else {
+    points[2] = { ...points[2], x: normalizedX(torsoCenterX, bounds) };
+  }
+  return { confidence, measured, points };
+}
+
+function roundConfidence(value: number): number {
+  return Math.round(value * 100) / 100;
 }
 
 function findLowerLimbAttachmentX(

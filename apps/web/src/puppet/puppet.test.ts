@@ -217,6 +217,32 @@ describe("automatic puppet rig", () => {
     expect(Math.abs((leftShoulder[0] + rightShoulder[0]) / 2 - torso[0])).toBeLessThan(5);
   });
 
+  it("reports template fallbacks when a hanging arm cannot be traced", async () => {
+    const artwork = await createHangingArmFigureArtwork(220, 360);
+    const rig = await createAutomaticRig(artwork, analyzeArtworkLocally(artwork));
+    const jointDetails = new Map(
+      rig.skeleton.jointNames.map((name, index) => [
+        name,
+        {
+          confidence: rig.skeleton.confidence[index],
+          visibility: rig.skeleton.visibility[index],
+        },
+      ]),
+    );
+    expect(jointDetails.get("left-elbow")).toMatchObject({ visibility: "inferred" });
+    expect(jointDetails.get("left-hand")).toMatchObject({ visibility: "inferred" });
+    expect(jointDetails.get("right-elbow")).toMatchObject({ visibility: "inferred" });
+    expect(jointDetails.get("right-hand")).toMatchObject({ visibility: "inferred" });
+    expect(jointDetails.get("head")).toMatchObject({ visibility: "visible" });
+    expect(jointDetails.get("left-elbow")?.confidence).toBeLessThan(
+      jointDetails.get("head")?.confidence ?? 0,
+    );
+    expect(jointDetails.get("left-hand")?.confidence).toBeLessThan(
+      jointDetails.get("head")?.confidence ?? 0,
+    );
+    expect(new Set(rig.skeleton.confidence).size).toBeGreaterThan(2);
+  });
+
   it("keeps shoulder and hip anchors separated on a hollow torso outline", async () => {
     const artwork = await createHollowFigureArtwork(96, 144);
     const analysis = analyzeArtworkLocally(artwork);
@@ -846,6 +872,24 @@ async function createHollowFigureArtwork(width: number, height: number): Promise
   drawThickSegment(data, width, height, left, bottom, width * 0.28, height * 0.97, 3, color);
   drawThickSegment(data, width, height, right, bottom, width * 0.72, height * 0.97, 3, color);
   drawRing(data, width, height, width * 0.5, height * 0.16, width * 0.12, 3, color);
+  return createCanonicalArtwork({ width, height, data });
+}
+
+async function createHangingArmFigureArtwork(
+  width: number,
+  height: number,
+): Promise<CanonicalArtwork> {
+  const data = new Uint8ClampedArray(width * height * 4);
+  const color = [45, 30, 60, 255] as const;
+  drawRing(data, width, height, 110, 50, 28, 3, color);
+  for (let y = 82; y <= 260; y += 1) {
+    for (let x = 80; x <= 140; x += 1) {
+      data.set(color, (y * width + x) * 4);
+    }
+  }
+  drawThickSegment(data, width, height, 52, 125, 52, 225, 3, color);
+  drawThickSegment(data, width, height, 96, 260, 90, 340, 3, color);
+  drawThickSegment(data, width, height, 124, 260, 130, 340, 3, color);
   return createCanonicalArtwork({ width, height, data });
 }
 

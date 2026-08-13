@@ -5,7 +5,7 @@ export const SOURCE_ONLY_RENDER_FORMULA = "originalTexture × visualMask" as con
 export type SourceHash = `sha256:${string}`;
 export type RasterMimeType = "image/jpeg" | "image/png" | "image/webp";
 export type ArtifactRole = "original-texture" | "support-mask" | "visual-mask";
-export type JointVisibility = "absent" | "occluded" | "visible";
+export type JointVisibility = "absent" | "inferred" | "occluded" | "visible";
 export type RigProvenanceKind =
   | "automatic-analysis"
   | "guardian-corrected"
@@ -159,7 +159,12 @@ const RASTER_MIME_TYPES: ReadonlySet<RasterMimeType> = new Set([
   "image/png",
   "image/webp",
 ]);
-const JOINT_VISIBILITIES: ReadonlySet<JointVisibility> = new Set(["absent", "occluded", "visible"]);
+const JOINT_VISIBILITIES: ReadonlySet<JointVisibility> = new Set([
+  "absent",
+  "inferred",
+  "occluded",
+  "visible",
+]);
 const RIG_PROVENANCE_KINDS: ReadonlySet<RigProvenanceKind> = new Set([
   "automatic-analysis",
   "guardian-corrected",
@@ -408,7 +413,11 @@ function validateSkeleton(value: unknown, path: string, issues: ValidationIssue[
   if (Array.isArray(value.visibility)) {
     value.visibility.forEach((visibility: unknown, index: number) => {
       if (!JOINT_VISIBILITIES.has(visibility as JointVisibility)) {
-        addIssue(issues, `${path}.visibility[${index}]`, "must be visible, occluded, or absent");
+        addIssue(
+          issues,
+          `${path}.visibility[${index}]`,
+          "must be visible, inferred, occluded, or absent",
+        );
       }
       if (
         visibility === "absent" &&
