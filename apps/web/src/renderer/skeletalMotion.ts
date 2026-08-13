@@ -1,6 +1,12 @@
-import { parseRigArtifact, type RigArtifact } from "@doodle-life/rig-format";
+import {
+  type JointMotionClip,
+  parseRigArtifact,
+  type RigArtifact,
+  sampleJointMotionClip,
+} from "@doodle-life/rig-format";
 
 const MAX_SKIN_INFLUENCES = 4;
+export const FOOT_CONTACT_TRANSITION_MS = 80;
 
 const BODY_GROUP_JOINTS: Readonly<Record<string, readonly string[]>> = {
   head: ["head", "torso"],
@@ -21,6 +27,28 @@ export interface SkeletalRuntime {
   readonly skinInfluenceCounts: Uint8Array;
   readonly skinJointIndices: Uint16Array;
   readonly skinWeights: Float32Array;
+  readonly jointIndexByName: ReadonlyMap<string, number>;
+}
+
+export interface TwoBoneIkChain {
+  readonly rootJointIndex: number;
+  readonly middleJointIndex: number;
+  readonly endJointIndex: number;
+}
+
+export interface FootLockWorkspace {
+  readonly trackToRigJointIndices: Int16Array;
+  readonly sampledTrackRotations: Float32Array;
+  readonly sampledLocalRotations: Float32Array;
+  readonly sampledNormalizedRootTranslation: Float32Array;
+  readonly sampledRootTranslation: Float32Array;
+  readonly worldJointPositions: Float32Array;
+  readonly worldJointRotations: Float32Array;
+}
+
+export interface FootLockSample {
+  readonly activeFootJoints: readonly string[];
+  readonly maximumErrorPixels: number;
 }
 
 interface WeightedJoint {
@@ -102,6 +130,7 @@ export function createSkeletalRuntime(rig: RigArtifact): SkeletalRuntime {
     skinInfluenceCounts,
     skinJointIndices,
     skinWeights,
+    jointIndexByName: jointIndexes,
   };
 }
 
@@ -140,6 +169,231 @@ export function evaluateForwardKinematics(
       (worldPositions[parentIndex * 2 + 1] ?? 0) + restOffsetX * sine + restOffsetY * cosine;
     worldRotations[jointIndex] = parentRotation + (localRotations[jointIndex] ?? 0);
   }
+}
+
+export function accumulateJointRootMotion(
+  clip: JointMotionClip,
+  elapsedMs: number,
+  sampledRootTranslation: ArrayLike<number>,
+  output: Float32Array,
+): number {
+  if (!Number.isFinite(elapsedMs)) {
+    throw new TypeError("Root motion elapsed time must be finite.");
+  }
+  assertRuntimeBuffer(output, 2, "rootTranslation");
+  const completedLoopCount = clip.loop ? Math.floor(Math.max(0, elapsedMs) / clip.durationMs) : 0;
+  const first = clip.frames[0]?.rootTranslation ?? [0, 0];
+  const last = clip.frames.at(-1)?.rootTranslation ?? first;
+  output[0] = (sampledRootTranslation[0] ?? 0) + (last[0] - first[0]) * completedLoopCount;
+  output[1] = (sampledRootTranslation[1] ?? 0) + (last[1] - first[1]) * completedLoopCount;
+  return completedLoopCount;
+}
+
+export function createFootLockWorkspace(
+  runtime: SkeletalRuntime,
+  clip: JointMotionClip,
+): FootLockWorkspace {
+  const trackToRigJointIndices = new Int16Array(clip.jointNames.length);
+  trackToRigJointIndices.fill(-1);
+  clip.jointNames.forEach((name, trackIndex) => {
+    trackToRigJointIndices[trackIndex] = runtime.jointIndexByName.get(name) ?? -1;
+  });
+  return {
+    trackToRigJointIndices,
+    sampledTrackRotations: new Float32Array(clip.jointNames.length),
+    sampledLocalRotations: new Float32Array(runtime.jointCount),
+    sampledNormalizedRootTranslation: new Float32Array(2),
+    sampledRootTranslation: new Float32Array(2),
+    worldJointPositions: new Float32Array(runtime.jointCount * 2),
+    worldJointRotations: new Float32Array(runtime.jointCount),
+  };
+}
+
+export function applyAuthoredFootContacts(
+  runtime: SkeletalRuntime,
+  clip: JointMotionClip,
+  elapsedMs: number,
+  sourceTimeMs: number,
+  localRotations: Float32Array,
+  rootTranslation: Float32Array,
+  worldPositions: Float32Array,
+  worldRotations: Float32Array,
+  rootScaleX: number,
+  rootScaleY: number,
+  workspace: FootLockWorkspace,
+): FootLockSample {
+  const activeContacts = clip.footContacts.filter(
+    (contact) => contact.startMs <= sourceTimeMs && sourceTimeMs < contact.endMs,
+  );
+  const activeFootJoints: string[] = [];
+  let maximumErrorPixels = 0;
+  for (const contact of activeContacts) {
+    const chain = footChain(runtime, contact.jointName);
+    if (chain === null) {
+      continue;
+    }
+    activeFootJoints.push(contact.jointName);
+    const occurrenceStartMs =
+      (clip.loop ? Math.floor(Math.max(0, elapsedMs) / clip.durationMs) * clip.durationMs : 0) +
+      contact.startMs;
+    sampleJointMotionClip(
+      clip,
+      occurrenceStartMs,
+      workspace.sampledTrackRotations,
+      workspace.sampledNormalizedRootTranslation,
+    );
+    accumulateJointRootMotion(
+      clip,
+      occurrenceStartMs,
+      workspace.sampledNormalizedRootTranslation,
+      workspace.sampledNormalizedRootTranslation,
+    );
+    workspace.sampledLocalRotations.fill(0);
+    for (
+      let trackIndex = 0;
+      trackIndex < workspace.trackToRigJointIndices.length;
+      trackIndex += 1
+    ) {
+      const rigJointIndex = workspace.trackToRigJointIndices[trackIndex] ?? -1;
+      if (rigJointIndex >= 0) {
+        workspace.sampledLocalRotations[rigJointIndex] =
+          workspace.sampledTrackRotations[trackIndex] ?? 0;
+      }
+    }
+    workspace.sampledRootTranslation[0] =
+      (workspace.sampledNormalizedRootTranslation[0] ?? 0) * rootScaleX;
+    workspace.sampledRootTranslation[1] =
+      (workspace.sampledNormalizedRootTranslation[1] ?? 0) * rootScaleY;
+    evaluateForwardKinematics(
+      runtime,
+      workspace.sampledLocalRotations,
+      workspace.sampledRootTranslation,
+      workspace.worldJointPositions,
+      workspace.worldJointRotations,
+    );
+    const targetX = workspace.worldJointPositions[chain.endJointIndex * 2] ?? 0;
+    const targetY = workspace.worldJointPositions[chain.endJointIndex * 2 + 1] ?? 0;
+    solveTwoBoneIk(
+      runtime,
+      localRotations,
+      worldPositions,
+      worldRotations,
+      chain,
+      targetX,
+      targetY,
+      footContactStrength(contact.startMs, contact.endMs, sourceTimeMs),
+    );
+    evaluateForwardKinematics(
+      runtime,
+      localRotations,
+      rootTranslation,
+      worldPositions,
+      worldRotations,
+    );
+    maximumErrorPixels = Math.max(
+      maximumErrorPixels,
+      Math.hypot(
+        (worldPositions[chain.endJointIndex * 2] ?? 0) - targetX,
+        (worldPositions[chain.endJointIndex * 2 + 1] ?? 0) - targetY,
+      ),
+    );
+  }
+  return {
+    activeFootJoints,
+    maximumErrorPixels,
+  };
+}
+
+export function solveTwoBoneIk(
+  runtime: SkeletalRuntime,
+  localRotations: Float32Array,
+  worldPositions: Float32Array,
+  worldRotations: Float32Array,
+  chain: TwoBoneIkChain,
+  targetX: number,
+  targetY: number,
+  strength = 1,
+): void {
+  assertRuntimeBuffer(localRotations, runtime.jointCount, "localRotations");
+  assertRuntimeBuffer(worldPositions, runtime.jointCount * 2, "worldPositions");
+  assertRuntimeBuffer(worldRotations, runtime.jointCount, "worldRotations");
+  if (!Number.isFinite(targetX) || !Number.isFinite(targetY)) {
+    throw new TypeError("Two-bone IK target coordinates must be finite.");
+  }
+  const { rootJointIndex, middleJointIndex, endJointIndex } = chain;
+  if (
+    runtime.parentIndices[middleJointIndex] !== rootJointIndex ||
+    runtime.parentIndices[endJointIndex] !== middleJointIndex
+  ) {
+    throw new RangeError("Two-bone IK joints must form a direct parent-child chain.");
+  }
+  const blend = Math.max(0, Math.min(1, strength));
+  if (blend === 0) {
+    return;
+  }
+
+  const rootX = worldPositions[rootJointIndex * 2] ?? 0;
+  const rootY = worldPositions[rootJointIndex * 2 + 1] ?? 0;
+  const currentMiddleX = worldPositions[middleJointIndex * 2] ?? 0;
+  const currentMiddleY = worldPositions[middleJointIndex * 2 + 1] ?? 0;
+  const upperRestX =
+    (runtime.restJointPositions[middleJointIndex * 2] ?? 0) -
+    (runtime.restJointPositions[rootJointIndex * 2] ?? 0);
+  const upperRestY =
+    (runtime.restJointPositions[middleJointIndex * 2 + 1] ?? 0) -
+    (runtime.restJointPositions[rootJointIndex * 2 + 1] ?? 0);
+  const lowerRestX =
+    (runtime.restJointPositions[endJointIndex * 2] ?? 0) -
+    (runtime.restJointPositions[middleJointIndex * 2] ?? 0);
+  const lowerRestY =
+    (runtime.restJointPositions[endJointIndex * 2 + 1] ?? 0) -
+    (runtime.restJointPositions[middleJointIndex * 2 + 1] ?? 0);
+  const upperLength = Math.hypot(upperRestX, upperRestY);
+  const lowerLength = Math.hypot(lowerRestX, lowerRestY);
+  if (upperLength < 1e-6 || lowerLength < 1e-6) {
+    return;
+  }
+
+  const targetDeltaX = targetX - rootX;
+  const targetDeltaY = targetY - rootY;
+  const targetDistance = Math.hypot(targetDeltaX, targetDeltaY);
+  const directionX = targetDistance < 1e-6 ? 0 : targetDeltaX / targetDistance;
+  const directionY = targetDistance < 1e-6 ? 1 : targetDeltaY / targetDistance;
+  const reachableDistance = Math.max(
+    Math.abs(upperLength - lowerLength) + 1e-6,
+    Math.min(upperLength + lowerLength - 1e-6, targetDistance),
+  );
+  const projectedX = rootX + directionX * reachableDistance;
+  const projectedY = rootY + directionY * reachableDistance;
+  const along =
+    (upperLength * upperLength -
+      lowerLength * lowerLength +
+      reachableDistance * reachableDistance) /
+    (2 * reachableDistance);
+  const height = Math.sqrt(Math.max(0, upperLength * upperLength - along * along));
+  const branchCross =
+    targetDeltaX * (currentMiddleY - rootY) - targetDeltaY * (currentMiddleX - rootX);
+  const branchSign = branchCross < 0 ? -1 : 1;
+  const middleX = rootX + directionX * along - directionY * height * branchSign;
+  const middleY = rootY + directionY * along + directionX * height * branchSign;
+  const upperWorldRotation =
+    Math.atan2(middleY - rootY, middleX - rootX) - Math.atan2(upperRestY, upperRestX);
+  const lowerWorldRotation =
+    Math.atan2(projectedY - middleY, projectedX - middleX) - Math.atan2(lowerRestY, lowerRestX);
+  const parentIndex = runtime.parentIndices[rootJointIndex] ?? -1;
+  const parentWorldRotation = parentIndex < 0 ? 0 : (worldRotations[parentIndex] ?? 0);
+  const targetRootRotation = upperWorldRotation - parentWorldRotation;
+  const targetMiddleRotation = lowerWorldRotation - upperWorldRotation;
+  localRotations[rootJointIndex] = interpolateAngle(
+    localRotations[rootJointIndex] ?? 0,
+    targetRootRotation,
+    blend,
+  );
+  localRotations[middleJointIndex] = interpolateAngle(
+    localRotations[middleJointIndex] ?? 0,
+    targetMiddleRotation,
+    blend,
+  );
 }
 
 export function skinVerticesLinearBlend(
@@ -350,6 +604,38 @@ function meanPositiveDistance(influences: readonly WeightedJoint[]): number {
   return positive.length === 0
     ? 1
     : positive.reduce((sum, { distance }) => sum + distance, 0) / positive.length;
+}
+
+function interpolateAngle(from: number, to: number, progress: number): number {
+  const fullTurn = Math.PI * 2;
+  const delta = ((((to - from + Math.PI) % fullTurn) + fullTurn) % fullTurn) - Math.PI;
+  return from + delta * progress;
+}
+
+function footChain(runtime: SkeletalRuntime, footName: string): TwoBoneIkChain | null {
+  const side = footName.match(/^(left|right)-foot$/u)?.[1];
+  if (side === undefined) {
+    return null;
+  }
+  const rootJointIndex = runtime.jointIndexByName.get(`${side}-hip`);
+  const middleJointIndex = runtime.jointIndexByName.get(`${side}-knee`);
+  const endJointIndex = runtime.jointIndexByName.get(footName);
+  if (
+    rootJointIndex === undefined ||
+    middleJointIndex === undefined ||
+    endJointIndex === undefined ||
+    runtime.parentIndices[middleJointIndex] !== rootJointIndex ||
+    runtime.parentIndices[endJointIndex] !== middleJointIndex
+  ) {
+    return null;
+  }
+  return { rootJointIndex, middleJointIndex, endJointIndex };
+}
+
+function footContactStrength(startMs: number, endMs: number, sourceTimeMs: number): number {
+  const edgeDistanceMs = Math.min(sourceTimeMs - startMs, endMs - sourceTimeMs);
+  const progress = Math.max(0, Math.min(1, edgeDistanceMs / FOOT_CONTACT_TRANSITION_MS));
+  return progress * progress * (3 - 2 * progress);
 }
 
 function assertRuntimeBuffer(buffer: Float32Array, length: number, name: string): void {

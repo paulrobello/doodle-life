@@ -6,6 +6,8 @@ import { expect, type Locator, type Page, type TestInfo, test } from "@playwrigh
 interface RendererDiagnostics {
   readonly clip: string;
   readonly currentTimeMs: number;
+  readonly sourcePixelContract: string;
+  readonly supportMaskRendered: boolean;
 }
 
 interface DiagnosticDump {
@@ -45,7 +47,11 @@ async function readRendererDiagnostics(page: Page): Promise<RendererDiagnostics 
   return (JSON.parse(text ?? "null") as DiagnosticDump).renderer;
 }
 
-async function setDeterministicTime(page: Page, timeMs: number): Promise<void> {
+async function setDeterministicTime(
+  page: Page,
+  timeMs: number,
+  expectedSourceTimeMs: number,
+): Promise<void> {
   await page.evaluate((nextTimeMs) => {
     globalThis.history.replaceState(
       {},
@@ -55,7 +61,9 @@ async function setDeterministicTime(page: Page, timeMs: number): Promise<void> {
   }, timeMs);
   await page.getByRole("button", { name: "Pause animation" }).click();
   await page.getByRole("button", { name: "Play animation" }).click();
-  await expect.poll(async () => (await readRendererDiagnostics(page))?.currentTimeMs).toBe(timeMs);
+  await expect
+    .poll(async () => (await readRendererDiagnostics(page))?.currentTimeMs)
+    .toBe(expectedSourceTimeMs);
 }
 
 async function storeRenderedFrame(canvas: Locator, key: string): Promise<void> {
@@ -134,12 +142,23 @@ test("walk and run remain visually continuous across loop boundaries", async ({
       "true",
     );
     await expect.poll(async () => (await readRendererDiagnostics(page))?.clip).toBe(motion.id);
+    await expect
+      .poll(async () => readRendererDiagnostics(page))
+      .toMatchObject({
+        sourcePixelContract: "originalTexture × visualMask",
+        supportMaskRendered: false,
+      });
 
-    const sampleTimes = [motion.durationMs - 24, motion.durationMs - 8, 8, 24] as const;
+    const sampleTimes = [
+      motion.durationMs - 24,
+      motion.durationMs - 8,
+      motion.durationMs + 8,
+      motion.durationMs + 24,
+    ] as const;
     for (const timeMs of sampleTimes) {
-      await setDeterministicTime(page, timeMs);
+      await setDeterministicTime(page, timeMs, timeMs % motion.durationMs);
       await storeRenderedFrame(canvas, `${motion.id}-${timeMs}`);
-      if (timeMs === motion.durationMs - 8 || timeMs === 8) {
+      if (timeMs === motion.durationMs - 8 || timeMs === motion.durationMs + 8) {
         await canvas.screenshot({
           path: testInfo.outputPath(`${motion.id}-${timeMs}-loop-boundary.png`),
         });
@@ -154,9 +173,13 @@ test("walk and run remain visually continuous across loop boundaries", async ({
     const wrapDelta = await renderedPixelDelta(
       canvas,
       `${motion.id}-${motion.durationMs - 8}`,
-      `${motion.id}-8`,
+      `${motion.id}-${motion.durationMs + 8}`,
     );
-    const afterDelta = await renderedPixelDelta(canvas, `${motion.id}-8`, `${motion.id}-24`);
+    const afterDelta = await renderedPixelDelta(
+      canvas,
+      `${motion.id}-${motion.durationMs + 8}`,
+      `${motion.id}-${motion.durationMs + 24}`,
+    );
     const ordinaryChangedPixelEnvelope = Math.max(
       beforeDelta.changedPixels,
       afterDelta.changedPixels,

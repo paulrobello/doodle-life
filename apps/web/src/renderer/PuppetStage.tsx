@@ -55,8 +55,12 @@ import {
   uploadSampledVertexPositions,
 } from "./stageModel";
 import {
+  accumulateJointRootMotion,
+  applyAuthoredFootContacts,
+  createFootLockWorkspace,
   createSkeletalRuntime,
   evaluateForwardKinematics,
+  type FootLockWorkspace,
   skinVerticesLinearBlend,
   type SkeletalRuntime,
 } from "./skeletalMotion";
@@ -128,6 +132,7 @@ interface Runtime {
   readonly sampledVertexPositions: Float32Array;
   readonly sampledRootTranslation: Float32Array;
   sampledTrackRotations: Float32Array;
+  footLockWorkspace: FootLockWorkspace | null;
   jointTrackToRigIndices: Int16Array;
   readonly sampledLocalRotations: Float32Array;
   readonly sampledNormalizedRootTranslation: Float32Array;
@@ -401,6 +406,9 @@ export function PuppetStage(props: PuppetStageProps) {
         sampledTrackRotations: new Float32Array(
           isJointMotionClip(initialClip) ? initialClip.jointNames.length : 0,
         ),
+        footLockWorkspace: isJointMotionClip(initialClip)
+          ? createFootLockWorkspace(skeletalRuntime, initialClip)
+          : null,
         jointTrackToRigIndices: createJointTrackMapping(initialClip, props.rig),
         sampledLocalRotations: new Float32Array(skeletalRuntime.jointCount),
         sampledNormalizedRootTranslation: new Float32Array(2),
@@ -447,6 +455,9 @@ export function PuppetStage(props: PuppetStageProps) {
             runtime.sampledTrackRotations = new Float32Array(latest.clip.jointNames.length);
           }
           runtime.jointTrackToRigIndices = createJointTrackMapping(latest.clip, latest.rig);
+          runtime.footLockWorkspace = isJointMotionClip(latest.clip)
+            ? createFootLockWorkspace(runtime.skeletalRuntime, latest.clip)
+            : null;
           try {
             assertStageMotionCompatible(latest.rig, latest.clip);
             runtime.clipCompatible = true;
@@ -480,6 +491,12 @@ export function PuppetStage(props: PuppetStageProps) {
             runtime.sampledNormalizedRootTranslation,
           );
           sourceTimeMs = sample.sourceTimeMs;
+          accumulateJointRootMotion(
+            latest.clip,
+            currentTimeMs,
+            runtime.sampledNormalizedRootTranslation,
+            runtime.sampledNormalizedRootTranslation,
+          );
           runtime.sampledLocalRotations.fill(0);
           for (
             let trackIndex = 0;
@@ -516,6 +533,21 @@ export function PuppetStage(props: PuppetStageProps) {
             runtime.worldJointPositions,
             runtime.worldJointRotations,
           );
+          if (runtime.footLockWorkspace !== null) {
+            applyAuthoredFootContacts(
+              runtime.skeletalRuntime,
+              latest.clip,
+              currentTimeMs,
+              sourceTimeMs,
+              runtime.sampledLocalRotations,
+              runtime.fkRootTranslation,
+              runtime.worldJointPositions,
+              runtime.worldJointRotations,
+              runtime.rootScaleX,
+              runtime.rootScaleY,
+              runtime.footLockWorkspace,
+            );
+          }
           skinVerticesLinearBlend(
             runtime.skeletalRuntime,
             runtime.worldJointPositions,

@@ -756,7 +756,7 @@ function jointPoseFor(id: CuratedMotionId, phase: number): NormalizedJointPose {
       return { rotations: { torso: 0.025 * cycle, head: -0.04 * cycle } };
     case "walk":
       return {
-        rootX: 0.11 * cycle,
+        rootX: 0.22 * phase,
         rootY: -0.025 * bounce,
         rotations: {
           pelvis: 0.04 * cycle,
@@ -770,7 +770,7 @@ function jointPoseFor(id: CuratedMotionId, phase: number): NormalizedJointPose {
       };
     case "run":
       return {
-        rootX: 0.21 * cycle,
+        rootX: 0.42 * phase,
         rootY: -0.05 * bounce,
         rotations: {
           pelvis: 0.08 * pulse,

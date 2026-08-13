@@ -1,10 +1,20 @@
-import type { RigArtifact } from "@doodle-life/rig-format";
+import {
+  type JointMotionClip,
+  type RigArtifact,
+  sampleJointMotionClip,
+} from "@doodle-life/rig-format";
 import { HAND_AUTHORED_FIXTURE_RIG } from "@doodle-life/rig-format/fixture";
 import { describe, expect, it } from "vitest";
+import { createCuratedJointMotionLibrary } from "../puppet/motionLibrary";
+import { createPlaybackClock, samplePlaybackClock } from "./stageModel";
 
 import {
+  accumulateJointRootMotion,
+  applyAuthoredFootContacts,
+  createFootLockWorkspace,
   createSkeletalRuntime,
   evaluateForwardKinematics,
+  solveTwoBoneIk,
   skinVerticesLinearBlend,
 } from "./skeletalMotion";
 
@@ -33,6 +43,149 @@ describe("skeletal forward kinematics", () => {
         5,
       );
     }
+  });
+
+  it("locks a two-bone endpoint while preserving lengths and the authored bend branch", () => {
+    const runtime = createSkeletalRuntime(HAND_AUTHORED_FIXTURE_RIG);
+    const root = jointIndex(runtime.rig, "pelvis");
+    const middle = jointIndex(runtime.rig, "left-hip");
+    const end = jointIndex(runtime.rig, "left-foot");
+    const rotations = new Float32Array(runtime.jointCount);
+    const positions = new Float32Array(runtime.jointCount * 2);
+    const worldRotations = new Float32Array(runtime.jointCount);
+    const rootTranslation = new Float32Array([4, -3]);
+    const target = { x: 38, y: 83 };
+
+    evaluateForwardKinematics(runtime, rotations, rootTranslation, positions, worldRotations);
+    const authoredBranch = bendBranch(positions, root, middle, target.x, target.y);
+    const upperLength = boneLength(positions, root, middle);
+    const lowerLength = boneLength(positions, middle, end);
+
+    solveTwoBoneIk(
+      runtime,
+      rotations,
+      positions,
+      worldRotations,
+      { rootJointIndex: root, middleJointIndex: middle, endJointIndex: end },
+      target.x,
+      target.y,
+    );
+    evaluateForwardKinematics(runtime, rotations, rootTranslation, positions, worldRotations);
+
+    expect(
+      Math.hypot((positions[end * 2] ?? 0) - target.x, (positions[end * 2 + 1] ?? 0) - target.y),
+    ).toBeLessThan(1e-4);
+    expect(boneLength(positions, root, middle)).toBeCloseTo(upperLength, 5);
+    expect(boneLength(positions, middle, end)).toBeCloseTo(lowerLength, 5);
+    expect(bendBranch(positions, root, middle, target.x, target.y)).toBe(authoredBranch);
+
+    const adjacentTarget = { x: target.x + 0.2, y: target.y - 0.1 };
+    solveTwoBoneIk(
+      runtime,
+      rotations,
+      positions,
+      worldRotations,
+      { rootJointIndex: root, middleJointIndex: middle, endJointIndex: end },
+      adjacentTarget.x,
+      adjacentTarget.y,
+    );
+    evaluateForwardKinematics(runtime, rotations, rootTranslation, positions, worldRotations);
+    expect(bendBranch(positions, root, middle, adjacentTarget.x, adjacentTarget.y)).toBe(
+      authoredBranch,
+    );
+  });
+
+  it("accumulates each completed walk and run loop once across pause, resume, and switching", () => {
+    const clips = createCuratedJointMotionLibrary();
+    for (const [id, stride] of [
+      ["walk", 0.22],
+      ["run", 0.42],
+    ] as const) {
+      const clip = jointClipById(clips, id);
+      const authoredRoots = clip.frames.map((frame) => frame.rootTranslation[0]);
+      expect(authoredRoots[0]).toBe(0);
+      expect(authoredRoots.at(-1)).toBeCloseTo(stride, 10);
+      for (let index = 1; index < authoredRoots.length; index += 1) {
+        expect(authoredRoots[index]).toBeGreaterThan(authoredRoots[index - 1] ?? Infinity);
+      }
+      const samples = [
+        0,
+        clip.durationMs / 2,
+        clip.durationMs - 1,
+        clip.durationMs,
+        clip.durationMs + 1,
+        clip.durationMs * 3 + clip.durationMs / 2,
+      ].map((timeMs) => sampleAccumulatedRootX(clip, timeMs));
+      for (let index = 1; index < samples.length; index += 1) {
+        expect(samples[index]).toBeGreaterThan(samples[index - 1] ?? Infinity);
+      }
+      expect(sampleAccumulatedRootX(clip, clip.durationMs)).toBeCloseTo(stride, 6);
+      expect(sampleAccumulatedRootX(clip, clip.durationMs * 3)).toBeCloseTo(stride * 3, 6);
+    }
+
+    const walk = jointClipById(clips, "walk");
+    let playback = samplePlaybackClock(createPlaybackClock("walk"), "walk", true, 1_000);
+    playback = samplePlaybackClock(playback.clock, "walk", true, 3_500);
+    const beforePause = sampleAccumulatedRootX(walk, playback.timeMs);
+    playback = samplePlaybackClock(playback.clock, "walk", false, 3_500);
+    playback = samplePlaybackClock(playback.clock, "walk", false, 9_000);
+    expect(sampleAccumulatedRootX(walk, playback.timeMs)).toBeCloseTo(beforePause, 10);
+    playback = samplePlaybackClock(playback.clock, "walk", true, 10_000);
+    playback = samplePlaybackClock(playback.clock, "walk", true, 10_100);
+    expect(sampleAccumulatedRootX(walk, playback.timeMs)).toBeGreaterThan(beforePause);
+    playback = samplePlaybackClock(playback.clock, "run", true, 10_200);
+    expect(playback.timeMs).toBe(0);
+    expect(sampleAccumulatedRootX(jointClipById(clips, "run"), playback.timeMs)).toBe(0);
+  });
+
+  it("consumes authored contacts to lock feet with stable lengths and smooth transition edges", () => {
+    const rig = fixtureRigWithKnees();
+    const runtime = createSkeletalRuntime(rig);
+    const clip = jointClipById(createCuratedJointMotionLibrary(), "walk");
+    const leftHip = rig.skeleton.jointNames.indexOf("left-hip");
+    const leftKnee = rig.skeleton.jointNames.indexOf("left-knee");
+    const leftFoot = rig.skeleton.jointNames.indexOf("left-foot");
+    const lockedSamples = [160, 260, 500].map((timeMs) => ({
+      timeMs,
+      ...sampleLockedFoot(runtime, clip, timeMs, leftFoot),
+    }));
+
+    for (const sample of lockedSamples) {
+      expect(sample.activeFootJoints).toEqual(["left-foot"]);
+      expect(sample.maximumErrorPixels, `foot lock error at ${sample.timeMs} ms`).toBeLessThan(
+        1e-4,
+      );
+      expect(boneLength(sample.positions, leftHip, leftKnee)).toBeCloseTo(
+        boneLength(runtime.restJointPositions, leftHip, leftKnee),
+        5,
+      );
+      expect(boneLength(sample.positions, leftKnee, leftFoot)).toBeCloseTo(
+        boneLength(runtime.restJointPositions, leftKnee, leftFoot),
+        5,
+      );
+    }
+    const lockedFootPositions = lockedSamples.map((sample) => [
+      sample.positions[leftFoot * 2] ?? 0,
+      sample.positions[leftFoot * 2 + 1] ?? 0,
+    ]);
+    expect(pointDistance(lockedFootPositions[0], lockedFootPositions[1])).toBeLessThan(1e-4);
+    expect(pointDistance(lockedFootPositions[1], lockedFootPositions[2])).toBeLessThan(1e-4);
+
+    const transitionSamples = [76, 78, 80, 82, 84].map(
+      (timeMs) => sampleLockedFoot(runtime, clip, timeMs, leftFoot).positions,
+    );
+    const transitionDeltas = transitionSamples
+      .slice(1)
+      .map((positions, index) =>
+        pointDistance(
+          [
+            transitionSamples[index]?.[leftFoot * 2] ?? 0,
+            transitionSamples[index]?.[leftFoot * 2 + 1] ?? 0,
+          ],
+          [positions[leftFoot * 2] ?? 0, positions[leftFoot * 2 + 1] ?? 0],
+        ),
+      );
+    expect(Math.max(...transitionDeltas)).toBeLessThan(0.5);
   });
 });
 
@@ -101,6 +254,20 @@ function boneLength(positions: ArrayLike<number>, parent: number, child: number)
   );
 }
 
+function bendBranch(
+  positions: ArrayLike<number>,
+  root: number,
+  middle: number,
+  targetX: number,
+  targetY: number,
+): number {
+  const rootX = positions[root * 2] ?? 0;
+  const rootY = positions[root * 2 + 1] ?? 0;
+  const middleX = positions[middle * 2] ?? 0;
+  const middleY = positions[middle * 2 + 1] ?? 0;
+  return Math.sign((targetX - rootX) * (middleY - rootY) - (targetY - rootY) * (middleX - rootX));
+}
+
 function rigWithRightHandBesideHip(): RigArtifact {
   const hand = jointIndex(HAND_AUTHORED_FIXTURE_RIG, "right-hand");
   const hip = jointIndex(HAND_AUTHORED_FIXTURE_RIG, "right-hip");
@@ -111,4 +278,119 @@ function rigWithRightHandBesideHip(): RigArtifact {
     ...HAND_AUTHORED_FIXTURE_RIG,
     skeleton: { ...HAND_AUTHORED_FIXTURE_RIG.skeleton, restPositions },
   };
+}
+
+function jointClipById(clips: readonly JointMotionClip[], id: string): JointMotionClip {
+  const clip = clips.find((candidate) => candidate.id === id);
+  if (clip === undefined) {
+    throw new Error(`Missing ${id} joint clip`);
+  }
+  return clip;
+}
+
+function sampleAccumulatedRootX(clip: JointMotionClip, timeMs: number): number {
+  const rotations = new Float32Array(clip.jointNames.length);
+  const sampledRoot = new Float32Array(2);
+  const accumulatedRoot = new Float32Array(2);
+  sampleJointMotionClip(clip, timeMs, rotations, sampledRoot);
+  accumulateJointRootMotion(clip, timeMs, sampledRoot, accumulatedRoot);
+  return accumulatedRoot[0] ?? 0;
+}
+
+function sampleLockedFoot(
+  runtime: ReturnType<typeof createSkeletalRuntime>,
+  clip: JointMotionClip,
+  timeMs: number,
+  footJointIndex: number,
+): {
+  readonly activeFootJoints: readonly string[];
+  readonly maximumErrorPixels: number;
+  readonly positions: Float32Array;
+} {
+  const sampledTrackRotations = new Float32Array(clip.jointNames.length);
+  const localRotations = new Float32Array(runtime.jointCount);
+  const normalizedRoot = new Float32Array(2);
+  const root = new Float32Array(2);
+  const sample = sampleJointMotionClip(clip, timeMs, sampledTrackRotations, normalizedRoot);
+  accumulateJointRootMotion(clip, timeMs, normalizedRoot, normalizedRoot);
+  clip.jointNames.forEach((name, trackIndex) => {
+    const rigIndex = runtime.jointIndexByName.get(name);
+    if (rigIndex !== undefined) {
+      localRotations[rigIndex] = sampledTrackRotations[trackIndex] ?? 0;
+    }
+  });
+  const [rootScaleX, rootScaleY] = boundsSize(runtime.rig.mesh.restPositions);
+  root[0] = (normalizedRoot[0] ?? 0) * rootScaleX;
+  root[1] = (normalizedRoot[1] ?? 0) * rootScaleY;
+  const positions = new Float32Array(runtime.jointCount * 2);
+  const rotations = new Float32Array(runtime.jointCount);
+  evaluateForwardKinematics(runtime, localRotations, root, positions, rotations);
+  const footLock = applyAuthoredFootContacts(
+    runtime,
+    clip,
+    timeMs,
+    sample.sourceTimeMs,
+    localRotations,
+    root,
+    positions,
+    rotations,
+    rootScaleX,
+    rootScaleY,
+    createFootLockWorkspace(runtime, clip),
+  );
+  expect(positions[footJointIndex * 2]).toBeTypeOf("number");
+  return { ...footLock, positions };
+}
+
+function fixtureRigWithKnees(): RigArtifact {
+  const original = HAND_AUTHORED_FIXTURE_RIG.skeleton;
+  return {
+    ...HAND_AUTHORED_FIXTURE_RIG,
+    skeleton: {
+      jointNames: [
+        "pelvis",
+        "torso",
+        "head",
+        "left-shoulder",
+        "left-hand",
+        "right-shoulder",
+        "right-hand",
+        "left-hip",
+        "left-knee",
+        "left-foot",
+        "right-hip",
+        "right-knee",
+        "right-foot",
+      ],
+      parentIndices: [-1, 0, 1, 1, 3, 1, 5, 0, 7, 8, 0, 10, 11],
+      restPositions: [
+        ...original.restPositions.slice(0, 14),
+        26,
+        56,
+        10,
+        73,
+        22,
+        90,
+        38,
+        56,
+        54,
+        73,
+        42,
+        90,
+      ],
+      confidence: Array.from({ length: 13 }, () => 1),
+      visibility: Array.from({ length: 13 }, () => "visible" as const),
+      enabledFlags: Array.from({ length: 13 }, () => true),
+    },
+  };
+}
+
+function boundsSize(positions: readonly number[]): readonly [number, number] {
+  const xs = positions.filter((_, index) => index % 2 === 0);
+  const ys = positions.filter((_, index) => index % 2 === 1);
+  return [Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)];
+}
+
+function pointDistance(left: ArrayLike<number>, right: ArrayLike<number>): number {
+  return Math.hypot((left[0] ?? 0) - (right[0] ?? 0), (left[1] ?? 0) - (right[1] ?? 0));
 }
