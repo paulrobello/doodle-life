@@ -285,6 +285,8 @@ describe("automatic puppet rig", () => {
         jointPosition(uploadRig, "right-hand")[1] - jointPosition(drawnRig, "right-hand")[1],
       ),
     ).toBeGreaterThan(30);
+    expect(uploadRig.models.poseVersion).toBe("doodle-life-mask-profile-heuristic-v7");
+    expect(drawnRig.models.poseVersion).toBe("doodle-life-stroke-connectivity-v1");
     expect(drawnRig.skeleton.visibility[drawnRig.skeleton.jointNames.indexOf("left-hand")]).toBe(
       "visible",
     );

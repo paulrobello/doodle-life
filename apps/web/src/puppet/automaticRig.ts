@@ -16,6 +16,7 @@ import {
 } from "../artwork/analysis";
 import { assertValidPixels, type CanonicalArtwork, type RgbaPixels } from "../artwork/core";
 import type { DrawingDocument, DrawingPoint, DrawingStroke } from "../artwork/drawing";
+import { analyzeRasterSkeleton, type RasterSkeletonAnalysis } from "./rasterSkeleton";
 
 export const ANALYSIS_LONG_EDGE_LIMIT = 1_024;
 
@@ -221,7 +222,21 @@ export async function createAutomaticRig(
     artwork.sourceDrawing === undefined || strokeGraph === null
       ? null
       : inferDrawnArms(artwork.sourceDrawing, strokeGraph, bounds);
-  const jointInference = inferJointPoints(jointAnalysis, jointAnalysis.width, drawnArms);
+  const rasterSkeleton =
+    artwork.sourceDrawing === undefined && jointAnalysis.bounds !== null
+      ? analyzeRasterSkeleton(
+          jointAnalysis.visualMask,
+          jointAnalysis.width,
+          jointAnalysis.height,
+          jointAnalysis.bounds,
+        )
+      : null;
+  const jointInference = inferJointPoints(
+    jointAnalysis,
+    jointAnalysis.width,
+    drawnArms,
+    rasterSkeleton,
+  );
   const jointRestPositions = jointInference.points.flatMap((point) => [
     bounds.x + point.x * (bounds.width - 1),
     bounds.y + point.y * (bounds.height - 1),
@@ -264,7 +279,9 @@ export async function createAutomaticRig(
       kind: "automatic-analysis",
       description:
         artwork.sourceDrawing === undefined
-          ? "Deterministic local mask bounds, grid geometry, and mask-profile heuristic joints; no generated imagery or learned pose output."
+          ? (rasterSkeleton?.terminalBranches.length ?? 0) > 0
+            ? "Deterministic local mask bounds, medial-axis skeleton graph, and grid geometry; no generated imagery or learned pose output."
+            : "Deterministic local mask bounds, grid geometry, and mask-profile heuristic joints; no generated imagery or learned pose output."
           : "Deterministic local mask bounds, source-stroke connectivity, and grid geometry; no generated imagery or learned pose output.",
     },
     artifacts: {
@@ -307,7 +324,9 @@ export async function createAutomaticRig(
       segmentationVersion: `doodle-life-local-${analysis.mode}-v1`,
       poseVersion:
         artwork.sourceDrawing === undefined
-          ? "doodle-life-mask-profile-heuristic-v7"
+          ? (rasterSkeleton?.terminalBranches.length ?? 0) > 0
+            ? "doodle-life-mask-skeleton-v1"
+            : "doodle-life-mask-profile-heuristic-v7"
           : "doodle-life-stroke-connectivity-v1",
     },
   } satisfies RigArtifact;
@@ -319,6 +338,7 @@ function inferJointPoints(
   analysis: LocalAnalysisMaskInput,
   sourceWidth: number,
   drawnArms: DrawnArmInference | null,
+  rasterSkeleton: RasterSkeletonAnalysis | null,
 ): JointInference {
   const bounds = analysis.bounds;
   const evidenceScale = analysis.mode === "source-alpha" ? 1 : 0.82;
@@ -490,6 +510,26 @@ function inferJointPoints(
     recordMeasurement(2, { ...points[2], x: normalizedX(headCenterX, bounds) }, 0.72);
   } else {
     points[2] = { ...points[2], x: normalizedX(torsoCenterX, bounds) };
+  }
+  if (
+    (rasterSkeleton?.terminalBranches.length ?? 0) > 0 &&
+    rasterSkeleton?.headCenter !== null &&
+    rasterSkeleton?.headCenter !== undefined
+  ) {
+    recordMeasurement(2, normalizedPoint(rasterSkeleton.headCenter, bounds), 0.88);
+  }
+  for (const branch of rasterSkeleton?.terminalBranches ?? []) {
+    const jointIndices =
+      branch.kind === "left-arm"
+        ? ([3, 4, 5] as const)
+        : branch.kind === "right-arm"
+          ? ([6, 7, 8] as const)
+          : branch.kind === "left-leg"
+            ? ([9, 10, 11] as const)
+            : ([12, 13, 14] as const);
+    recordMeasurement(jointIndices[0], normalizedPoint(branch.attachment, bounds), 0.9);
+    recordMeasurement(jointIndices[1], normalizedPoint(branch.bend, bounds), 0.86);
+    recordMeasurement(jointIndices[2], normalizedPoint(branch.tip, bounds), 0.82);
   }
   if (drawnArms?.left !== null && drawnArms?.left !== undefined) {
     recordMeasurement(3, drawnArms.left.shoulder, 0.96);
