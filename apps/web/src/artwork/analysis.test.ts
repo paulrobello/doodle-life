@@ -1,24 +1,49 @@
 import { describe, expect, it } from "vitest";
 
-import { analyzeArtworkLocally, dilateMask, maskBounds } from "./analysis";
-import type { RgbaPixels } from "./core";
+import { analyzeArtworkLocally, DEFAULT_ALPHA_THRESHOLD, dilateMask, maskBounds } from "./analysis";
+import { createCanonicalArtwork, type RgbaPixels } from "./core";
 
 describe("local artwork analysis", () => {
-  it("uses source alpha as the exact visual mask for transparent artwork", () => {
+  it("binarizes transparent source alpha without mutating the artwork identity", async () => {
     const source = transparentPixels(5, 5);
     setPixel(source, 2, 2, [200, 40, 80, 255]);
-    setPixel(source, 3, 2, [20, 40, 60, 64]);
+    setPixel(source, 3, 2, [20, 40, 60, DEFAULT_ALPHA_THRESHOLD]);
+    setPixel(source, 4, 2, [80, 100, 120, DEFAULT_ALPHA_THRESHOLD - 1]);
+    const artwork = await createCanonicalArtwork(source);
+    const originalPixels = [...artwork.data];
+    const originalHash = artwork.sourceHash;
 
-    const analysis = analyzeArtworkLocally(source);
+    const analysis = analyzeArtworkLocally(artwork);
 
+    expect(DEFAULT_ALPHA_THRESHOLD).toBeGreaterThanOrEqual(32);
+    expect(DEFAULT_ALPHA_THRESHOLD).toBeLessThanOrEqual(64);
     expect(analysis.mode).toBe("source-alpha");
     expect(analysis.estimatedBackground).toBeNull();
     expect(analysis.bounds).toEqual({ x: 2, y: 2, width: 2, height: 1 });
     expect(analysis.foregroundPixelCount).toBe(2);
     expect(analysis.visualMask[2 * 5 + 2]).toBe(255);
-    expect(analysis.visualMask[2 * 5 + 3]).toBe(64);
+    expect(analysis.visualMask[2 * 5 + 3]).toBe(255);
+    expect(analysis.visualMask[2 * 5 + 4]).toBe(0);
     expect(analysis.visualMask[1 * 5 + 2]).toBe(0);
     expect(analysis.supportMask[1 * 5 + 2]).toBe(255);
+    expect(new Set(analysis.visualMask)).toEqual(new Set([0, 255]));
+    expect([...artwork.data]).toEqual(originalPixels);
+    expect(artwork.sourceHash).toBe(originalHash);
+  });
+
+  it("drops antialiased bridges and eraser residue below the alpha threshold", () => {
+    const source = transparentPixels(5, 3);
+    setPixel(source, 1, 1, [35, 45, 55, 255]);
+    setPixel(source, 2, 1, [35, 45, 55, DEFAULT_ALPHA_THRESHOLD - 1]);
+    setPixel(source, 3, 1, [35, 45, 55, 255]);
+
+    const analysis = analyzeArtworkLocally(source);
+
+    expect(analysis.visualMask[1 * 5 + 1]).toBe(255);
+    expect(analysis.visualMask[1 * 5 + 2]).toBe(0);
+    expect(analysis.visualMask[1 * 5 + 3]).toBe(255);
+    expect(analysis.foregroundPixelCount).toBe(2);
+    expect(new Set(analysis.visualMask)).toEqual(new Set([0, 255]));
   });
 
   it("preserves intentional holes in the visual mask", () => {

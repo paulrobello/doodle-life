@@ -24,7 +24,7 @@ export interface LocalAnalysisOptions {
   readonly supportRadius?: number;
 }
 
-const DEFAULT_ALPHA_THRESHOLD = 1;
+export const DEFAULT_ALPHA_THRESHOLD = 48;
 const DEFAULT_BACKGROUND_DISTANCE_THRESHOLD = 26;
 const DEFAULT_SUPPORT_RADIUS = 1;
 
@@ -164,7 +164,7 @@ function visualMaskFromAlpha(pixels: RgbaPixels, alphaThreshold: number): Uint8C
     sourceIndex += 4, maskIndex += 1
   ) {
     const alpha = pixels.data[sourceIndex];
-    visualMask[maskIndex] = alpha >= alphaThreshold ? alpha : 0;
+    visualMask[maskIndex] = alpha >= alphaThreshold ? 255 : 0;
   }
   return visualMask;
 }

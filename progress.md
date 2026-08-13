@@ -164,3 +164,11 @@ Original prompt: it got worse, how is this passing your tests? another reference
 - Added an isolated deterministic Playwright regression that samples real Pixi canvas pixels at equal 16 ms steps immediately before, across, and after each loop boundary. Walk's wrap changed 16,400 pixels versus a 17,258-pixel ordinary envelope; Run changed 20,682 versus 21,598.
 - The four headed Chrome boundary captures were inspected directly and remain centered and visually continuous.
 - `make checkall` passes with exit code 0 after integration with planted-foot stabilization: format, lint, type-check, 140 unit tests, production build, and 123 browser paths with 60 intentional device skips. The gate used a temporary isolated port; the tracked Playwright configuration remains on canonical port 4221.
+
+## Binary artwork masks
+
+- Transparent artwork analysis now applies a named alpha threshold of 48 and emits only 0 or 255 mask bytes, matching the opaque-background analysis contract.
+- Pixels below the threshold, including antialiased bridges and partial-alpha eraser residue, no longer become foreground. Source RGBA pixels and their content hash remain unchanged.
+- Focused analysis and automatic-rig coverage pass 32/32, including the existing antialiased coral-mouth regression. The full unit suite passes 141/141.
+- The antialiased-mouth flow passed in headed Chrome on isolated port 4228, and the Face overlay was inspected with all three features detected and only the mouth tinted purple. Headed thin-stick and hollow-figure captures retained their limbs, intentional holes, and joint placement; canonical headless baselines passed 9/9 without updates.
+- `make checkall` passes with exit code 0: format, lint, type-check, 141 unit tests, production build, and 63 browser paths with 60 intentional device skips. The tracked Playwright configuration remains on canonical port 4221.
