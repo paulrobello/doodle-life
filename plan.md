@@ -1,14 +1,15 @@
 # Detection & Animation Improvement Plan
 
 - **Date:** 2026-08-12
+- **Status:** Completed on 2026-08-13; all 22 numbered items are implemented, individually verified, and merged through `cf4933f`
 - **Scope:** the drawing-understanding pipeline (`artwork/`, `puppet/automaticRig.ts`) and the animation pipeline (`puppet/motionLibrary.ts`, `renderer/`, `packages/rig-format/`)
 - **Source:** full code audit of both subsystems at commit `1d97008`, cross-checked against `PRD.md`, `progress.md`, and the debugging history
 
-## How it works today (one paragraph each)
+## How it worked at the audited baseline (one paragraph each)
 
-**Detection** is entirely heuristic — no learned models ship (`poseVersion: "doodle-life-mask-profile-heuristic-v6"`, `automaticRig.ts:171-175`). Artwork is rasterized, thresholded into a mask (`analysis.ts:35-75`), and a 15-joint humanoid template (`automaticRig.ts:86-102`) is refined by row/column scanning inside fixed vertical bands (shoulders 41–50 % of bounds height, hips 66–74 %, head 4–30 %). Face features are single connected components scored inside fixed head-local boxes. A 25×25 grid mesh over the bounding box gets per-triangle body-group labels by nearest joint polyline.
+**Detection** was entirely heuristic at source commit `1d97008` — no learned models shipped (`poseVersion: "doodle-life-mask-profile-heuristic-v6"`, `automaticRig.ts:171-175`). Artwork was rasterized, thresholded into a mask (`analysis.ts:35-75`), and a 15-joint humanoid template (`automaticRig.ts:86-102`) was refined by row/column scanning inside fixed vertical bands (shoulders 41–50 % of bounds height, hips 66–74 %, head 4–30 %). Face features were single connected components scored inside fixed head-local boxes. A 25×25 grid mesh over the bounding box received per-triangle body-group labels by nearest joint polyline.
 
-**Animation** bakes ten curated clips per rig as literal 5-keyframe vertex tracks (`motionLibrary.ts:72,92-127`). Poses are normalized *translations* per body group ramped along the joint chain — there is no forward kinematics; `parentIndices` is validated and drawn in the debug overlay but never transforms geometry. Per frame, `sampleMotionClip` lerps full vertex arrays and PixiJS re-uploads them per body-group mesh. Blink/talk animate separate face sprites cut out of the base texture.
+**Animation** baked ten curated clips per rig as literal 5-keyframe vertex tracks (`motionLibrary.ts:72,92-127`). Poses were normalized *translations* per body group ramped along the joint chain — there was no forward kinematics; `parentIndices` was validated and drawn in the debug overlay but never transformed geometry. Per frame, `sampleMotionClip` interpolated full vertex arrays and PixiJS re-uploaded them per body-group mesh. Blink and Talk animated separate face sprites cut out of the base texture.
 
 The six rounds of heuristic patching visible in `progress.md` (fused-mouth, antialiased-mouth, off-center torso, wave torso leak, rigid hand…) are each a real fix, but they are threshold-fitting against ~6 synthetic fixtures. The plan below is ordered to break that cycle: fix verified bugs, then make failure *visible* (confidence + metrics), then replace the weakest structures.
 

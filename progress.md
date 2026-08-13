@@ -1,5 +1,16 @@
 Original prompt: it got worse, how is this passing your tests? another reference image for you
 
+## Detection and animation improvement plan complete — 2026-08-13
+
+- Implemented and squash-merged all 22 numbered items from `plan.md`; the board has no open Doodle Life plan cards.
+- Detection now uses binary masks, component-selected bounds, honest per-joint fallback confidence, bounded analysis resolution, stronger face classification, drawn-stroke connectivity, upload mask skeletons, explicit no-separated-leg rigs, and silhouette-constrained Delaunay meshes with soft memberships.
+- Animation now uses reusable frame buffers, prepared influences, smoother cross-fades and blink timing, fixed layer depths, versioned joint-angle clips, forward kinematics, geodesic linear-blend skinning, two-bone foot locking, continuous root accumulation, and affine face-layer binding.
+- The licensed real-doodle evaluation path measures joint PCK, fallback rates, and face precision/recall while keeping the original synthetic report contract intact.
+- The final primary `make checkall` passed with exit code 0: format, lint, all TypeScript packages, 203 unit tests, production build, and 67 browser tests with 68 intentional device-scope skips.
+- Headed Chrome verified corrected and saved/reloaded Bow and Surprise alignment. Blink changed 237 intended eye pixels and Talk changed 488 intended mouth pixels, with zero changed pixels outside their source-authored face layers.
+- The visible-pixel contract remains `originalTexture × visualMask`; accepted source bytes and hashes stay immutable, and `supportMask` remains topology-only.
+- The tracked Playwright configuration remains on canonical port 4221; no external access, deployment, push, or tunnel state changed.
+
 ## Progress
 
 - Confirmed the prior browser test was too weak: it checked only that elbows and hands touched dark source pixels, so a malformed torso hierarchy could pass.
@@ -16,12 +27,12 @@ Original prompt: it got worse, how is this passing your tests? another reference
 - `make checkall` passes with exit code 0: format, lint, type-check, 117 unit tests, build, and 45 browser tests with 36 intentional device skips. The gate used isolated port 4222 because the supervised main dev server owns canonical port 4221.
 - After the squash merge, the exact outstretched reference flow passed in headed Chrome against the supervised main server on port 4221.
 
-## Current report
+## Earlier report
 
 - The latest supplied thin figure still placed its torso joint from the whole-artwork center when the drawn torso sat off-center, and Face opened with a 26 px brush instead of 12 px.
 - Wave used fixed left/right screen zones to decide which mesh vertices belonged to an arm. A correct skeleton therefore could still leave a torso-labelled wedge of the arm in its rest pose.
 
-## Current progress
+## Earlier follow-up progress
 
 - Added an off-center thin-stick fixture that fails if the torso and shoulders fall back to artwork-relative coordinates.
 - Mesh triangle labels now follow the inferred joint chains, and motion vertices blend against the live skeleton chain rather than a single fixed body-group label.
@@ -29,7 +40,7 @@ Original prompt: it got worse, how is this passing your tests? another reference
 - Face brush size now initializes to exactly 12 px and is verified through its real slider and output.
 - Headed Chrome passes the new Joints, Wave, and Face checks on isolated port 4222; the two new visual baselines were inspected directly.
 
-## Current verification
+## Earlier follow-up verification
 
 - Focused rig and correction suites pass: 25/25 tests.
 - Full headed Chrome passes: 48 browser paths, with 42 intentional device skips.
