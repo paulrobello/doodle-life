@@ -8,8 +8,14 @@ import {
   type SourceHash,
 } from "@doodle-life/rig-format";
 
-import type { LocalArtworkAnalysis } from "../artwork/analysis";
-import { assertValidPixels, type CanonicalArtwork } from "../artwork/core";
+import {
+  type ArtworkBounds,
+  type LocalArtworkAnalysis,
+  measureCharacterMask,
+} from "../artwork/analysis";
+import { assertValidPixels, type CanonicalArtwork, type RgbaPixels } from "../artwork/core";
+
+export const ANALYSIS_LONG_EDGE_LIMIT = 1_024;
 
 const GRID_COLUMNS = 25;
 const GRID_ROWS = 25;
@@ -70,6 +76,20 @@ interface PixelBounds {
   readonly maximumX: number;
   readonly minimumY: number;
   readonly maximumY: number;
+}
+
+interface LocalAnalysisMaskInput {
+  readonly width: number;
+  readonly height: number;
+  readonly visualMask: Uint8ClampedArray;
+  readonly bounds: ArtworkBounds | null;
+  readonly mode: LocalArtworkAnalysis["mode"];
+}
+
+interface FaceAnalysisInput {
+  readonly bounds: LocalAnalysisMaskInput["bounds"];
+  readonly visualMask: Uint8ClampedArray;
+  readonly estimatedBackground: LocalArtworkAnalysis["estimatedBackground"];
 }
 
 interface LowerLimbTrace {
@@ -133,12 +153,43 @@ export async function createAutomaticRig(
     hashMask(artwork.width, artwork.height, analysis.visualMask),
     hashMask(artwork.width, artwork.height, analysis.supportMask),
   ]);
-  const jointInference = inferJointPoints(analysis, artwork.width);
+  const jointAnalysis = createMaskAnalysisInput(analysis, artwork.width, artwork.height);
+  const jointInference = inferJointPoints(jointAnalysis, jointAnalysis.width);
   const jointRestPositions = jointInference.points.flatMap((point) => [
     bounds.x + point.x * (bounds.width - 1),
     bounds.y + point.y * (bounds.height - 1),
   ]);
   const mesh = createGridMesh(artwork.width, artwork.height, bounds, jointRestPositions);
+  const analysisArtwork = createArtworkAnalysisInput(artwork);
+  const analysisBounds = jointAnalysis.bounds;
+  const faceControlRegions =
+    analysisBounds === null
+      ? []
+      : remapFaceControlRegions(
+          findExistingFaceRegions(
+            createGridMesh(
+              jointAnalysis.width,
+              jointAnalysis.height,
+              analysisBounds,
+              jointInference.points.flatMap((point) => [
+                analysisBounds.x + point.x * (analysisBounds.width - 1),
+                analysisBounds.y + point.y * (analysisBounds.height - 1),
+              ]),
+            ),
+            analysisArtwork,
+            {
+              bounds: analysisBounds,
+              visualMask: jointAnalysis.visualMask,
+              estimatedBackground: analysis.estimatedBackground,
+            },
+            jointInference.points,
+          ),
+          jointAnalysis.width,
+          jointAnalysis.height,
+          artwork.width,
+          artwork.height,
+          analysis.visualMask,
+        );
   const candidate = {
     rigFormatVersion: RIG_FORMAT_VERSION,
     sourceHash,
@@ -178,7 +229,7 @@ export async function createAutomaticRig(
       ),
       enabledFlags: JOINT_NAMES.map(() => true),
     },
-    faceControlRegions: findExistingFaceRegions(mesh, artwork, analysis, jointInference.points),
+    faceControlRegions,
     models: {
       detectorVersion: "doodle-life-local-bounds-v1",
       segmentationVersion: `doodle-life-local-${analysis.mode}-v1`,
@@ -189,7 +240,7 @@ export async function createAutomaticRig(
   return deepFreezeContract(parseRigArtifact(candidate));
 }
 
-function inferJointPoints(analysis: LocalArtworkAnalysis, sourceWidth: number): JointInference {
+function inferJointPoints(analysis: LocalAnalysisMaskInput, sourceWidth: number): JointInference {
   const bounds = analysis.bounds;
   const evidenceScale = analysis.mode === "source-alpha" ? 1 : 0.82;
   const confidence = TEMPLATE_FALLBACK_CONFIDENCE.map((value) =>
@@ -1186,8 +1237,8 @@ function distanceToPolylineSquared(
 
 function findExistingFaceRegions(
   mesh: MeshContract,
-  artwork: CanonicalArtwork,
-  analysis: LocalArtworkAnalysis,
+  artwork: RgbaPixels,
+  analysis: FaceAnalysisInput,
   jointPoints: readonly NormalizedPoint[],
 ): readonly FaceControlRegion[] {
   const bounds = analysis.bounds;
@@ -1317,6 +1368,133 @@ function findExistingFaceRegions(
       ? []
       : [{ name: target.name, vertexIndices: nearest, sourcePixelIndices: featurePixels }];
   });
+}
+
+function remapFaceControlRegions(
+  regions: readonly FaceControlRegion[],
+  analysisWidth: number,
+  analysisHeight: number,
+  sourceWidth: number,
+  sourceHeight: number,
+  sourceVisualMask: Uint8ClampedArray,
+): readonly FaceControlRegion[] {
+  if (analysisWidth === sourceWidth && analysisHeight === sourceHeight) {
+    return regions;
+  }
+  return regions.map((region) => {
+    const sourcePixelIndices = new Set<number>();
+    for (const analysisPixelIndex of region.sourcePixelIndices ?? []) {
+      const analysisX = analysisPixelIndex % analysisWidth;
+      const analysisY = Math.floor(analysisPixelIndex / analysisWidth);
+      const minimumX = Math.floor((analysisX * sourceWidth) / analysisWidth);
+      const maximumX = Math.min(
+        sourceWidth - 1,
+        Math.ceil(((analysisX + 1) * sourceWidth) / analysisWidth) - 1,
+      );
+      const minimumY = Math.floor((analysisY * sourceHeight) / analysisHeight);
+      const maximumY = Math.min(
+        sourceHeight - 1,
+        Math.ceil(((analysisY + 1) * sourceHeight) / analysisHeight) - 1,
+      );
+      for (let y = minimumY; y <= maximumY; y += 1) {
+        for (let x = minimumX; x <= maximumX; x += 1) {
+          const sourcePixelIndex = y * sourceWidth + x;
+          if ((sourceVisualMask[sourcePixelIndex] ?? 0) > 0) {
+            sourcePixelIndices.add(sourcePixelIndex);
+          }
+        }
+      }
+    }
+    return { ...region, sourcePixelIndices: [...sourcePixelIndices] };
+  });
+}
+
+function createArtworkAnalysisInput(pixels: RgbaPixels): RgbaPixels {
+  const dimensions = analysisInputDimensions(pixels.width, pixels.height);
+  if (dimensions.width === pixels.width && dimensions.height === pixels.height) {
+    return pixels;
+  }
+  return {
+    ...dimensions,
+    data: resizeNearestNeighbor(
+      pixels.data,
+      pixels.width,
+      pixels.height,
+      dimensions.width,
+      dimensions.height,
+      4,
+    ),
+  };
+}
+
+function createMaskAnalysisInput(
+  analysis: LocalArtworkAnalysis,
+  width: number,
+  height: number,
+): LocalAnalysisMaskInput {
+  const dimensions = analysisInputDimensions(width, height);
+  const resizedMask =
+    dimensions.width === width && dimensions.height === height
+      ? analysis.visualMask
+      : resizeNearestNeighbor(
+          analysis.visualMask,
+          width,
+          height,
+          dimensions.width,
+          dimensions.height,
+          1,
+        );
+  const geometry = measureCharacterMask(resizedMask, dimensions.width, dimensions.height);
+  return {
+    ...dimensions,
+    visualMask: resizedMask,
+    bounds: geometry.bounds,
+    mode: analysis.mode,
+  };
+}
+
+function analysisInputDimensions(
+  width: number,
+  height: number,
+): { readonly width: number; readonly height: number } {
+  const longEdge = Math.max(width, height);
+  if (longEdge <= ANALYSIS_LONG_EDGE_LIMIT) {
+    return { width, height };
+  }
+  const scale = ANALYSIS_LONG_EDGE_LIMIT / longEdge;
+  return {
+    width: Math.max(1, Math.round(width * scale)),
+    height: Math.max(1, Math.round(height * scale)),
+  };
+}
+
+function resizeNearestNeighbor(
+  source: Uint8ClampedArray,
+  sourceWidth: number,
+  sourceHeight: number,
+  targetWidth: number,
+  targetHeight: number,
+  channels: number,
+): Uint8ClampedArray {
+  const target = new Uint8ClampedArray(targetWidth * targetHeight * channels);
+  for (let targetY = 0; targetY < targetHeight; targetY += 1) {
+    const sourceY = Math.min(
+      sourceHeight - 1,
+      Math.floor(((targetY + 0.5) * sourceHeight) / targetHeight),
+    );
+    for (let targetX = 0; targetX < targetWidth; targetX += 1) {
+      const sourceX = Math.min(
+        sourceWidth - 1,
+        Math.floor(((targetX + 0.5) * sourceWidth) / targetWidth),
+      );
+      const sourceIndex = (sourceY * sourceWidth + sourceX) * channels;
+      const targetIndex = (targetY * targetWidth + targetX) * channels;
+      for (let channel = 0; channel < channels; channel += 1) {
+        target[targetIndex + channel] = source[sourceIndex + channel] ?? 0;
+      }
+    }
+  }
+  return target;
 }
 
 function nearestConnectedPixels(
@@ -1452,9 +1630,9 @@ function findHeadBottom(
 }
 
 function collectVisiblePixels(
-  artwork: CanonicalArtwork,
-  analysis: LocalArtworkAnalysis,
-  bounds: NonNullable<LocalArtworkAnalysis["bounds"]>,
+  artwork: RgbaPixels,
+  analysis: FaceAnalysisInput,
+  bounds: NonNullable<FaceAnalysisInput["bounds"]>,
   minimumX: number,
   maximumX: number,
   minimumY: number,

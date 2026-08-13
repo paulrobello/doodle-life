@@ -367,6 +367,43 @@ describe("automatic puppet rig", () => {
     expectJointNear(rig, "right-hand", 146, 112, 5);
   });
 
+  it("keeps native artwork immutable and normalized joints stable across analysis scales", async () => {
+    const source = await createAsymmetricHollowFigureArtwork(160, 200);
+    const artwork640 = await resizeArtworkNearest(source, 512, 640);
+    const artwork4x = await resizeArtworkNearest(artwork640, 2_048, 2_560);
+    const nativeBytes = new Uint8ClampedArray(artwork4x.data);
+    const nativeHash = artwork4x.sourceHash;
+    const analysis640 = analyzeArtworkLocally(artwork640);
+    const analysis4x = analyzeArtworkLocally(artwork4x);
+    const [rig640, rig4x] = await Promise.all([
+      createAutomaticRig(artwork640, analysis640),
+      createAutomaticRig(artwork4x, analysis4x),
+    ]);
+    if (analysis640.bounds === null || analysis4x.bounds === null) {
+      throw new Error("The scaled asymmetric fixtures must have foreground bounds.");
+    }
+
+    expect(artwork4x.width).toBe(2_048);
+    expect(artwork4x.height).toBe(2_560);
+    expect(artwork4x.sourceHash).toBe(nativeHash);
+    expect(artwork4x.data.every((byte, index) => byte === nativeBytes[index])).toBe(true);
+    expect(rig4x.sourceHash).toBe(`sha256:${nativeHash}`);
+    expect(rig4x.artifacts.originalTexture).toMatchObject({
+      width: artwork4x.width,
+      height: artwork4x.height,
+      contentHash: `sha256:${nativeHash}`,
+    });
+    expect(analysis4x.visualMask).toHaveLength(artwork4x.width * artwork4x.height);
+    expect(analysis4x.supportMask).toHaveLength(artwork4x.width * artwork4x.height);
+
+    for (const jointName of rig640.skeleton.jointNames) {
+      const normalized640 = normalizedJointPosition(rig640, analysis640.bounds, jointName);
+      const normalized4x = normalizedJointPosition(rig4x, analysis4x.bounds, jointName);
+      expect.soft(normalized4x[0], `${jointName} x`).toBeCloseTo(normalized640[0], 2);
+      expect.soft(normalized4x[1], `${jointName} y`).toBeCloseTo(normalized640[1], 2);
+    }
+  }, 20_000);
+
   it("adapts only valid canonical SHA-256 digests", () => {
     expect(normalizeSourceHash(SOURCE_DIGEST)).toBe(`sha256:${SOURCE_DIGEST}`);
     expect(normalizeSourceHash(`sha256:${SOURCE_DIGEST}`)).toBe(`sha256:${SOURCE_DIGEST}`);
@@ -1104,6 +1141,15 @@ function jointPosition(rig: RigArtifact, name: string): readonly [number, number
   ];
 }
 
+function normalizedJointPosition(
+  rig: RigArtifact,
+  bounds: NonNullable<ReturnType<typeof analyzeArtworkLocally>["bounds"]>,
+  name: string,
+): readonly [number, number] {
+  const [x, y] = jointPosition(rig, name);
+  return [(x - bounds.x) / (bounds.width - 1), (y - bounds.y) / (bounds.height - 1)];
+}
+
 function expectJointNear(
   rig: RigArtifact,
   name: string,
@@ -1128,6 +1174,23 @@ function expectNormalizedJoint(
   const [x, y] = jointPosition(rig, name);
   expect((x - bounds.x) / (bounds.width - 1)).toBeCloseTo(expectedX, 10);
   expect((y - bounds.y) / (bounds.height - 1)).toBeCloseTo(expectedY, 10);
+}
+
+async function resizeArtworkNearest(
+  artwork: CanonicalArtwork,
+  width: number,
+  height: number,
+): Promise<CanonicalArtwork> {
+  const data = new Uint8ClampedArray(width * height * 4);
+  for (let y = 0; y < height; y += 1) {
+    const sourceY = Math.min(artwork.height - 1, Math.floor(((y + 0.5) * artwork.height) / height));
+    for (let x = 0; x < width; x += 1) {
+      const sourceX = Math.min(artwork.width - 1, Math.floor(((x + 0.5) * artwork.width) / width));
+      const sourceIndex = (sourceY * artwork.width + sourceX) * 4;
+      data.set(artwork.data.subarray(sourceIndex, sourceIndex + 4), (y * width + x) * 4);
+    }
+  }
+  return createCanonicalArtwork({ width, height, data });
 }
 
 function maximumVertexDisplacement(clip: MotionClip, rig: RigArtifact): number {
