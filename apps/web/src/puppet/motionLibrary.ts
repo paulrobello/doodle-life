@@ -94,12 +94,16 @@ function createMotionClip(id: CuratedMotionId, rig: RigArtifact): MotionClip {
   const vertexCount = rig.mesh.restPositions.length / 2;
   const bounds = meshBounds(rig.mesh.restPositions);
   const vertexInfluences = inferVertexInfluences(rig, bounds);
+  const footContacts = createFootContacts(id, specification.durationMs);
   const frames = FRAME_PHASES.map((phase): MotionFrame => {
     const pose = poseFor(id, phase);
+    const timeMs = specification.durationMs * phase;
     return {
-      timeMs: specification.durationMs * phase,
+      timeMs,
       vertexPositions:
-        phase === 0 ? rig.mesh.restPositions : applyPose(rig, vertexInfluences, bounds, pose),
+        phase === 0
+          ? rig.mesh.restPositions
+          : applyPose(rig, vertexInfluences, bounds, pose, activeFootGroups(footContacts, timeMs)),
       rootTranslation: [(pose.rootX ?? 0) * bounds.width, (pose.rootY ?? 0) * bounds.height],
     };
   });
@@ -119,7 +123,7 @@ function createMotionClip(id: CuratedMotionId, rig: RigArtifact): MotionClip {
     loop: specification.loop,
     projection: { kind: "orthographic-2d", coordinateSpace: "source-pixels" },
     frames,
-    footContacts: createFootContacts(id, specification.durationMs),
+    footContacts,
     bodyGroupDepth: createBodyGroupDepth(rig),
   } satisfies MotionClip);
   assertMotionCompatible(candidate, rig);
@@ -209,6 +213,7 @@ function applyPose(
   vertexInfluences: readonly (readonly VertexInfluence[])[],
   bounds: MeshBounds,
   pose: NormalizedPose,
+  activeContacts: ReadonlySet<string>,
 ): readonly number[] {
   const restPositions = rig.mesh.restPositions;
   const centerX = (bounds.minimumX + bounds.maximumX) / 2;
@@ -221,12 +226,17 @@ function applyPose(
     let offsetX = 0;
     let offsetY = 0;
     const influences = vertexInfluences[index / 2] ?? [{ group: "torso", weight: 1 }];
+    let footContactWeight = 0;
     for (const influence of influences) {
       const groupOffset = pose.groupOffsets?.[influence.group] ?? [0, 0];
       const deformationWeight = groupDeformationWeight(rig, influence.group, restX, restY);
       offsetX += groupOffset[0] * bounds.width * deformationWeight * influence.weight;
       offsetY += groupOffset[1] * bounds.height * deformationWeight * influence.weight;
+      if (activeContacts.has(influence.group)) {
+        footContactWeight += deformationWeight * influence.weight;
+      }
     }
+    footContactWeight = Math.min(1, footContactWeight);
     const dominantInfluence = influences.reduce((dominant, influence) =>
       influence.weight > dominant.weight ? influence : dominant,
     );
@@ -246,15 +256,25 @@ function applyPose(
       centerX +
         (restX - centerX) * (1 + (pose.scaleX ?? 0)) +
         (pose.globalX ?? 0) * bounds.width +
-        (pose.lean ?? 0) * normalizedY * bounds.width +
+        (pose.lean ?? 0) * normalizedY * bounds.width * (1 - footContactWeight) -
+        (pose.rootX ?? 0) * bounds.width * footContactWeight +
         offsetX,
       centerY +
         (restY - centerY) * (1 + (pose.scaleY ?? 0)) +
         (pose.globalY ?? 0) * bounds.height +
+        -(pose.rootY ?? 0) * bounds.height * footContactWeight +
         offsetY,
     );
   }
   return positions;
+}
+
+function activeFootGroups(contacts: readonly FootContact[], timeMs: number): ReadonlySet<string> {
+  return new Set(
+    contacts
+      .filter((contact) => contact.startMs <= timeMs && timeMs < contact.endMs)
+      .map((contact) => contact.jointName.replace(/-foot$/u, "-leg")),
+  );
 }
 
 function rotateAroundWrist(

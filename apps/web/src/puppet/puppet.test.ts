@@ -2,6 +2,7 @@ import {
   type MotionClip,
   parseRigArtifact,
   type RigArtifact,
+  sampleMotionClip,
   validateMotionClip,
   validateMotionCompatibility,
   validateRigArtifact,
@@ -415,6 +416,31 @@ describe("curated puppet motions", () => {
       10,
     );
   });
+
+  it.each(["walk", "run"] as const)(
+    "stabilizes the planted foot against %s root motion and lean",
+    async (motionId) => {
+      const rig = await createRig(80, 120);
+      const clip = clipById(createCuratedMotionLibrary(rig), motionId);
+      const sample = sampleMotionClip(clip, clip.durationMs * 0.75);
+      const rightFoot = jointPosition(rig, "right-foot");
+      const leftFoot = jointPosition(rig, "left-foot");
+      const plantedVertex = closestVertex(rig, bodyGroupVertices(rig, "right-leg"), rightFoot);
+      const movingVertex = closestVertex(rig, bodyGroupVertices(rig, "left-leg"), leftFoot);
+      const renderedOffsetX = (vertexIndex: number) =>
+        (sample.vertexPositions[vertexIndex * 2] ?? 0) +
+        sample.rootTranslation[0] -
+        (rig.mesh.restPositions[vertexIndex * 2] ?? 0);
+
+      expect(sample.activeFootJoints).toEqual(["right-foot"]);
+      expect(Math.abs(renderedOffsetX(plantedVertex))).toBeLessThan(
+        Math.abs(renderedOffsetX(movingVertex)) * 0.6,
+      );
+      expect(sample.vertexPositions[plantedVertex * 2] ?? 0).toBeLessThan(
+        rig.mesh.restPositions[plantedVertex * 2] ?? 0,
+      );
+    },
+  );
 
   it("anchors regenerated wave motion at corrected shoulders without cross-body influence", async () => {
     const rig = await createRig(80, 120);
