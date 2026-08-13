@@ -11,6 +11,7 @@ import {
   type Buffer,
   Container,
   Graphics,
+  Matrix,
   MeshPlane,
   MeshSimple,
   Sprite,
@@ -28,18 +29,19 @@ import {
   applyVoiceDeformation,
   assertStageMotionCompatible,
   bindSkeletonToMesh,
+  BLINK_CLOSE_FACTOR,
   blendJointMotionTransition,
   blendMotionTransition,
   createBlinkPlayback,
   createBodyGroupDepthLookup,
   createPlaybackClock,
   createStageDiagnostics,
+  composeFaceLayerTransform,
   deformMouthPlane,
   groupRigTriangles,
   isJointMotionClip,
   resolveBodyVoiceTransform,
   resolveBodyGroupDepth,
-  resolveEyeSpriteScaleY,
   resolveFaceLayerDepth,
   resolveFacePose,
   resolveSkeletonDebugJointPositions,
@@ -111,6 +113,7 @@ interface Runtime {
     readonly sprite: Sprite | MeshPlane;
     readonly anchorX: number;
     readonly anchorY: number;
+    readonly transform: Matrix;
     readonly mouthPlane?: {
       readonly mesh: MeshPlane;
       readonly restPositions: Float32Array;
@@ -341,15 +344,23 @@ export function PuppetStage(props: PuppetStageProps) {
             : undefined;
         if (sprite instanceof Sprite) {
           sprite.anchor.set(0.5);
-        } else {
-          sprite.pivot.set(layer.canvas.width / 2, layer.canvas.height / 2);
         }
         sprite.label = `face-${layer.name}`;
         const anchorX = layer.bounds.x + layer.bounds.width / 2;
         const anchorY = layer.bounds.y + layer.bounds.height / 2;
         sprite.position.set(anchorX, anchorY);
         puppet.addChild(sprite);
-        return [{ name: layer.name, region, sprite, anchorX, anchorY, mouthPlane }];
+        return [
+          {
+            name: layer.name,
+            region,
+            sprite,
+            anchorX,
+            anchorY,
+            transform: new Matrix(),
+            mouthPlane,
+          },
+        ];
       });
 
       const shape = new Graphics();
@@ -610,15 +621,18 @@ export function PuppetStage(props: PuppetStageProps) {
             faceSprite.anchorX,
             faceSprite.anchorY,
           );
-          faceSprite.sprite.position.set(pose.x, pose.y);
-          faceSprite.sprite.rotation = pose.rotation;
-          if (faceSprite.mouthPlane === undefined) {
-            faceSprite.sprite.scale.set(
-              pose.scale,
-              resolveEyeSpriteScaleY(pose.scale, blink.level),
-            );
-          } else {
-            faceSprite.sprite.scale.set(pose.scale);
+          const eyeScaleY =
+            faceSprite.mouthPlane === undefined ? 1 - blink.level * BLINK_CLOSE_FACTOR : 1;
+          composeFaceLayerTransform(
+            pose,
+            1,
+            eyeScaleY,
+            faceSprite.transform,
+            faceSprite.mouthPlane === undefined ? 0 : faceSprite.mouthPlane.width / 2,
+            faceSprite.mouthPlane === undefined ? 0 : faceSprite.mouthPlane.height / 2,
+          );
+          faceSprite.sprite.setFromMatrix(faceSprite.transform);
+          if (faceSprite.mouthPlane !== undefined) {
             const positionBuffer =
               faceSprite.mouthPlane.mesh.geometry.getAttribute("aPosition").buffer;
             positionBuffer.data.set(

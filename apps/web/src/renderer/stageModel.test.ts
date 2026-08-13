@@ -10,7 +10,6 @@ import {
   applyBlinkDeformation,
   applyVoiceDeformation,
   assertStageMotionCompatible,
-  BLINK_CLOSE_FACTOR,
   BLINK_TIMING,
   blendMotionTransition,
   blendJointMotionTransition,
@@ -26,7 +25,6 @@ import {
   MOTION_CROSS_FADE_DURATION_MS,
   resolveBodyVoiceTransform,
   resolveBodyGroupDepth,
-  resolveEyeSpriteScaleY,
   resolveFaceLayerDepth,
   resolveFacePose,
   resolveSkeletonDebugJointPositions,
@@ -325,10 +323,7 @@ describe("renderer stage model", () => {
 
     expect(blink.mode).toBe("eyes");
     expect(blink.level).toBe(1);
-    expect(pose).toEqual({ x: 25, y: 27, rotation: 0, scale: 2 });
-    expect(resolveEyeSpriteScaleY(pose.scale, blink.level)).toBeCloseTo(
-      pose.scale * (1 - BLINK_CLOSE_FACTOR),
-    );
+    expect(pose).toEqual({ x: 25, y: 27, a: 2, b: 0, c: 0, d: 2 });
     expect(source).toEqual(HAND_AUTHORED_FIXTURE_RIG.mesh.restPositions);
 
     const mouthOnly = applyBlinkDeformation(HAND_AUTHORED_FIXTURE_RIG, 1);

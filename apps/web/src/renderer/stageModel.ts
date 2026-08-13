@@ -79,8 +79,19 @@ export interface BlinkDeformation {
 export interface FacePose {
   readonly x: number;
   readonly y: number;
-  readonly rotation: number;
-  readonly scale: number;
+  readonly a: number;
+  readonly b: number;
+  readonly c: number;
+  readonly d: number;
+}
+
+export interface FaceLayerTransform {
+  a: number;
+  b: number;
+  c: number;
+  d: number;
+  tx: number;
+  ty: number;
 }
 
 export interface BodyVoiceTransform {
@@ -146,11 +157,6 @@ export const BLINK_TIMING = {
 
 export const BLINK_CLOSE_FACTOR = 0.92;
 
-export function resolveEyeSpriteScaleY(scale: number, blinkLevel: number): number {
-  const level = Math.max(0, Math.min(1, blinkLevel));
-  return scale * (1 - level * BLINK_CLOSE_FACTOR);
-}
-
 export function resolveBodyVoiceTransform(
   mode: VoiceDeformation["mode"],
   voiceLevel: number,
@@ -170,52 +176,158 @@ export function resolveFacePose(
   anchorX: number,
   anchorY: number,
 ): FacePose {
-  const indices = region.vertexIndices.filter(
-    (index) =>
-      Number.isInteger(index) &&
-      index >= 0 &&
-      index * 2 + 1 < rig.mesh.restPositions.length &&
-      index * 2 + 1 < vertexPositions.length,
-  );
-  if (indices.length === 0) {
-    return { x: anchorX, y: anchorY, rotation: 0, scale: 1 };
+  const restPositions = rig.mesh.restPositions;
+  let count = 0;
+  let restCenterX = 0;
+  let restCenterY = 0;
+  let currentCenterX = 0;
+  let currentCenterY = 0;
+  for (const index of region.vertexIndices) {
+    const coordinateIndex = index * 2;
+    const restX = restPositions[coordinateIndex];
+    const restY = restPositions[coordinateIndex + 1];
+    const currentX = vertexPositions[coordinateIndex];
+    const currentY = vertexPositions[coordinateIndex + 1];
+    if (
+      !Number.isInteger(index) ||
+      index < 0 ||
+      restX === undefined ||
+      restY === undefined ||
+      currentX === undefined ||
+      currentY === undefined ||
+      !Number.isFinite(restX) ||
+      !Number.isFinite(restY) ||
+      !Number.isFinite(currentX) ||
+      !Number.isFinite(currentY)
+    ) {
+      continue;
+    }
+    restCenterX += restX;
+    restCenterY += restY;
+    currentCenterX += currentX;
+    currentCenterY += currentY;
+    count += 1;
   }
+  const safeAnchorX = Number.isFinite(anchorX) ? anchorX : 0;
+  const safeAnchorY = Number.isFinite(anchorY) ? anchorY : 0;
+  if (count === 0) {
+    return {
+      x: safeAnchorX,
+      y: safeAnchorY,
+      a: 1,
+      b: 0,
+      c: 0,
+      d: 1,
+    };
+  }
+  restCenterX /= count;
+  restCenterY /= count;
+  currentCenterX /= count;
+  currentCenterY /= count;
 
-  const restCenterX =
-    indices.reduce((sum, index) => sum + (rig.mesh.restPositions[index * 2] ?? 0), 0) /
-    indices.length;
-  const restCenterY =
-    indices.reduce((sum, index) => sum + (rig.mesh.restPositions[index * 2 + 1] ?? 0), 0) /
-    indices.length;
-  const currentCenterX =
-    indices.reduce((sum, index) => sum + (vertexPositions[index * 2] ?? 0), 0) / indices.length;
-  const currentCenterY =
-    indices.reduce((sum, index) => sum + (vertexPositions[index * 2 + 1] ?? 0), 0) / indices.length;
-
+  let restXX = 0;
+  let restXY = 0;
+  let restYY = 0;
+  let currentXRestX = 0;
+  let currentXRestY = 0;
+  let currentYRestX = 0;
+  let currentYRestY = 0;
   let dot = 0;
   let cross = 0;
   let restMagnitude = 0;
-  for (const index of indices) {
-    const restX = (rig.mesh.restPositions[index * 2] ?? restCenterX) - restCenterX;
-    const restY = (rig.mesh.restPositions[index * 2 + 1] ?? restCenterY) - restCenterY;
-    const currentX = (vertexPositions[index * 2] ?? currentCenterX) - currentCenterX;
-    const currentY = (vertexPositions[index * 2 + 1] ?? currentCenterY) - currentCenterY;
+  for (const index of region.vertexIndices) {
+    const coordinateIndex = index * 2;
+    const sourceRestX = restPositions[coordinateIndex];
+    const sourceRestY = restPositions[coordinateIndex + 1];
+    const sourceCurrentX = vertexPositions[coordinateIndex];
+    const sourceCurrentY = vertexPositions[coordinateIndex + 1];
+    if (
+      !Number.isInteger(index) ||
+      index < 0 ||
+      sourceRestX === undefined ||
+      sourceRestY === undefined ||
+      sourceCurrentX === undefined ||
+      sourceCurrentY === undefined ||
+      !Number.isFinite(sourceRestX) ||
+      !Number.isFinite(sourceRestY) ||
+      !Number.isFinite(sourceCurrentX) ||
+      !Number.isFinite(sourceCurrentY)
+    ) {
+      continue;
+    }
+    const restX = sourceRestX - restCenterX;
+    const restY = sourceRestY - restCenterY;
+    const currentX = sourceCurrentX - currentCenterX;
+    const currentY = sourceCurrentY - currentCenterY;
+    restXX += restX * restX;
+    restXY += restX * restY;
+    restYY += restY * restY;
+    currentXRestX += currentX * restX;
+    currentXRestY += currentX * restY;
+    currentYRestX += currentY * restX;
+    currentYRestY += currentY * restY;
     dot += restX * currentX + restY * currentY;
     cross += restX * currentY - restY * currentX;
     restMagnitude += restX * restX + restY * restY;
   }
   const rotation = restMagnitude > 1e-6 ? Math.atan2(cross, dot) : 0;
   const scale = restMagnitude > 1e-6 ? Math.hypot(dot, cross) / restMagnitude : 1;
-  const offsetX = anchorX - restCenterX;
-  const offsetY = anchorY - restCenterY;
   const cosine = Math.cos(rotation);
   const sine = Math.sin(rotation);
+  let a = scale * cosine;
+  let b = scale * sine;
+  let c = -scale * sine;
+  let d = scale * cosine;
+  const determinant = restXX * restYY - restXY * restXY;
+  const spread = restXX + restYY;
+  const determinantTolerance = Math.max(1, spread * spread) * 1e-8;
+  if (Math.abs(determinant) > determinantTolerance) {
+    const nextA = (currentXRestX * restYY - currentXRestY * restXY) / determinant;
+    const nextC = (currentXRestY * restXX - currentXRestX * restXY) / determinant;
+    const nextB = (currentYRestX * restYY - currentYRestY * restXY) / determinant;
+    const nextD = (currentYRestY * restXX - currentYRestX * restXY) / determinant;
+    if ([nextA, nextB, nextC, nextD].every(Number.isFinite)) {
+      a = nextA;
+      b = nextB;
+      c = nextC;
+      d = nextD;
+    }
+  }
+  a = Object.is(a, -0) ? 0 : a;
+  b = Object.is(b, -0) ? 0 : b;
+  c = Object.is(c, -0) ? 0 : c;
+  d = Object.is(d, -0) ? 0 : d;
+  const offsetX = safeAnchorX - restCenterX;
+  const offsetY = safeAnchorY - restCenterY;
   return {
-    x: currentCenterX + scale * (offsetX * cosine - offsetY * sine),
-    y: currentCenterY + scale * (offsetX * sine + offsetY * cosine),
-    rotation,
-    scale,
+    x: currentCenterX + a * offsetX + c * offsetY,
+    y: currentCenterY + b * offsetX + d * offsetY,
+    a,
+    b,
+    c,
+    d,
   };
+}
+
+export function composeFaceLayerTransform(
+  pose: FacePose,
+  localScaleX = 1,
+  localScaleY = 1,
+  output: FaceLayerTransform = { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 },
+  localAnchorX = 0,
+  localAnchorY = 0,
+): FaceLayerTransform {
+  const scaleX = Number.isFinite(localScaleX) ? localScaleX : 1;
+  const scaleY = Number.isFinite(localScaleY) ? localScaleY : 1;
+  output.a = pose.a * scaleX;
+  output.b = pose.b * scaleX;
+  output.c = pose.c * scaleY;
+  output.d = pose.d * scaleY;
+  const anchorX = Number.isFinite(localAnchorX) ? localAnchorX : 0;
+  const anchorY = Number.isFinite(localAnchorY) ? localAnchorY : 0;
+  output.tx = pose.x - output.a * anchorX - output.c * anchorY;
+  output.ty = pose.y - output.b * anchorX - output.d * anchorY;
+  return output;
 }
 
 export interface SkeletonJointBinding {
