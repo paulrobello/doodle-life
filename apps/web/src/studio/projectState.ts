@@ -18,7 +18,7 @@ import {
   type NormalizedRect,
   type VisualMaskEdit,
 } from "../components";
-import { createAutomaticRig } from "../puppet";
+import { createAutomaticRig, createGridMesh } from "../puppet";
 
 const FACE_REGION_NAMES = {
   leftEye: "left-eye",
@@ -94,7 +94,11 @@ export async function createAcceptedCharacter(
   if (!isCorrectionStateDirty(corrections)) {
     return { analysis, rig: automaticRig };
   }
+  if (analysis.bounds === null) {
+    throw new Error("Accepted rigging requires a detected foreground character.");
+  }
 
+  const restPositions = correctedJointPositions(automaticRig, artwork, corrections);
   const correctedRig = parseRigArtifact({
     ...automaticRig,
     provenance: {
@@ -102,9 +106,10 @@ export async function createAcceptedCharacter(
       description:
         "Accepted browser-local mask and geometry corrections applied to the automatic result; no visible RGB was generated or replaced.",
     },
+    mesh: createGridMesh(artwork.width, artwork.height, analysis.bounds, restPositions),
     skeleton: {
       ...automaticRig.skeleton,
-      restPositions: correctedJointPositions(automaticRig, artwork, corrections),
+      restPositions,
     },
     faceControlRegions: correctedFaceRegions(automaticRig, artwork, corrections),
   });

@@ -124,7 +124,11 @@ export async function createAutomaticRig(
     hashMask(artwork.width, artwork.height, analysis.supportMask),
   ]);
   const jointPoints = inferJointPoints(analysis, artwork.width);
-  const mesh = createGridMesh(artwork.width, artwork.height, bounds, jointPoints);
+  const jointRestPositions = jointPoints.flatMap((point) => [
+    bounds.x + point.x * (bounds.width - 1),
+    bounds.y + point.y * (bounds.height - 1),
+  ]);
+  const mesh = createGridMesh(artwork.width, artwork.height, bounds, jointRestPositions);
   const confidence = analysis.mode === "source-alpha" ? 0.72 : 0.58;
 
   const candidate = {
@@ -159,10 +163,7 @@ export async function createAutomaticRig(
     skeleton: {
       jointNames: JOINT_NAMES,
       parentIndices: PARENT_INDICES,
-      restPositions: jointPoints.flatMap((point) => [
-        bounds.x + point.x * (bounds.width - 1),
-        bounds.y + point.y * (bounds.height - 1),
-      ]),
+      restPositions: jointRestPositions,
       confidence: JOINT_NAMES.map(() => confidence),
       visibility: JOINT_NAMES.map(() => "visible" as const),
       enabledFlags: JOINT_NAMES.map(() => true),
@@ -1036,12 +1037,18 @@ function assertValidInputs(artwork: CanonicalArtwork, analysis: LocalArtworkAnal
   }
 }
 
-function createGridMesh(
+export function createGridMesh(
   sourceWidth: number,
   sourceHeight: number,
   bounds: NonNullable<LocalArtworkAnalysis["bounds"]>,
-  jointPoints: readonly NormalizedPoint[],
+  jointRestPositions: readonly number[],
 ): MeshContract {
+  const normalizedWidth = Math.max(1, bounds.width - 1);
+  const normalizedHeight = Math.max(1, bounds.height - 1);
+  const jointPoints = JOINT_NAMES.map((_, index) => ({
+    x: ((jointRestPositions[index * 2] ?? bounds.x) - bounds.x) / normalizedWidth,
+    y: ((jointRestPositions[index * 2 + 1] ?? bounds.y) - bounds.y) / normalizedHeight,
+  }));
   const restPositions: number[] = [];
   const textureUVs: number[] = [];
   for (let row = 0; row < GRID_ROWS; row += 1) {

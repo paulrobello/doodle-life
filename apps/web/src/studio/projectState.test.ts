@@ -1,3 +1,4 @@
+import type { RigArtifact } from "@doodle-life/rig-format";
 import { describe, expect, it } from "vitest";
 
 import { analyzeArtworkLocally, createCanonicalArtwork } from "../artwork";
@@ -66,6 +67,29 @@ describe("accepted project corrections", () => {
     expect(correctionJointsFromRig(accepted.rig, source)).toHaveLength(15);
   });
 
+  it("rebuilds triangle ownership around a corrected shoulder", async () => {
+    const source = await artwork();
+    const analysis = analyzeArtworkLocally(source);
+    const automatic = await createAcceptedCharacter(source, analysis, createCorrectionState());
+    const correctedShoulder = { x: 0.7, y: 0.3 };
+    const corrected = await createAcceptedCharacter(
+      source,
+      analysis,
+      setJointOverride(createCorrectionState(), "left-shoulder", correctedShoulder),
+    );
+    const triangleIndex = closestTriangleIndex(
+      automatic.rig,
+      correctedShoulder.x * source.width,
+      correctedShoulder.y * source.height,
+    );
+
+    expect(automatic.rig.mesh.bodyGroupPerTriangle[triangleIndex]).toBe("right-arm");
+    expect(corrected.rig.mesh.bodyGroupPerTriangle[triangleIndex]).toBe("left-arm");
+    expect(corrected.rig.artifacts).toEqual(automatic.rig.artifacts);
+    expect(corrected.analysis.visualMask).toEqual(automatic.analysis.visualMask);
+    expect(corrected.analysis.supportMask).toEqual(automatic.analysis.supportMask);
+  });
+
   it("returns automatic provenance when no correction was accepted", async () => {
     const source = await artwork();
     const accepted = await createAcceptedCharacter(
@@ -77,3 +101,27 @@ describe("accepted project corrections", () => {
     expect(accepted.rig.provenance.kind).toBe("automatic-analysis");
   });
 });
+
+function closestTriangleIndex(rig: RigArtifact, x: number, y: number): number {
+  let closestIndex = 0;
+  let closestDistance = Number.POSITIVE_INFINITY;
+  for (
+    let triangleIndex = 0;
+    triangleIndex < rig.mesh.bodyGroupPerTriangle.length;
+    triangleIndex += 1
+  ) {
+    const vertices = [0, 1, 2].map(
+      (corner) => rig.mesh.triangleIndices[triangleIndex * 3 + corner] ?? 0,
+    );
+    const centerX =
+      vertices.reduce((sum, vertex) => sum + (rig.mesh.restPositions[vertex * 2] ?? 0), 0) / 3;
+    const centerY =
+      vertices.reduce((sum, vertex) => sum + (rig.mesh.restPositions[vertex * 2 + 1] ?? 0), 0) / 3;
+    const distance = Math.hypot(centerX - x, centerY - y);
+    if (distance < closestDistance) {
+      closestIndex = triangleIndex;
+      closestDistance = distance;
+    }
+  }
+  return closestIndex;
+}
