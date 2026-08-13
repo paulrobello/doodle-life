@@ -155,6 +155,127 @@ describe("CorrectionState helpers", () => {
 });
 
 describe("CorrectionPanel", () => {
+  it("previews every dragged joint position and commits only when the gesture ends", async () => {
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+      createImageData: (width: number, height: number) =>
+        new ImageData(new Uint8ClampedArray(width * height * 4), width, height),
+      putImageData: vi.fn(),
+    } as never);
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    const onChange = vi.fn();
+    await act(async () =>
+      root.render(
+        <CorrectionPanel
+          artwork={ARTWORK}
+          automaticJoints={[
+            {
+              id: "shoulder",
+              label: "Shoulder",
+              parentId: null,
+              automaticPosition: { x: 0.25, y: 0.25 },
+              confidence: 1,
+              visibility: "visible",
+            },
+            {
+              id: "elbow",
+              label: "Elbow",
+              parentId: "shoulder",
+              automaticPosition: { x: 0.5, y: 0.5 },
+              confidence: 1,
+              visibility: "visible",
+            },
+          ]}
+          value={createCorrectionState()}
+          onChange={onChange}
+          initialTab="skeleton"
+        />,
+      ),
+    );
+
+    const overlay = container.querySelector<SVGSVGElement>(".dl-skeleton-overlay");
+    const target = container.querySelector<SVGCircleElement>('[aria-label="Move Elbow joint"]');
+    const marker = target?.parentElement?.querySelector<SVGCircleElement>(".dl-joint-marker");
+    const bone = container.querySelector<SVGLineElement>(".dl-skeleton-overlay line");
+    if (
+      overlay === null ||
+      target === null ||
+      marker === undefined ||
+      marker === null ||
+      bone === null
+    ) {
+      throw new Error("Skeleton drag controls were not rendered");
+    }
+    Object.defineProperty(overlay, "getBoundingClientRect", {
+      value: () => ({ left: 10, top: 20, width: 100, height: 200 }),
+    });
+    const setPointerCapture = vi.fn();
+    Object.defineProperty(target, "setPointerCapture", { value: setPointerCapture });
+
+    await act(async () => {
+      target.dispatchEvent(
+        new PointerEvent("pointerdown", { bubbles: true, pointerId: 7, pointerType: "mouse" }),
+      );
+    });
+    expect(setPointerCapture).toHaveBeenCalledWith(7);
+
+    await act(async () => {
+      overlay.dispatchEvent(
+        new PointerEvent("pointermove", { bubbles: true, clientX: 60, clientY: 120, pointerId: 7 }),
+      );
+    });
+    expect(marker.getAttribute("cx")).toBe("1");
+    expect(marker.getAttribute("cy")).toBe("1");
+    expect(bone.getAttribute("x2")).toBe("1");
+    expect(bone.getAttribute("y2")).toBe("1");
+    expect(onChange).not.toHaveBeenCalled();
+
+    await act(async () => {
+      overlay.dispatchEvent(
+        new PointerEvent("pointermove", { bubbles: true, clientX: 85, clientY: 70, pointerId: 7 }),
+      );
+    });
+    expect(marker.getAttribute("cx")).toBe("1.5");
+    expect(marker.getAttribute("cy")).toBe("0.5");
+    expect(bone.getAttribute("x2")).toBe("1.5");
+    expect(bone.getAttribute("y2")).toBe("0.5");
+    expect(onChange).not.toHaveBeenCalled();
+
+    await act(async () => {
+      overlay.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, pointerId: 7 }));
+    });
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(onChange).toHaveBeenCalledWith(
+      expect.objectContaining({ jointOverrides: { elbow: { x: 0.75, y: 0.25 } } }),
+    );
+
+    onChange.mockClear();
+    await act(async () => {
+      target.dispatchEvent(
+        new PointerEvent("pointerdown", { bubbles: true, pointerId: 8, pointerType: "mouse" }),
+      );
+      overlay.dispatchEvent(
+        new PointerEvent("pointermove", { bubbles: true, clientX: 35, clientY: 120, pointerId: 8 }),
+      );
+      overlay.dispatchEvent(
+        new PointerEvent("pointermove", { bubbles: true, clientX: 35, clientY: 170, pointerId: 8 }),
+      );
+    });
+    expect(onChange).not.toHaveBeenCalled();
+
+    await act(async () => {
+      overlay.dispatchEvent(new PointerEvent("pointercancel", { bubbles: true, pointerId: 8 }));
+    });
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(onChange).toHaveBeenCalledWith(
+      expect.objectContaining({ jointOverrides: { elbow: { x: 0.25, y: 0.75 } } }),
+    );
+
+    await act(async () => root.unmount());
+    container.remove();
+  });
+
   it("renders optional post-reveal tabs and a reset-to-automatic action", () => {
     const markup = renderToStaticMarkup(
       <CorrectionPanel artwork={ARTWORK} value={createCorrectionState()} onChange={vi.fn()} />,

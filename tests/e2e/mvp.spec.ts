@@ -149,6 +149,15 @@ async function openFixture(page: Page): Promise<void> {
   await expect(page.locator(".reveal-studio .renderer-badge")).toHaveCount(0);
 }
 
+async function readRenderedCanvasPng(page: Page): Promise<string> {
+  return page.locator(".reveal-studio .puppet-canvas").evaluate((element) => {
+    if (!(element instanceof HTMLCanvasElement)) {
+      throw new Error("Debug overlay acceptance requires the rendered canvas.");
+    }
+    return element.toDataURL("image/png");
+  });
+}
+
 async function readFeaturePixels(
   page: Page,
   feature: "eyes" | "mouth" | "hair" | "outline",
@@ -1133,6 +1142,60 @@ test("reveals the deterministic source-only fixture before optional corrections"
     await expect(tab).toHaveAttribute("aria-selected", "true");
     await expect(page.getByRole("heading", { name: panelHeading })).toBeVisible();
   }
+});
+
+test("keeps mesh and skeleton debug overlays independent and transient", async ({
+  page,
+}, testInfo) => {
+  requireDesktop(testInfo);
+  await openFixture(page);
+
+  const stage = page.locator(".puppet-stage-frame");
+  const meshToggle = page.getByRole("button", { name: "Show mesh overlay" });
+  const skeletonToggle = page.getByRole("button", { name: "Show skeleton overlay" });
+  await expect(stage).toHaveAttribute("data-mesh-overlay", "hidden");
+  await expect(stage).toHaveAttribute("data-skeleton-overlay", "hidden");
+  const baselinePixels = await readRenderedCanvasPng(page);
+  const baselineExport = await exportProject(page);
+
+  await meshToggle.click();
+  await expect(stage).toHaveAttribute("data-mesh-overlay", "visible");
+  await expect(stage).toHaveAttribute("data-skeleton-overlay", "hidden");
+  await expect(page.getByLabel("Mesh ownership colors")).toContainText("Head");
+  await expect(page.getByLabel("Mesh ownership colors")).toContainText("Right arm");
+  await expect(page.getByLabel("Mesh ownership colors")).toContainText("Right leg");
+  await expect.poll(() => readRenderedCanvasPng(page)).not.toBe(baselinePixels);
+  const meshOnlyPixels = await readRenderedCanvasPng(page);
+
+  await skeletonToggle.click();
+  await expect(stage).toHaveAttribute("data-mesh-overlay", "visible");
+  await expect(stage).toHaveAttribute("data-skeleton-overlay", "visible");
+  await expect.poll(() => readRenderedCanvasPng(page)).not.toBe(meshOnlyPixels);
+  await stage.screenshot({ path: testInfo.outputPath("mesh-and-skeleton-debug.png") });
+
+  const overlayExport = await exportProject(page);
+  const baselineExportBytes = await downloadedBytes(baselineExport);
+  const overlayExportBytes = await downloadedBytes(overlayExport);
+  expect(overlayExportBytes).toEqual(baselineExportBytes);
+  expect(overlayExportBytes.toString("utf8")).not.toContain("showMeshDebug");
+  expect(overlayExportBytes.toString("utf8")).not.toContain("meshOverlay");
+
+  await page.getByRole("button", { name: "Save in this browser" }).click();
+  await expect(page.getByText("Saved “Fixture Friend” in this browser.")).toBeVisible();
+
+  await page.getByRole("button", { name: "Hide mesh overlay" }).click();
+  await expect(stage).toHaveAttribute("data-mesh-overlay", "hidden");
+  await expect(stage).toHaveAttribute("data-skeleton-overlay", "visible");
+  await page.getByRole("button", { name: "Hide skeleton overlay" }).click();
+  await expect(stage).toHaveAttribute("data-skeleton-overlay", "hidden");
+  await expect.poll(() => readRenderedCanvasPng(page)).toBe(baselinePixels);
+
+  await page.goto("/?deterministic=1&time=500");
+  const savedProject = page.getByRole("listitem").filter({ hasText: "Fixture Friend" });
+  await savedProject.getByRole("button", { name: "Open" }).click();
+  const reopenedStage = page.locator(".puppet-stage-frame");
+  await expect(reopenedStage).toHaveAttribute("data-mesh-overlay", "hidden");
+  await expect(reopenedStage).toHaveAttribute("data-skeleton-overlay", "hidden");
 });
 
 test("scrolls the Fix character editor into view on every device", async ({ page }, testInfo) => {

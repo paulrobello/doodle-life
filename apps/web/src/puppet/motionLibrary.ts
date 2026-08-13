@@ -787,8 +787,8 @@ function jointPoseFor(id: CuratedMotionId, phase: number): NormalizedJointPose {
         rotations: {
           torso: -0.04 * pulse,
           head: 0.08 * pulse,
-          "right-shoulder": -1.35 * pulse,
-          "right-elbow": -0.5 * pulse + 0.18 * cycle,
+          "right-shoulder": -0.92 * pulse,
+          "right-elbow": -0.34 * pulse + 0.18 * cycle,
           "right-hand": 0.85 * cycle,
         },
       };

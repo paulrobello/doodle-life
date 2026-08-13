@@ -17,6 +17,22 @@ export const ARM_LAYER_OVERRIDE_DEPTH = 1_000;
 export const UNLISTED_BODY_GROUP_DEPTH = -ARM_LAYER_OVERRIDE_DEPTH - 1;
 export const FACE_LAYER_DEPTH_OFFSET = 0.5;
 export const MOTION_CROSS_FADE_DURATION_MS = 180;
+export const MESH_DEBUG_BODY_GROUP_STYLES = [
+  { bodyGroup: "head", label: "Head", color: 0xe14f83, cssColor: "#e14f83" },
+  { bodyGroup: "torso", label: "Torso", color: 0x15a17a, cssColor: "#15a17a" },
+  { bodyGroup: "left-arm", label: "Left arm", color: 0x2f80ed, cssColor: "#2f80ed" },
+  { bodyGroup: "right-arm", label: "Right arm", color: 0xf2994a, cssColor: "#f2994a" },
+  { bodyGroup: "left-leg", label: "Left leg", color: 0x9b51e0, cssColor: "#9b51e0" },
+  { bodyGroup: "right-leg", label: "Right leg", color: 0xeb5757, cssColor: "#eb5757" },
+] as const;
+const UNKNOWN_MESH_DEBUG_BODY_GROUP_COLOR = 0x718096;
+
+export function resolveMeshDebugBodyGroupColor(bodyGroup: string): number {
+  return (
+    MESH_DEBUG_BODY_GROUP_STYLES.find((candidate) => candidate.bodyGroup === bodyGroup)?.color ??
+    UNKNOWN_MESH_DEBUG_BODY_GROUP_COLOR
+  );
+}
 
 export interface StageLayerOverrides {
   readonly leftArm: ArmLayerMode;

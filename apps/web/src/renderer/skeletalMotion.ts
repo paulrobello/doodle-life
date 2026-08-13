@@ -11,12 +11,13 @@ export const FOOT_CONTACT_TRANSITION_MS = 80;
 
 const BODY_GROUP_JOINTS: Readonly<Record<string, readonly string[]>> = {
   head: ["head", "torso"],
-  torso: ["pelvis", "torso", "head", "left-shoulder", "right-shoulder", "left-hip", "right-hip"],
+  torso: ["pelvis", "torso", "head"],
   "left-arm": ["left-shoulder", "left-elbow", "left-hand"],
   "right-arm": ["right-shoulder", "right-elbow", "right-hand"],
   "left-leg": ["left-hip", "left-knee", "left-foot"],
   "right-leg": ["right-hip", "right-knee", "right-foot"],
 };
+const ARM_BODY_GROUPS = new Set(["left-arm", "right-arm"]);
 
 export interface SkeletalRuntime {
   readonly rig: RigArtifact;
@@ -465,16 +466,48 @@ function bodyGroupMembershipsByVertex(
   if (rig.mesh.bodyGroupMembershipsPerVertex !== undefined) {
     return rig.mesh.bodyGroupMembershipsPerVertex.map((memberships, vertexIndex) => {
       const ownedGroups = bodyGroups[vertexIndex] ?? new Set<string>();
-      const ownedMemberships = memberships.filter(({ bodyGroup }) => ownedGroups.has(bodyGroup));
+      const anatomicalMemberships = anatomicallyOwnedSkinningMemberships(memberships);
+      const ownedMemberships = anatomicalMemberships.filter(({ bodyGroup }) =>
+        ownedGroups.has(bodyGroup),
+      );
       const usable =
         ownedMemberships.length > 0
           ? ownedMemberships
           : [...ownedGroups].map((bodyGroup) => ({ bodyGroup, weight: 1 }));
-      const total = usable.reduce((sum, { weight }) => sum + weight, 0);
-      return usable.map(({ bodyGroup, weight }) => ({ bodyGroup, weight: weight / total }));
+      return normalizeMembershipWeights(usable);
     });
   }
-  return bodyGroups.map((groups) => [...groups].map((bodyGroup) => ({ bodyGroup, weight: 1 })));
+  return bodyGroups.map((groups) =>
+    normalizeSkinningMemberships([...groups].map((bodyGroup) => ({ bodyGroup, weight: 1 }))),
+  );
+}
+
+function normalizeSkinningMemberships(
+  memberships: readonly BodyGroupMembership[],
+): readonly BodyGroupMembership[] {
+  return normalizeMembershipWeights(anatomicallyOwnedSkinningMemberships(memberships));
+}
+
+function anatomicallyOwnedSkinningMemberships(
+  memberships: readonly BodyGroupMembership[],
+): readonly BodyGroupMembership[] {
+  const armCount = memberships.filter(({ bodyGroup }) => ARM_BODY_GROUPS.has(bodyGroup)).length;
+  const hasHead = memberships.some(({ bodyGroup }) => bodyGroup === "head");
+  const hasTorso = memberships.some(({ bodyGroup }) => bodyGroup === "torso");
+  // Triangle adjacency can join unrelated outlines; only a torso-to-one-arm boundary is a seam.
+  return (hasHead && armCount > 0) || (hasTorso && armCount > 1)
+    ? memberships.filter(({ bodyGroup }) => !ARM_BODY_GROUPS.has(bodyGroup))
+    : memberships;
+}
+
+function normalizeMembershipWeights(
+  memberships: readonly BodyGroupMembership[],
+): readonly BodyGroupMembership[] {
+  const total = memberships.reduce((sum, { weight }) => sum + weight, 0);
+  return memberships.map(({ bodyGroup, weight }) => ({
+    bodyGroup,
+    weight: weight / total,
+  }));
 }
 
 function meshAdjacency(

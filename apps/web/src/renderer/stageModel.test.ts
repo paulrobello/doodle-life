@@ -11,32 +11,45 @@ import {
   applyVoiceDeformation,
   assertStageMotionCompatible,
   BLINK_TIMING,
-  blendMotionTransition,
-  blendJointMotionTransition,
   bindSkeletonToMesh,
-  createBlinkPlayback,
+  blendJointMotionTransition,
+  blendMotionTransition,
   createBlinkCycle,
+  createBlinkPlayback,
   createBodyGroupDepthLookup,
   createPlaybackClock,
   createStageDiagnostics,
   deformMouthPlane,
   FACE_LAYER_DEPTH_OFFSET,
   groupRigTriangles,
+  MESH_DEBUG_BODY_GROUP_STYLES,
   MOTION_CROSS_FADE_DURATION_MS,
-  resolveBodyVoiceTransform,
   resolveBodyGroupDepth,
+  resolveBodyVoiceTransform,
   resolveFaceLayerDepth,
   resolveFacePose,
   resolveSkeletonDebugJointPositions,
   resolveSkeletonJointPositions,
-  sampleBlinkPlayback,
   sampleBlinkLevel,
+  sampleBlinkPlayback,
   samplePlaybackClock,
-  uploadSampledVertexPositions,
   UNLISTED_BODY_GROUP_DEPTH,
+  uploadSampledVertexPositions,
 } from "./stageModel";
 
 describe("renderer stage model", () => {
+  it("assigns a distinct debug color to every canonical mesh body group", () => {
+    expect(MESH_DEBUG_BODY_GROUP_STYLES.map(({ bodyGroup }) => bodyGroup)).toEqual([
+      "head",
+      "torso",
+      "left-arm",
+      "right-arm",
+      "left-leg",
+      "right-leg",
+    ]);
+    expect(new Set(MESH_DEBUG_BODY_GROUP_STYLES.map(({ color }) => color))).toHaveLength(6);
+  });
+
   it("partitions every rig triangle into exactly one body group", () => {
     const groups = groupRigTriangles(HAND_AUTHORED_FIXTURE_RIG);
     const indices = groups.flatMap((group) => Array.from(group.indices));

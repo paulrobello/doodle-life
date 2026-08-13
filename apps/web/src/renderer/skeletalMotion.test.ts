@@ -6,17 +6,16 @@ import {
 import { HAND_AUTHORED_FIXTURE_RIG } from "@doodle-life/rig-format/fixture";
 import { describe, expect, it } from "vitest";
 import { createCuratedJointMotionLibrary } from "../puppet/motionLibrary";
-import { createPlaybackClock, samplePlaybackClock } from "./stageModel";
-
 import {
   accumulateJointRootMotion,
   applyAuthoredFootContacts,
   createFootLockWorkspace,
   createSkeletalRuntime,
   evaluateForwardKinematics,
-  solveTwoBoneIk,
   skinVerticesLinearBlend,
+  solveTwoBoneIk,
 } from "./skeletalMotion";
+import { createPlaybackClock, samplePlaybackClock } from "./stageModel";
 
 describe("skeletal forward kinematics", () => {
   it("evaluates topological rotations and root translation without changing bone lengths", () => {
@@ -243,6 +242,90 @@ describe("mesh-geodesic linear blend skinning", () => {
     expect(normalizedInfluenceTotal(torsoWeighted, vertexIndex)).toBeCloseTo(1, 5);
   });
 
+  it("limits Wave shoulder rotation to anatomically valid torso-to-one-arm seams", () => {
+    const vertexIndex = 5;
+    const exclusiveTorso = createSkeletalRuntime(
+      rigWithVertexMemberships(vertexIndex, [{ bodyGroup: "torso", weight: 1 }]),
+    );
+    const mixedSeam = createSkeletalRuntime(
+      rigWithVertexMemberships(vertexIndex, [
+        { bodyGroup: "torso", weight: 0.6 },
+        { bodyGroup: "right-arm", weight: 0.4 },
+      ]),
+    );
+    const directHeadArm = createSkeletalRuntime(
+      rigWithConnectedBodyGroup(
+        rigWithVertexMemberships(vertexIndex, [
+          { bodyGroup: "head", weight: 0.4 },
+          { bodyGroup: "right-arm", weight: 0.6 },
+        ]),
+        "head",
+        vertexIndex,
+      ),
+    );
+    const bothArmCenter = createSkeletalRuntime(
+      rigWithConnectedBodyGroup(
+        rigWithVertexMemberships(vertexIndex, [
+          { bodyGroup: "torso", weight: 0.34 },
+          { bodyGroup: "left-arm", weight: 0.33 },
+          { bodyGroup: "right-arm", weight: 0.33 },
+        ]),
+        "left-arm",
+        vertexIndex,
+      ),
+    );
+    const hiddenHeadAdjacency = createSkeletalRuntime(
+      rigWithVertexMemberships(vertexIndex, [
+        { bodyGroup: "head", weight: 0.34 },
+        { bodyGroup: "torso", weight: 0.33 },
+        { bodyGroup: "right-arm", weight: 0.33 },
+      ]),
+    );
+    const hiddenBothArmCenter = createSkeletalRuntime(
+      rigWithVertexMemberships(vertexIndex, [
+        { bodyGroup: "torso", weight: 0.34 },
+        { bodyGroup: "left-arm", weight: 0.33 },
+        { bodyGroup: "right-arm", weight: 0.33 },
+      ]),
+    );
+    const wave = jointClipById(createCuratedJointMotionLibrary(), "wave");
+    const rotations = sampleRigLocalRotations(exclusiveTorso, wave, wave.durationMs / 2);
+    const rightShoulder = jointIndex(exclusiveTorso.rig, "right-shoulder");
+    const rotationsWithoutShoulder = new Float32Array(rotations);
+    rotationsWithoutShoulder[rightShoulder] = 0;
+    const offset = vertexIndex * 2;
+    const shoulderDisplacement = (runtime: ReturnType<typeof createSkeletalRuntime>): number => {
+      const waveVertices = skinWithLocalRotations(runtime, rotations);
+      const withoutShoulder = skinWithLocalRotations(runtime, rotationsWithoutShoulder);
+      return pointDistance(
+        waveVertices.subarray(offset, offset + 2),
+        withoutShoulder.subarray(offset, offset + 2),
+      );
+    };
+
+    expect(Math.abs(rotations[rightShoulder] ?? 0)).toBeGreaterThan(0.8);
+    for (const excluded of [
+      exclusiveTorso,
+      directHeadArm,
+      bothArmCenter,
+      hiddenHeadAdjacency,
+      hiddenBothArmCenter,
+    ]) {
+      expect(jointInfluence(excluded, vertexIndex, "right-shoulder")).toBe(0);
+      expect(shoulderDisplacement(excluded)).toBeLessThan(1e-5);
+    }
+    expect(jointInfluence(bothArmCenter, vertexIndex, "left-shoulder")).toBe(0);
+    expect(jointInfluence(mixedSeam, vertexIndex, "right-shoulder")).toBeGreaterThan(0);
+    expect(shoulderDisplacement(mixedSeam)).toBeGreaterThan(1);
+    const seamWave = skinWithLocalRotations(mixedSeam, rotations);
+    expect(
+      pointDistance(seamWave.subarray(offset, offset + 2), [
+        mixedSeam.restVertexPositions[offset] ?? 0,
+        mixedSeam.restVertexPositions[offset + 1] ?? 0,
+      ]),
+    ).toBeGreaterThan(1);
+  });
+
   it("ignores soft memberships outside a vertex's adjacent triangle groups", () => {
     const headVertex = 0;
     const runtime = createSkeletalRuntime(
@@ -264,6 +347,9 @@ describe("mesh-geodesic linear blend skinning", () => {
     for (let vertexIndex = 0; vertexIndex < runtime.vertexCount; vertexIndex += 1) {
       expect(normalizedInfluenceTotal(runtime, vertexIndex)).toBeCloseTo(1, 5);
     }
+    expect(jointInfluence(runtime, 0, "head")).toBeGreaterThan(0);
+    expect(jointInfluence(runtime, 4, "left-shoulder")).toBeGreaterThan(0);
+    expect(jointInfluence(runtime, 6, "left-hip")).toBeGreaterThan(0);
   });
 
   it("reuses caller-owned FK and skinned vertex buffers", () => {
@@ -357,12 +443,20 @@ function rigWithoutVertexMemberships(): RigArtifact {
 }
 
 function rigWithConnectedHead(rig: RigArtifact): RigArtifact {
+  return rigWithConnectedBodyGroup(rig, "head", 4);
+}
+
+function rigWithConnectedBodyGroup(
+  rig: RigArtifact,
+  bodyGroup: string,
+  vertexIndex: number,
+): RigArtifact {
   return {
     ...rig,
     mesh: {
       ...rig.mesh,
-      triangleIndices: [...rig.mesh.triangleIndices, 2, 3, 4],
-      bodyGroupPerTriangle: [...rig.mesh.bodyGroupPerTriangle, "head"],
+      triangleIndices: [...rig.mesh.triangleIndices, 2, 3, vertexIndex],
+      bodyGroupPerTriangle: [...rig.mesh.bodyGroupPerTriangle, bodyGroup],
     },
   };
 }
@@ -406,6 +500,23 @@ function bodyGroupInfluence(
   return total;
 }
 
+function jointInfluence(
+  runtime: ReturnType<typeof createSkeletalRuntime>,
+  vertexIndex: number,
+  jointName: string,
+): number {
+  let total = 0;
+  const count = runtime.skinInfluenceCounts[vertexIndex] ?? 0;
+  for (let influenceIndex = 0; influenceIndex < count; influenceIndex += 1) {
+    const offset = vertexIndex * 4 + influenceIndex;
+    const influenceName = runtime.rig.skeleton.jointNames[runtime.skinJointIndices[offset] ?? -1];
+    if (influenceName === jointName) {
+      total += runtime.skinWeights[offset] ?? 0;
+    }
+  }
+  return total;
+}
+
 function normalizedInfluenceTotal(
   runtime: ReturnType<typeof createSkeletalRuntime>,
   vertexIndex: number,
@@ -433,6 +544,44 @@ function sampleAccumulatedRootX(clip: JointMotionClip, timeMs: number): number {
   sampleJointMotionClip(clip, timeMs, rotations, sampledRoot);
   accumulateJointRootMotion(clip, timeMs, sampledRoot, accumulatedRoot);
   return accumulatedRoot[0] ?? 0;
+}
+
+function sampleRigLocalRotations(
+  runtime: ReturnType<typeof createSkeletalRuntime>,
+  clip: JointMotionClip,
+  timeMs: number,
+): Float32Array {
+  const sampledTrackRotations = new Float32Array(clip.jointNames.length);
+  sampleJointMotionClip(clip, timeMs, sampledTrackRotations, new Float32Array(2));
+  const localRotations = new Float32Array(runtime.jointCount);
+  clip.jointNames.forEach((name, trackIndex) => {
+    const rigIndex = runtime.jointIndexByName.get(name);
+    if (rigIndex !== undefined) {
+      localRotations[rigIndex] = sampledTrackRotations[trackIndex] ?? 0;
+    }
+  });
+  return localRotations;
+}
+
+function skinWithLocalRotations(
+  runtime: ReturnType<typeof createSkeletalRuntime>,
+  localRotations: Float32Array,
+): Float32Array {
+  const positions = new Float32Array(runtime.jointCount * 2);
+  const worldRotations = new Float32Array(runtime.jointCount);
+  evaluateForwardKinematics(
+    runtime,
+    localRotations,
+    new Float32Array(2),
+    positions,
+    worldRotations,
+  );
+  return skinVerticesLinearBlend(
+    runtime,
+    positions,
+    worldRotations,
+    new Float32Array(runtime.vertexCount * 2),
+  );
 }
 
 function sampleLockedFoot(

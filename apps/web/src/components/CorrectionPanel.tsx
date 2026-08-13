@@ -490,16 +490,37 @@ function SkeletonEditor({
   readonly commit: (next: CorrectionState) => void;
 }) {
   const activeJoint = useRef<string | null>(null);
+  const dragPreviewRef = useRef<{
+    readonly jointId: string;
+    readonly position: NormalizedPoint;
+  } | null>(null);
+  const [dragPreview, setDragPreview] = useState<{
+    readonly jointId: string;
+    readonly position: NormalizedPoint;
+  } | null>(null);
   const stateRef = useRef(state);
   stateRef.current = state;
   const positions = new Map(
     joints.map((joint) => [joint.id, state.jointOverrides[joint.id] ?? joint.automaticPosition]),
   );
+  if (dragPreview !== null) {
+    positions.set(dragPreview.jointId, dragPreview.position);
+  }
 
   const moveJoint = (jointId: string, point: NormalizedPoint): void => {
     const next = setJointOverride(stateRef.current, jointId, point);
     stateRef.current = next;
     commit(next);
+  };
+
+  const finishDrag = (): void => {
+    const preview = dragPreviewRef.current;
+    activeJoint.current = null;
+    dragPreviewRef.current = null;
+    setDragPreview(null);
+    if (preview !== null) {
+      moveJoint(preview.jointId, preview.position);
+    }
   };
 
   return (
@@ -521,14 +542,12 @@ function SkeletonEditor({
               event.clientY,
               event.currentTarget.getBoundingClientRect(),
             );
-            moveJoint(activeJoint.current, point);
+            const preview = { jointId: activeJoint.current, position: point };
+            dragPreviewRef.current = preview;
+            setDragPreview(preview);
           }}
-          onPointerUp={() => {
-            activeJoint.current = null;
-          }}
-          onPointerCancel={() => {
-            activeJoint.current = null;
-          }}
+          onPointerUp={finishDrag}
+          onPointerCancel={finishDrag}
         >
           {joints.map((joint) => {
             const child = positions.get(joint.id);
@@ -570,6 +589,8 @@ function SkeletonEditor({
                   onPointerDown={(event) => {
                     event.preventDefault();
                     activeJoint.current = joint.id;
+                    dragPreviewRef.current = null;
+                    setDragPreview(null);
                     event.currentTarget.setPointerCapture(event.pointerId);
                   }}
                   onKeyDown={(event) => {

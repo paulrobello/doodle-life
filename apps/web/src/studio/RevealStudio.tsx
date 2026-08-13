@@ -78,6 +78,7 @@ export function voicePreviewTransform(
 
 export function RevealStudio(props: RevealStudioProps) {
   const [showSkeletonDebug, setShowSkeletonDebug] = useState(false);
+  const [showMeshDebug, setShowMeshDebug] = useState(false);
   const [showVoiceWorkspace, setShowVoiceWorkspace] = useState(false);
   const [voiceExpression, setVoiceExpression] = useState<VoiceExpression>("rest");
   const [voicePlaybackTimeMs, setVoicePlaybackTimeMs] = useState(0);
@@ -317,6 +318,7 @@ export function RevealStudio(props: RevealStudioProps) {
             voiceLevel={voiceLevel}
             mouthExpression={props.scene.mouthExpression}
             showSkeletonDebug={showSkeletonDebug}
+            showMeshDebug={showMeshDebug}
             showRendererBadge={false}
             onCanvasReady={props.onCanvasReady}
             onDiagnostics={props.onDiagnostics}
@@ -327,9 +329,11 @@ export function RevealStudio(props: RevealStudioProps) {
             selectedMotion={props.selectedMotion}
             playing={props.playing}
             showSkeletonDebug={showSkeletonDebug}
+            showMeshDebug={showMeshDebug}
             onMotionChange={props.onSelectedMotionChange}
             onPlayingChange={props.onPlayingChange}
             onShowSkeletonDebugChange={setShowSkeletonDebug}
+            onShowMeshDebugChange={setShowMeshDebug}
           />
 
           <div

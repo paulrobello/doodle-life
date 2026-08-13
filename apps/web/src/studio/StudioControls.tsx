@@ -1,6 +1,6 @@
 import { type CSSProperties, useId } from "react";
 
-import type { MouthExpression } from "../renderer/stageModel";
+import { MESH_DEBUG_BODY_GROUP_STYLES, type MouthExpression } from "../renderer/stageModel";
 
 export type SceneShape = "none" | "star" | "sun";
 
@@ -44,9 +44,11 @@ export interface MotionControlsProps {
   readonly selectedMotion: string;
   readonly playing: boolean;
   readonly showSkeletonDebug: boolean;
+  readonly showMeshDebug: boolean;
   readonly onMotionChange: (motionId: string) => void;
   readonly onPlayingChange: (playing: boolean) => void;
   readonly onShowSkeletonDebugChange: (visible: boolean) => void;
+  readonly onShowMeshDebugChange: (visible: boolean) => void;
 }
 
 export interface StudioControlsProps {
@@ -154,9 +156,11 @@ export function MotionControls({
   selectedMotion,
   playing,
   showSkeletonDebug,
+  showMeshDebug,
   onMotionChange,
   onPlayingChange,
   onShowSkeletonDebugChange,
+  onShowMeshDebugChange,
 }: MotionControlsProps) {
   return (
     <aside className="motion-controls studio-controls studio-card" aria-label="Motion controls">
@@ -194,6 +198,51 @@ export function MotionControls({
         >
           Skeleton debug
         </button>
+        <button
+          type="button"
+          data-mesh-debug-control="true"
+          aria-pressed={showMeshDebug}
+          aria-label={showMeshDebug ? "Hide mesh overlay" : "Show mesh overlay"}
+          style={TOUCH_TARGET_STYLE}
+          onClick={() => onShowMeshDebugChange(!showMeshDebug)}
+        >
+          Mesh debug
+        </button>
+        {showMeshDebug ? (
+          <div data-mesh-debug-legend="true" style={{ marginTop: 8 }}>
+            <strong>Mesh ownership</strong>
+            <ul
+              aria-label="Mesh ownership colors"
+              style={{
+                display: "flex",
+                flexWrap: "wrap",
+                gap: "6px 12px",
+                listStyle: "none",
+                margin: "6px 0 0",
+                padding: 0,
+              }}
+            >
+              {MESH_DEBUG_BODY_GROUP_STYLES.map(({ bodyGroup, label, cssColor }) => (
+                <li
+                  key={bodyGroup}
+                  style={{ alignItems: "center", display: "inline-flex", gap: 5 }}
+                >
+                  <span
+                    aria-hidden="true"
+                    style={{
+                      backgroundColor: cssColor,
+                      border: "1px solid rgba(255, 255, 255, 0.72)",
+                      borderRadius: 999,
+                      height: 10,
+                      width: 10,
+                    }}
+                  />
+                  {label}
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : null}
       </fieldset>
     </aside>
   );

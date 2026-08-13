@@ -20,6 +20,16 @@ import {
 } from "pixi.js";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import {
+  accumulateJointRootMotion,
+  applyAuthoredFootContacts,
+  createFootLockWorkspace,
+  createSkeletalRuntime,
+  evaluateForwardKinematics,
+  type FootLockWorkspace,
+  type SkeletalRuntime,
+  skinVerticesLinearBlend,
+} from "./skeletalMotion";
+import {
   assertSourceOnlyCanvasMatchesRig,
   createFaceTextureCanvases,
   type SourceOnlyCanvas,
@@ -28,44 +38,35 @@ import {
   applyBlinkDeformation,
   applyVoiceDeformation,
   assertStageMotionCompatible,
-  bindSkeletonToMesh,
   BLINK_CLOSE_FACTOR,
+  bindSkeletonToMesh,
   blendJointMotionTransition,
   blendMotionTransition,
+  composeFaceLayerTransform,
   createBlinkPlayback,
   createBodyGroupDepthLookup,
   createPlaybackClock,
   createStageDiagnostics,
-  composeFaceLayerTransform,
   deformMouthPlane,
   groupRigTriangles,
   isJointMotionClip,
-  resolveBodyVoiceTransform,
+  type MouthExpression,
   resolveBodyGroupDepth,
+  resolveBodyVoiceTransform,
   resolveFaceLayerDepth,
   resolveFacePose,
+  resolveMeshDebugBodyGroupColor,
   resolveSkeletonDebugJointPositions,
-  sampleBlinkPlayback,
   STAGE_SOURCE_FIT_RATIO,
   type StageBackdropTransform,
   type StageDiagnostics,
   type StageLayerOverrides,
   type StageSceneTransform,
   type StageShape,
-  type MouthExpression,
+  sampleBlinkPlayback,
   samplePlaybackClock,
   uploadSampledVertexPositions,
 } from "./stageModel";
-import {
-  accumulateJointRootMotion,
-  applyAuthoredFootContacts,
-  createFootLockWorkspace,
-  createSkeletalRuntime,
-  evaluateForwardKinematics,
-  type FootLockWorkspace,
-  skinVerticesLinearBlend,
-  type SkeletalRuntime,
-} from "./skeletalMotion";
 
 const STAGE_SIZE = 720;
 const EMPTY_JOINT_POSITIONS: readonly number[] = [];
@@ -86,6 +87,7 @@ export interface PuppetStageProps {
   readonly voiceLevel?: number;
   readonly mouthExpression: MouthExpression;
   readonly showSkeletonDebug?: boolean;
+  readonly showMeshDebug?: boolean;
   readonly showRendererBadge?: boolean;
   readonly onCanvasReady?: (canvas: HTMLCanvasElement | null) => void;
   readonly onDiagnostics?: (diagnostics: StageDiagnostics) => void;
@@ -101,6 +103,11 @@ interface BackdropAsset {
 interface RuntimeMesh {
   readonly mesh: MeshSimple;
   readonly positionBuffer: Buffer;
+}
+
+interface MeshDebugGroupEdges {
+  readonly bodyGroup: string;
+  readonly edges: Uint32Array;
 }
 
 interface Runtime {
@@ -124,6 +131,8 @@ interface Runtime {
   readonly caption: Text;
   readonly shape: Graphics;
   readonly skeletonDebug: Graphics;
+  readonly meshDebug: Graphics;
+  meshDebugEdges: readonly MeshDebugGroupEdges[] | null;
   texture: Texture;
   readonly faceTextures: readonly Texture[];
   backdrop: BackdropAsset | null;
@@ -235,6 +244,61 @@ function drawSkeletonDebug(
       .fill({ color: 0xf4b942, alpha: 0.96 })
       .stroke({ color: 0x17324d, width: 1.3 });
   }
+}
+
+function createMeshDebugEdges(triangleIndices: ArrayLike<number>): Uint32Array {
+  const edgeKeys = new Set<string>();
+  const edges: number[] = [];
+  for (let triangleIndex = 0; triangleIndex < triangleIndices.length; triangleIndex += 3) {
+    const first = triangleIndices[triangleIndex] ?? 0;
+    const second = triangleIndices[triangleIndex + 1] ?? 0;
+    const third = triangleIndices[triangleIndex + 2] ?? 0;
+    for (const [from, to] of [
+      [first, second],
+      [second, third],
+      [third, first],
+    ] as const) {
+      const minimum = Math.min(from, to);
+      const maximum = Math.max(from, to);
+      const key = `${minimum}:${maximum}`;
+      if (!edgeKeys.has(key)) {
+        edgeKeys.add(key);
+        edges.push(minimum, maximum);
+      }
+    }
+  }
+  return new Uint32Array(edges);
+}
+
+function drawMeshDebug(
+  graphics: Graphics,
+  rig: RigArtifact,
+  vertexPositions: ArrayLike<number>,
+  cachedEdges: readonly MeshDebugGroupEdges[] | null,
+): readonly MeshDebugGroupEdges[] {
+  const groupedEdges =
+    cachedEdges ??
+    groupRigTriangles(rig).map(({ name, indices }) => ({
+      bodyGroup: name,
+      edges: createMeshDebugEdges(indices),
+    }));
+  graphics.clear();
+  graphics.visible = true;
+  for (const { bodyGroup, edges } of groupedEdges) {
+    for (let edgeIndex = 0; edgeIndex < edges.length; edgeIndex += 2) {
+      const from = edges[edgeIndex] ?? 0;
+      const to = edges[edgeIndex + 1] ?? 0;
+      graphics
+        .moveTo(vertexPositions[from * 2] ?? 0, vertexPositions[from * 2 + 1] ?? 0)
+        .lineTo(vertexPositions[to * 2] ?? 0, vertexPositions[to * 2 + 1] ?? 0);
+    }
+    graphics.stroke({
+      color: resolveMeshDebugBodyGroupColor(bodyGroup),
+      width: 1.35,
+      alpha: 0.88,
+    });
+  }
+  return groupedEdges;
 }
 
 export function PuppetStage(props: PuppetStageProps) {
@@ -370,7 +434,12 @@ export function PuppetStage(props: PuppetStageProps) {
       skeletonDebug.label = "skeleton-debug-overlay";
       skeletonDebug.zIndex = 2_000;
       skeletonDebug.visible = false;
+      const meshDebug = new Graphics();
+      meshDebug.label = "mesh-debug-overlay";
+      meshDebug.zIndex = 1_900;
+      meshDebug.visible = false;
       const skeletonBindings = bindSkeletonToMesh(props.rig);
+      puppet.addChild(meshDebug);
       puppet.addChild(skeletonDebug);
       const caption = new Text({
         text: "",
@@ -404,6 +473,8 @@ export function PuppetStage(props: PuppetStageProps) {
         caption,
         shape,
         skeletonDebug,
+        meshDebug,
+        meshDebugEdges: null,
         texture,
         faceTextures,
         backdrop: null,
@@ -664,6 +735,17 @@ export function PuppetStage(props: PuppetStageProps) {
           debugJointPositions,
           showSkeletonDebug,
         );
+        if (latest.showMeshDebug ?? false) {
+          runtime.meshDebugEdges = drawMeshDebug(
+            runtime.meshDebug,
+            latest.rig,
+            runtime.sampledVertexPositions,
+            runtime.meshDebugEdges,
+          );
+        } else if (runtime.meshDebug.visible) {
+          runtime.meshDebug.clear();
+          runtime.meshDebug.visible = false;
+        }
 
         const baseScale = Math.min(
           (STAGE_SIZE * STAGE_SOURCE_FIT_RATIO) / sourceWidth,
@@ -821,6 +903,7 @@ export function PuppetStage(props: PuppetStageProps) {
       data-renderer={rendererName}
       data-rig-provenance={props.rig.provenance.kind}
       data-skeleton-overlay={props.showSkeletonDebug ? "visible" : "hidden"}
+      data-mesh-overlay={props.showMeshDebug ? "visible" : "hidden"}
       data-face-layer-depth={displayedLayerDepths.face}
       data-left-arm-layer-depth={displayedLayerDepths.leftArm}
       data-right-arm-layer-depth={displayedLayerDepths.rightArm}
@@ -833,6 +916,7 @@ export function PuppetStage(props: PuppetStageProps) {
         <p className="renderer-badge" aria-live="polite">
           <span aria-hidden="true">◆</span> {rendererName} · source pixels only
           {props.showSkeletonDebug ? " · skeleton debug overlay" : ""}
+          {props.showMeshDebug ? " · mesh debug overlay" : ""}
         </p>
       )}
       {backdropError === undefined ? null : (
