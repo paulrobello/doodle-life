@@ -46,6 +46,7 @@ const JOINT_NAMES = [
 ] as const;
 
 const PARENT_INDICES = [-1, 0, 1, 1, 3, 4, 1, 6, 7, 0, 9, 10, 0, 12, 13] as const;
+const LEG_JOINT_INDICES = [9, 10, 11, 12, 13, 14] as const;
 
 const BODY_GROUP_JOINT_CHAINS = [
   { group: "head", joints: [2] },
@@ -122,6 +123,8 @@ interface UpperLimbTrace {
 
 interface JointInference {
   readonly confidence: readonly number[];
+  readonly enabled: readonly boolean[];
+  readonly hasSeparatedLegs: boolean;
   readonly measured: readonly boolean[];
   readonly points: readonly NormalizedPoint[];
 }
@@ -241,7 +244,15 @@ export async function createAutomaticRig(
     bounds.x + point.x * (bounds.width - 1),
     bounds.y + point.y * (bounds.height - 1),
   ]);
-  const mesh = createGridMesh(artwork.width, artwork.height, bounds, jointRestPositions);
+  const gridMesh = createGridMesh(artwork.width, artwork.height, bounds, jointRestPositions);
+  const mesh = jointInference.hasSeparatedLegs
+    ? gridMesh
+    : {
+        ...gridMesh,
+        bodyGroupPerTriangle: gridMesh.bodyGroupPerTriangle.map((bodyGroup) =>
+          bodyGroup === "left-leg" || bodyGroup === "right-leg" ? "torso" : bodyGroup,
+        ),
+      };
   const analysisArtwork = createArtworkAnalysisInput(artwork);
   const analysisBounds = jointAnalysis.bounds;
   const faceControlRegions =
@@ -310,10 +321,14 @@ export async function createAutomaticRig(
       parentIndices: PARENT_INDICES,
       restPositions: jointRestPositions,
       confidence: jointInference.confidence,
-      visibility: jointInference.measured.map((measured) =>
-        measured ? ("visible" as const) : ("inferred" as const),
+      visibility: jointInference.enabled.map((enabled, index) =>
+        !enabled
+          ? ("absent" as const)
+          : jointInference.measured[index]
+            ? ("visible" as const)
+            : ("inferred" as const),
       ),
-      enabledFlags: JOINT_NAMES.map(() => true),
+      enabledFlags: jointInference.enabled,
     },
     faceControlRegions,
     ...(artwork.sourceDrawing === undefined
@@ -345,9 +360,10 @@ function inferJointPoints(
   const confidence = TEMPLATE_FALLBACK_CONFIDENCE.map((value) =>
     roundConfidence(value * evidenceScale),
   );
+  const enabled = JOINT_NAMES.map(() => true);
   const measured = JOINT_NAMES.map(() => false);
   if (bounds === null) {
-    return { confidence, measured, points: JOINT_POINTS };
+    return { confidence, enabled, hasSeparatedLegs: false, measured, points: JOINT_POINTS };
   }
   const points = JOINT_POINTS.map((point) => ({ ...point }));
   const recordMeasurement = (
@@ -361,18 +377,10 @@ function inferJointPoints(
   };
   let torsoCenterX = bounds.x + (bounds.width - 1) / 2;
   const hipSpan = findTorsoSpan(analysis.visualMask, sourceWidth, bounds, 0.66, 0.74, true);
-  const hasSeparatedHips =
-    hipSpan !== null && hipSpan.right - hipSpan.left >= Math.max(8, bounds.width * 0.04);
-  const shoulderSpan = findTorsoSpan(
-    analysis.visualMask,
-    sourceWidth,
-    bounds,
-    0.41,
-    0.5,
-    hasSeparatedHips,
-  );
+  const hasSeparatedLegs = hasSeparatedLowerLimbs(analysis.visualMask, sourceWidth, bounds);
+  const shoulderSpan = findTorsoSpan(analysis.visualMask, sourceWidth, bounds, 0.41, 0.5, true);
   if (shoulderSpan !== null) {
-    const refineBodySplits =
+    const refineArmSplits =
       shoulderSpan.right - shoulderSpan.left >= Math.max(8, bounds.width * 0.04);
     torsoCenterX = (shoulderSpan.left + shoulderSpan.right) / 2;
     recordMeasurement(3, { ...points[3], x: normalizedX(shoulderSpan.left, bounds) }, 0.62);
@@ -383,7 +391,7 @@ function inferJointPoints(
       bounds,
       shoulderSpan.left,
       "left",
-      refineBodySplits,
+      refineArmSplits,
     );
     if (leftArm !== null) {
       recordMeasurement(3, normalizedPoint(leftArm.shoulder, bounds), 0.88);
@@ -396,7 +404,7 @@ function inferJointPoints(
       bounds,
       shoulderSpan.right,
       "right",
-      refineBodySplits,
+      refineArmSplits,
     );
     if (rightArm !== null) {
       recordMeasurement(6, normalizedPoint(rightArm.shoulder, bounds), 0.88);
@@ -411,7 +419,7 @@ function inferJointPoints(
     if (
       leftDetectedShoulder !== undefined &&
       rightDetectedShoulder !== undefined &&
-      refineBodySplits
+      refineArmSplits
     ) {
       torsoCenterX = (leftDetectedShoulder.x + rightDetectedShoulder.x) / 2;
     }
@@ -425,8 +433,8 @@ function inferJointPoints(
       shoulderCenterY - (bounds.height - 1) * 0.04;
     recordMeasurement(1, normalizedPoint({ x: torsoCenterX, y: torsoY }, bounds), 0.82);
   }
-  if (hipSpan !== null) {
-    const refineBodySplits = hipSpan.right - hipSpan.left >= Math.max(8, bounds.width * 0.04);
+  if (hasSeparatedLegs && hipSpan !== null) {
+    const refineLegSplits = hipSpan.right - hipSpan.left >= Math.max(8, bounds.width * 0.04);
     const hipY =
       findLowerBodyJunctionY(analysis.visualMask, sourceWidth, bounds, hipSpan) ??
       bounds.y + points[9].y * (bounds.height - 1);
@@ -439,7 +447,7 @@ function inferJointPoints(
         hipY,
         centerX,
         "left",
-        refineBodySplits,
+        refineLegSplits,
       ) ?? hipSpan.left;
     const rightHipX =
       findLowerLimbAttachmentX(
@@ -449,7 +457,7 @@ function inferJointPoints(
         hipY,
         centerX,
         "right",
-        refineBodySplits,
+        refineLegSplits,
       ) ?? hipSpan.right;
     recordMeasurement(
       9,
@@ -519,6 +527,9 @@ function inferJointPoints(
     recordMeasurement(2, normalizedPoint(rasterSkeleton.headCenter, bounds), 0.88);
   }
   for (const branch of rasterSkeleton?.terminalBranches ?? []) {
+    if ((branch.kind === "left-leg" || branch.kind === "right-leg") && !hasSeparatedLegs) {
+      continue;
+    }
     const jointIndices =
       branch.kind === "left-arm"
         ? ([3, 4, 5] as const)
@@ -541,7 +552,14 @@ function inferJointPoints(
     recordMeasurement(7, drawnArms.right.elbow, 0.94);
     recordMeasurement(8, drawnArms.right.hand, 0.92);
   }
-  return { confidence, measured, points };
+  if (!hasSeparatedLegs) {
+    for (const jointIndex of LEG_JOINT_INDICES) {
+      confidence[jointIndex] = 0;
+      enabled[jointIndex] = false;
+      measured[jointIndex] = false;
+    }
+  }
+  return { confidence, enabled, hasSeparatedLegs, measured, points };
 }
 
 interface BrushStrokePath {
@@ -1641,6 +1659,56 @@ function foregroundRuns(
     }
   }
   return runs;
+}
+
+function hasSeparatedLowerLimbs(
+  mask: Uint8ClampedArray,
+  sourceWidth: number,
+  bounds: NonNullable<LocalArtworkAnalysis["bounds"]>,
+): boolean {
+  const maximumY = bounds.y + bounds.height - 1;
+  const centerX = bounds.x + (bounds.width - 1) / 2;
+  for (const cut of [0.78, 0.82, 0.86, 0.9]) {
+    const minimumY = Math.round(bounds.y + cut * (bounds.height - 1));
+    const pixelIndices: number[] = [];
+    for (let y = minimumY; y <= maximumY; y += 1) {
+      for (let x = bounds.x; x < bounds.x + bounds.width; x += 1) {
+        const pixelIndex = y * sourceWidth + x;
+        if (mask[pixelIndex] > 0) {
+          pixelIndices.push(pixelIndex);
+        }
+      }
+    }
+
+    const minimumVerticalSpan = Math.max(4, (maximumY - minimumY + 1) * 0.35);
+    const lowerLimbComponents = collectConnectedPixelComponents(pixelIndices, sourceWidth)
+      .map((component) => {
+        let minimumX = Number.POSITIVE_INFINITY;
+        let maximumX = Number.NEGATIVE_INFINITY;
+        let minimumComponentY = Number.POSITIVE_INFINITY;
+        let maximumComponentY = Number.NEGATIVE_INFINITY;
+        for (const pixelIndex of component) {
+          const x = pixelIndex % sourceWidth;
+          const y = Math.floor(pixelIndex / sourceWidth);
+          minimumX = Math.min(minimumX, x);
+          maximumX = Math.max(maximumX, x);
+          minimumComponentY = Math.min(minimumComponentY, y);
+          maximumComponentY = Math.max(maximumComponentY, y);
+        }
+        return {
+          centerX: (minimumX + maximumX) / 2,
+          verticalSpan: maximumComponentY - minimumComponentY + 1,
+        };
+      })
+      .filter((component) => component.verticalSpan >= minimumVerticalSpan);
+    if (
+      lowerLimbComponents.some((component) => component.centerX < centerX) &&
+      lowerLimbComponents.some((component) => component.centerX > centerX)
+    ) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function foregroundColumnRuns(

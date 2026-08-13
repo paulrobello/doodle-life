@@ -13,6 +13,7 @@ import { analyzeArtworkLocally } from "../artwork/analysis";
 import { type CanonicalArtwork, createCanonicalArtwork } from "../artwork/core";
 import type { DrawingDocument, DrawingStroke } from "../artwork/drawing";
 import { bindSkeletonToMesh, resolveSkeletonJointPositions } from "../renderer/stageModel";
+import { correctionJointsFromRig } from "../studio/projectState";
 import {
   createAutomaticRig,
   createStrokeConnectivityGraph,
@@ -54,26 +55,31 @@ describe("automatic puppet rig", () => {
     expect(first.mesh.textureUVs).toHaveLength(first.mesh.restPositions.length);
     expect(first.mesh.triangleIndices).toHaveLength(24 * 24 * 2 * 3);
     expect(new Set(first.mesh.bodyGroupPerTriangle)).toEqual(
-      new Set(["head", "torso", "left-arm", "right-arm", "left-leg", "right-leg"]),
+      new Set(["head", "torso", "left-arm", "right-arm"]),
     );
     expect(first.skeleton.jointNames).toContain("left-foot");
     expect(first.skeleton.jointNames).toContain("right-foot");
     expectNormalizedJoint(first, analysis.bounds, "left-shoulder", 0.38, 0.36);
     expectNormalizedJoint(first, analysis.bounds, "right-shoulder", 0.62, 0.36);
     expectNormalizedJoint(first, analysis.bounds, "pelvis", 0.5, 0.7);
-    expectNormalizedJoint(first, analysis.bounds, "left-hip", 0.44, 0.78);
-    expectNormalizedJoint(first, analysis.bounds, "right-hip", 0.56, 0.78);
+    for (const jointName of [
+      "left-hip",
+      "left-knee",
+      "left-foot",
+      "right-hip",
+      "right-knee",
+      "right-foot",
+    ]) {
+      const jointIndex = first.skeleton.jointNames.indexOf(jointName);
+      expect(first.skeleton.visibility[jointIndex]).toBe("absent");
+      expect(first.skeleton.enabledFlags[jointIndex]).toBe(false);
+    }
 
     const leftShoulder = jointPosition(first, "left-shoulder");
     const rightShoulder = jointPosition(first, "right-shoulder");
-    const leftHip = jointPosition(first, "left-hip");
-    const rightHip = jointPosition(first, "right-hip");
     const centerX = analysis.bounds.x + (analysis.bounds.width - 1) / 2;
     expect(centerX - leftShoulder[0]).toBeCloseTo(rightShoulder[0] - centerX, 10);
-    expect(centerX - leftHip[0]).toBeCloseTo(rightHip[0] - centerX, 10);
     expect(leftShoulder[1]).toBe(rightShoulder[1]);
-    expect(leftHip[1]).toBe(rightHip[1]);
-    expect(leftHip[1]).toBeGreaterThan(first.skeleton.restPositions[1] ?? 0);
     expect(first.faceControlRegions?.map((region) => region.name)).toEqual([
       "left-eye",
       "right-eye",
@@ -252,6 +258,61 @@ describe("automatic puppet rig", () => {
     expect(new Set(rig.skeleton.confidence).size).toBeGreaterThan(2);
     expect(rig.sourceDrawing).toBeUndefined();
   });
+
+  it.each(["skirt", "dress", "mermaid"] as const)(
+    "keeps %s arms measured without inventing separated legs",
+    async (silhouette) => {
+      const artwork = await createSingleLowerBodyArtwork(silhouette);
+      const sourceBytes = new Uint8ClampedArray(artwork.data);
+      const sourceHash = artwork.sourceHash;
+      const rig = await createAutomaticRig(artwork, analyzeArtworkLocally(artwork));
+
+      for (const jointName of [
+        "left-shoulder",
+        "left-elbow",
+        "left-hand",
+        "right-shoulder",
+        "right-elbow",
+        "right-hand",
+      ]) {
+        const jointIndex = rig.skeleton.jointNames.indexOf(jointName);
+        expect.soft(rig.skeleton.visibility[jointIndex], jointName).toBe("visible");
+        expect.soft(rig.skeleton.enabledFlags[jointIndex], jointName).toBe(true);
+      }
+      expect(jointPosition(rig, "left-hand")[0]).toBeLessThan(60);
+      expect(jointPosition(rig, "right-hand")[0]).toBeGreaterThan(160);
+
+      for (const jointName of [
+        "left-hip",
+        "left-knee",
+        "left-foot",
+        "right-hip",
+        "right-knee",
+        "right-foot",
+      ]) {
+        const jointIndex = rig.skeleton.jointNames.indexOf(jointName);
+        expect.soft(rig.skeleton.visibility[jointIndex], jointName).toBe("absent");
+        expect.soft(rig.skeleton.enabledFlags[jointIndex], jointName).toBe(false);
+        expect.soft(rig.skeleton.confidence[jointIndex], jointName).toBe(0);
+      }
+      expect(new Set(rig.mesh.bodyGroupPerTriangle)).not.toContain("left-leg");
+      expect(new Set(rig.mesh.bodyGroupPerTriangle)).not.toContain("right-leg");
+      expect(correctionJointsFromRig(rig, artwork).map((joint) => joint.id)).toEqual([
+        "pelvis",
+        "torso",
+        "head",
+        "left-shoulder",
+        "left-elbow",
+        "left-hand",
+        "right-shoulder",
+        "right-elbow",
+        "right-hand",
+      ]);
+      expect(rig.artifacts.originalTexture.contentHash).toBe(`sha256:${sourceHash}`);
+      expect(artwork.sourceHash).toBe(sourceHash);
+      expect(artwork.data).toEqual(sourceBytes);
+    },
+  );
 
   it("uses a deterministic drawn-stroke graph to place hanging arms and persist pressure", async () => {
     const { artwork, document } = await createDrawnHangingArmFixture("right-arm");
@@ -837,7 +898,7 @@ describe("curated puppet motions", () => {
 });
 
 async function createRig(width: number, height: number): Promise<RigArtifact> {
-  const artwork = await createPersonArtwork(width, height);
+  const artwork = await createStickFigureArtwork(width, height);
   return createAutomaticRig(artwork, analyzeArtworkLocally(artwork));
 }
 
@@ -1240,6 +1301,38 @@ async function createOutstretchedReferenceFigureArtwork(
   drawThickSegment(data, width, height, 120, 245, 125, 285, 3, color);
   drawThickSegment(data, width, height, 125, 285, 127, 328, 3, color);
   drawThickSegment(data, width, height, 127, 328, 155, 328, 3, color);
+  return createCanonicalArtwork({ width, height, data });
+}
+
+async function createSingleLowerBodyArtwork(
+  silhouette: "skirt" | "dress" | "mermaid",
+): Promise<CanonicalArtwork> {
+  const width = 220;
+  const height = 360;
+  const data = new Uint8ClampedArray(width * height * 4);
+  const color = [45, 30, 60, 255] as const;
+  const bodyTop = 105;
+  const bodyBottom = 330;
+
+  for (let y = bodyTop; y <= bodyBottom; y += 1) {
+    const progress = (y - bodyTop) / (bodyBottom - bodyTop);
+    const halfWidth =
+      silhouette === "skirt"
+        ? 22 + 54 * Math.max(0, (progress - 0.3) / 0.7)
+        : silhouette === "dress"
+          ? 25 + 18 * progress
+          : 26 - 18 * progress;
+    for (let x = Math.ceil(110 - halfWidth); x <= Math.floor(110 + halfWidth); x += 1) {
+      data.set(color, (y * width + x) * 4);
+    }
+  }
+
+  drawRing(data, width, height, 110, 65, 34, 4, color);
+  drawThickSegment(data, width, height, 110, 99, 110, bodyTop, 5, color);
+  drawThickSegment(data, width, height, 88, 135, 55, 158, 5, color);
+  drawThickSegment(data, width, height, 55, 158, 15, 178, 5, color);
+  drawThickSegment(data, width, height, 132, 135, 165, 158, 5, color);
+  drawThickSegment(data, width, height, 165, 158, 205, 178, 5, color);
   return createCanonicalArtwork({ width, height, data });
 }
 

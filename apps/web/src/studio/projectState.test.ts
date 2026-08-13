@@ -67,7 +67,19 @@ describe("accepted project corrections", () => {
     const mouth = accepted.rig.faceControlRegions?.find((region) => region.name === "mouth");
     expect(mouth).toBeDefined();
     expect(mouth?.sourcePixelIndices?.length ?? 0).toBeGreaterThan(0);
-    expect(correctionJointsFromRig(accepted.rig, source)).toHaveLength(15);
+    expect(correctionJointsFromRig(accepted.rig, source).map((joint) => joint.id)).toEqual([
+      "pelvis",
+      "torso",
+      "head",
+      "left-shoulder",
+      "left-elbow",
+      "left-hand",
+      "right-shoulder",
+      "right-elbow",
+      "right-hand",
+    ]);
+    expect(new Set(accepted.rig.mesh.bodyGroupPerTriangle)).not.toContain("left-leg");
+    expect(new Set(accepted.rig.mesh.bodyGroupPerTriangle)).not.toContain("right-leg");
   });
 
   it("rebuilds triangle ownership around a corrected shoulder", async () => {

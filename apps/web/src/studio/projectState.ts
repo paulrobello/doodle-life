@@ -100,6 +100,19 @@ export async function createAcceptedCharacter(
   }
 
   const restPositions = correctedJointPositions(automaticRig, artwork, corrections);
+  const gridMesh = createGridMesh(artwork.width, artwork.height, analysis.bounds, restPositions);
+  const hasSeparatedLegs = ["left-hip", "right-hip"].every((jointName) => {
+    const jointIndex = automaticRig.skeleton.jointNames.indexOf(jointName);
+    return jointIndex >= 0 && automaticRig.skeleton.enabledFlags[jointIndex];
+  });
+  const mesh = hasSeparatedLegs
+    ? gridMesh
+    : {
+        ...gridMesh,
+        bodyGroupPerTriangle: gridMesh.bodyGroupPerTriangle.map((bodyGroup) =>
+          bodyGroup === "left-leg" || bodyGroup === "right-leg" ? "torso" : bodyGroup,
+        ),
+      };
   const correctedRig = parseRigArtifact({
     ...automaticRig,
     provenance: {
@@ -107,7 +120,7 @@ export async function createAcceptedCharacter(
       description:
         "Accepted browser-local mask and geometry corrections applied to the automatic result; no visible RGB was generated or replaced.",
     },
-    mesh: createGridMesh(artwork.width, artwork.height, analysis.bounds, restPositions),
+    mesh,
     skeleton: {
       ...automaticRig.skeleton,
       restPositions,
@@ -121,19 +134,24 @@ export function correctionJointsFromRig(
   rig: RigArtifact,
   artwork: Pick<CanonicalArtwork, "width" | "height">,
 ): readonly CorrectionJoint[] {
-  return rig.skeleton.jointNames.map((name, index) => {
+  return rig.skeleton.jointNames.flatMap((name, index): readonly CorrectionJoint[] => {
+    if (!rig.skeleton.enabledFlags[index]) {
+      return [];
+    }
     const parentIndex = rig.skeleton.parentIndices[index] ?? -1;
-    return {
-      id: name,
-      label: name.replaceAll("-", " "),
-      parentId: parentIndex < 0 ? null : (rig.skeleton.jointNames[parentIndex] ?? null),
-      automaticPosition: {
-        x: (rig.skeleton.restPositions[index * 2] ?? 0) / artwork.width,
-        y: (rig.skeleton.restPositions[index * 2 + 1] ?? 0) / artwork.height,
+    return [
+      {
+        id: name,
+        label: name.replaceAll("-", " "),
+        parentId: parentIndex < 0 ? null : (rig.skeleton.jointNames[parentIndex] ?? null),
+        automaticPosition: {
+          x: (rig.skeleton.restPositions[index * 2] ?? 0) / artwork.width,
+          y: (rig.skeleton.restPositions[index * 2 + 1] ?? 0) / artwork.height,
+        },
+        confidence: rig.skeleton.confidence[index] ?? 0,
+        visibility: rig.skeleton.visibility[index] ?? "inferred",
       },
-      confidence: rig.skeleton.confidence[index] ?? 0,
-      visibility: rig.skeleton.visibility[index] ?? "inferred",
-    };
+    ];
   });
 }
 
