@@ -38,6 +38,21 @@ export type CuratedMotionLibrary = readonly [
   MotionClip,
 ];
 
+export interface MotionLibraryBuildMeasurement {
+  readonly durationMs: number;
+  readonly clipCount: number;
+  readonly vertexCount: number;
+  readonly vertexInfluencePassCount: number;
+  readonly jointIndexCount: number;
+  readonly preparedJointChainCount: number;
+  readonly preparedJointSegmentCount: number;
+}
+
+export interface MotionLibraryBuildInstrumentation {
+  now(): number;
+  record(measurement: MotionLibraryBuildMeasurement): void;
+}
+
 interface MotionSpecification {
   readonly name: string;
   readonly durationMs: number;
@@ -73,27 +88,64 @@ const FRAME_PHASES = [0, 0.25, 0.5, 0.75, 1] as const;
 const DEPTH_PRIORITY = ["left-leg", "right-leg", "torso", "head", "left-arm", "right-arm"] as const;
 
 /** Bakes ten deterministic geometry-only motion tracks for one validated rig. */
-export function createCuratedMotionLibrary(rig: RigArtifact): CuratedMotionLibrary {
+export function createCuratedMotionLibrary(
+  rig: RigArtifact,
+  instrumentation?: MotionLibraryBuildInstrumentation,
+): CuratedMotionLibrary {
+  const startedAt = instrumentation?.now();
   const validatedRig = parseRigArtifact(rig);
-  return deepFreezeContract([
-    createMotionClip("idle", validatedRig),
-    createMotionClip("walk", validatedRig),
-    createMotionClip("run", validatedRig),
-    createMotionClip("wave", validatedRig),
-    createMotionClip("jump", validatedRig),
-    createMotionClip("happy-dance", validatedRig),
-    createMotionClip("surprise", validatedRig),
-    createMotionClip("bow", validatedRig),
-    createMotionClip("sway", validatedRig),
-    createMotionClip("rest", validatedRig),
+  const bounds = meshBounds(validatedRig.mesh.restPositions);
+  const jointIndexes = indexJointNames(validatedRig);
+  const jointChains = prepareJointChains(validatedRig, jointIndexes);
+  const counters = { vertexInfluencePassCount: 0 };
+  const vertexInfluences = inferVertexInfluences(validatedRig, bounds, jointChains, counters);
+  const buildContext: MotionBuildContext = {
+    rig: validatedRig,
+    bounds,
+    jointChains,
+    vertexInfluences,
+  };
+  const library: CuratedMotionLibrary = deepFreezeContract([
+    createMotionClip("idle", buildContext),
+    createMotionClip("walk", buildContext),
+    createMotionClip("run", buildContext),
+    createMotionClip("wave", buildContext),
+    createMotionClip("jump", buildContext),
+    createMotionClip("happy-dance", buildContext),
+    createMotionClip("surprise", buildContext),
+    createMotionClip("bow", buildContext),
+    createMotionClip("sway", buildContext),
+    createMotionClip("rest", buildContext),
   ]);
+
+  if (instrumentation !== undefined && startedAt !== undefined) {
+    instrumentation.record({
+      durationMs: instrumentation.now() - startedAt,
+      clipCount: library.length,
+      vertexCount: validatedRig.mesh.restPositions.length / 2,
+      vertexInfluencePassCount: counters.vertexInfluencePassCount,
+      jointIndexCount: jointIndexes.size,
+      preparedJointChainCount: jointChains.size,
+      preparedJointSegmentCount: [...jointChains.values()].reduce(
+        (count, chain) => count + chain.segments.length,
+        0,
+      ),
+    });
+  }
+  return library;
 }
 
-function createMotionClip(id: CuratedMotionId, rig: RigArtifact): MotionClip {
+interface MotionBuildContext {
+  readonly rig: RigArtifact;
+  readonly bounds: MeshBounds;
+  readonly jointChains: ReadonlyMap<string, PreparedJointChain>;
+  readonly vertexInfluences: readonly (readonly VertexInfluence[])[];
+}
+
+function createMotionClip(id: CuratedMotionId, context: MotionBuildContext): MotionClip {
+  const { rig, bounds, jointChains, vertexInfluences } = context;
   const specification = SPECIFICATIONS[id];
   const vertexCount = rig.mesh.restPositions.length / 2;
-  const bounds = meshBounds(rig.mesh.restPositions);
-  const vertexInfluences = inferVertexInfluences(rig, bounds);
   const footContacts = createFootContacts(id, specification.durationMs);
   const frames = FRAME_PHASES.map((phase): MotionFrame => {
     const pose = poseFor(id, phase);
@@ -103,7 +155,14 @@ function createMotionClip(id: CuratedMotionId, rig: RigArtifact): MotionClip {
       vertexPositions:
         phase === 0
           ? rig.mesh.restPositions
-          : applyPose(rig, vertexInfluences, bounds, pose, activeFootGroups(footContacts, timeMs)),
+          : applyPose(
+              rig,
+              vertexInfluences,
+              bounds,
+              jointChains,
+              pose,
+              activeFootGroups(footContacts, timeMs),
+            ),
       rootTranslation: [(pose.rootX ?? 0) * bounds.width, (pose.rootY ?? 0) * bounds.height],
     };
   });
@@ -163,12 +222,16 @@ function meshBounds(restPositions: readonly number[]): MeshBounds {
 interface VertexInfluence {
   readonly group: string;
   readonly weight: number;
+  readonly deformationWeight: number;
 }
 
 function inferVertexInfluences(
   rig: RigArtifact,
   bounds: MeshBounds,
+  jointChains: ReadonlyMap<string, PreparedJointChain>,
+  counters: { vertexInfluencePassCount: number },
 ): readonly (readonly VertexInfluence[])[] {
+  counters.vertexInfluencePassCount += 1;
   const blendRadius = Math.max(1, Math.min(bounds.width, bounds.height) / 24);
   const bodyGroupsByVertex = Array.from(
     { length: rig.mesh.restPositions.length / 2 },
@@ -187,22 +250,34 @@ function inferVertexInfluences(
     const x = rig.mesh.restPositions[index];
     const y = rig.mesh.restPositions[index + 1];
     const ownedGroups = [...(bodyGroupsByVertex[index / 2] ?? [])].sort();
-    const distances = (ownedGroups.length === 0 ? ["torso"] : ownedGroups).map((group) => ({
-      group,
-      distance: projectToJointChain(rig, group, x, y).distance,
-    }));
+    const distances = (ownedGroups.length === 0 ? ["torso"] : ownedGroups).map((group) => {
+      const projection = projectToJointChain(jointChains.get(group), x, y);
+      return {
+        group,
+        distance: projection.distance,
+        deformationWeight: deformationWeightForProjection(group, projection),
+      };
+    });
     const minimumDistance = Math.min(...distances.map(({ distance }) => distance));
     const raw = distances
-      .map(({ group, distance }) => {
+      .map(({ group, distance, deformationWeight }) => {
         const normalized = Math.max(0, 1 - (distance - minimumDistance) / blendRadius);
-        return { group, weight: normalized * normalized * (3 - 2 * normalized) };
+        return {
+          group,
+          weight: normalized * normalized * (3 - 2 * normalized),
+          deformationWeight,
+        };
       })
       .filter(({ weight }) => weight > 0);
     const total = raw.reduce((sum, influence) => sum + influence.weight, 0);
     influences.push(
       total <= 0
-        ? [{ group: "torso", weight: 1 }]
-        : raw.map(({ group, weight }) => ({ group, weight: weight / total })),
+        ? [{ group: "torso", weight: 1, deformationWeight: 1 }]
+        : raw.map(({ group, weight, deformationWeight }) => ({
+            group,
+            weight: weight / total,
+            deformationWeight,
+          })),
     );
   }
   return influences;
@@ -212,6 +287,7 @@ function applyPose(
   rig: RigArtifact,
   vertexInfluences: readonly (readonly VertexInfluence[])[],
   bounds: MeshBounds,
+  jointChains: ReadonlyMap<string, PreparedJointChain>,
   pose: NormalizedPose,
   activeContacts: ReadonlySet<string>,
 ): readonly number[] {
@@ -225,11 +301,13 @@ function applyPose(
     const normalizedY = (restY - centerY) / bounds.height;
     let offsetX = 0;
     let offsetY = 0;
-    const influences = vertexInfluences[index / 2] ?? [{ group: "torso", weight: 1 }];
+    const influences = vertexInfluences[index / 2] ?? [
+      { group: "torso", weight: 1, deformationWeight: 1 },
+    ];
     let footContactWeight = 0;
     for (const influence of influences) {
       const groupOffset = pose.groupOffsets?.[influence.group] ?? [0, 0];
-      const deformationWeight = groupDeformationWeight(rig, influence.group, restX, restY);
+      const deformationWeight = influence.deformationWeight;
       offsetX += groupOffset[0] * bounds.width * deformationWeight * influence.weight;
       offsetY += groupOffset[1] * bounds.height * deformationWeight * influence.weight;
       if (activeContacts.has(influence.group)) {
@@ -243,7 +321,7 @@ function applyPose(
     const wristRotation = pose.wristRotations?.[dominantInfluence.group] ?? 0;
     if (wristRotation !== 0) {
       const wristOffset = rotateAroundWrist(
-        rig,
+        jointChains.get(dominantInfluence.group),
         dominantInfluence.group,
         restX,
         restY,
@@ -278,7 +356,7 @@ function activeFootGroups(contacts: readonly FootContact[], timeMs: number): Rea
 }
 
 function rotateAroundWrist(
-  rig: RigArtifact,
+  chain: PreparedJointChain | undefined,
   group: string,
   vertexX: number,
   vertexY: number,
@@ -287,9 +365,8 @@ function rotateAroundWrist(
   if (Math.abs(radians) < 1e-8 || (group !== "left-arm" && group !== "right-arm")) {
     return [0, 0];
   }
-  const chain = jointChain(rig, group);
-  const elbow = chain.at(-2);
-  const wrist = chain.at(-1);
+  const elbow = chain?.points.at(-2);
+  const wrist = chain?.points.at(-1);
   if (elbow === undefined || wrist === undefined) {
     return [0, 0];
   }
@@ -328,16 +405,10 @@ const GROUP_JOINT_CHAINS: Readonly<Record<string, readonly string[]>> = {
   "right-leg": ["right-hip", "right-knee", "right-foot"],
 };
 
-function groupDeformationWeight(
-  rig: RigArtifact,
-  group: string,
-  vertexX: number,
-  vertexY: number,
-): number {
+function deformationWeightForProjection(group: string, projection: JointChainProjection): number {
   if (group === "torso") {
     return 1;
   }
-  const projection = projectToJointChain(rig, group, vertexX, vertexY);
   if (!Number.isFinite(projection.distance)) {
     return 1;
   }
@@ -349,13 +420,25 @@ interface JointChainProjection {
   readonly progress: number;
 }
 
+interface PreparedJointSegment {
+  readonly start: readonly [number, number];
+  readonly end: readonly [number, number];
+  readonly length: number;
+  readonly traversed: number;
+}
+
+interface PreparedJointChain {
+  readonly points: readonly (readonly [number, number])[];
+  readonly segments: readonly PreparedJointSegment[];
+  readonly totalLength: number;
+}
+
 function projectToJointChain(
-  rig: RigArtifact,
-  group: string,
+  chain: PreparedJointChain | undefined,
   vertexX: number,
   vertexY: number,
 ): JointChainProjection {
-  const points = jointChain(rig, group);
+  const points = chain?.points ?? [];
   if (points.length === 0) {
     return { distance: Number.POSITIVE_INFINITY, progress: 0 };
   }
@@ -365,19 +448,13 @@ function projectToJointChain(
       ? { distance: Number.POSITIVE_INFINITY, progress: 0 }
       : { distance: Math.hypot(vertexX - point[0], vertexY - point[1]), progress: 1 };
   }
-  const lengths = points.slice(0, -1).map((point, index) => {
-    const next = points[index + 1];
-    return next === undefined ? 0 : Math.hypot(next[0] - point[0], next[1] - point[1]);
-  });
-  const totalLength = lengths.reduce((sum, length) => sum + length, 0);
+  const segments = chain?.segments ?? [];
+  const totalLength = chain?.totalLength ?? 0;
   let closestDistanceSquared = Number.POSITIVE_INFINITY;
   let closestProgress = 0;
-  let traversed = 0;
-  for (let index = 0; index < points.length - 1; index += 1) {
-    const start = points[index];
-    const end = points[index + 1];
-    const length = lengths[index] ?? 0;
-    if (start === undefined || end === undefined || length < 1e-8) {
+  for (const segment of segments) {
+    const { start, end, length, traversed } = segment;
+    if (length < 1e-8) {
       continue;
     }
     const spanX = end[0] - start[0];
@@ -396,20 +473,43 @@ function projectToJointChain(
       closestDistanceSquared = distanceSquared;
       closestProgress = totalLength < 1e-8 ? 1 : (traversed + length * progress) / totalLength;
     }
-    traversed += length;
   }
   return { distance: Math.sqrt(closestDistanceSquared), progress: closestProgress };
 }
 
-function jointChain(rig: RigArtifact, group: string): readonly (readonly [number, number])[] {
-  return (GROUP_JOINT_CHAINS[group] ?? [])
-    .map((name) => jointPosition(rig, name))
-    .filter((point): point is readonly [number, number] => point !== null);
+function indexJointNames(rig: RigArtifact): ReadonlyMap<string, number> {
+  return new Map(rig.skeleton.jointNames.map((name, index) => [name, index]));
 }
 
-function jointPosition(rig: RigArtifact, name: string): readonly [number, number] | null {
-  const index = rig.skeleton.jointNames.indexOf(name);
-  if (index < 0 || !rig.skeleton.enabledFlags[index]) {
+function prepareJointChains(
+  rig: RigArtifact,
+  jointIndexes: ReadonlyMap<string, number>,
+): ReadonlyMap<string, PreparedJointChain> {
+  return new Map(
+    Object.entries(GROUP_JOINT_CHAINS).map(([group, jointNames]) => {
+      const points = jointNames
+        .map((name) => jointPosition(rig, jointIndexes, name))
+        .filter((point): point is readonly [number, number] => point !== null);
+      let traversed = 0;
+      const segments = points.slice(0, -1).map((start, index): PreparedJointSegment => {
+        const end = points[index + 1] ?? start;
+        const length = Math.hypot(end[0] - start[0], end[1] - start[1]);
+        const segment = { start, end, length, traversed };
+        traversed += length;
+        return segment;
+      });
+      return [group, { points, segments, totalLength: traversed }];
+    }),
+  );
+}
+
+function jointPosition(
+  rig: RigArtifact,
+  jointIndexes: ReadonlyMap<string, number>,
+  name: string,
+): readonly [number, number] | null {
+  const index = jointIndexes.get(name);
+  if (index === undefined || !rig.skeleton.enabledFlags[index]) {
     return null;
   }
   const x = rig.skeleton.restPositions[index * 2];
