@@ -191,3 +191,13 @@ Original prompt: it got worse, how is this passing your tests? another reference
 - Focused analysis, confirmation, rig-normalization, and Wave regression coverage passes 40/40; a signed fixture produces the same normalized joints as its clean counterpart while retaining the signature in `visualMask`.
 - The exact signed fixture passed headed Chrome on isolated port 4232. The Frame capture excluded the corner signature from its dotted character frame, while direct inspection of the Outline/Cutout canvas showed the same red signature still visible.
 - `make checkall` passes with exit code 0: format, lint, type-check, 145 unit tests, production build, and 63 browser paths with 60 intentional device skips. The tracked Playwright configuration remains on canonical port 4221.
+
+## In-app spiky-hair skeleton and face-map correction
+
+- Replayed the supplied `.doodle.json` export through the current in-app source-stroke path. The prior rig used gold hair stroke 11 as the left arm, and its Mouth region contained 852 dark head pixels with zero coral pixels.
+- Drawn arm inference now accepts raised hands while requiring each shoulder branch to be torso-side and requiring distinct left/right arm strokes with level shoulders. The supplied export resolves to the real arm strokes, left 3 and right 1.
+- Face detection now uses a closed in-app head-outline stroke to constrain the head's horizontal span. An upraised arm can no longer widen and shift the face box toward a chin contour; the supplied Mouth region contains 629 coral pixels and zero dark or gold pixels.
+- The canonical RGBA bytes, source hash, stroke order, point coordinates, and pressure values remain unchanged. The supplied private export and artwork were used only for local verification and were not added to the repository.
+- Generic unit coverage reproduces spiky hair, an upraised forked hand, and the shifted face-box failure. Focused rig, face, raster-skeleton, and persistence verification passes 45/45.
+- The exact pointer-drawn browser path passes in headed desktop Chrome with all 15 joints on the character and `3 of 3 found`; the inspected Mouth view tints only the coral mark while the dark head and gold hair remain unchanged. The required headed web-game client produced a clean renderer capture with no console-error artifact.
+- `make checkall` passes with exit code 0 on isolated port 4249: format, lint, type-check, 205 unit tests, production build, and 138 browser paths with 68 passed and 70 intentional skips. The tracked Playwright configuration is restored to canonical port 4221.

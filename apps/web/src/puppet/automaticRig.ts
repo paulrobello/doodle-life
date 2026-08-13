@@ -25,6 +25,8 @@ const SHA_256_PATTERN = /^[0-9a-f]{64}$/u;
 const SPARSE_FEATURE_BACKGROUND_DISTANCE = 90;
 const MAX_FACE_CANDIDATES_PER_TARGET = 6;
 const MAX_FACE_CANDIDATE_SCORE = 1.35;
+const MAX_DRAWN_HAND_RISE = 0.18;
+const MAX_DRAWN_SHOULDER_LEVEL_DIFFERENCE = 0.12;
 
 const JOINT_NAMES = [
   "pelvis",
@@ -274,6 +276,7 @@ export async function createAutomaticRig(
               estimatedBackground: analysis.estimatedBackground,
             },
             jointInference.points,
+            artwork.sourceDrawing,
           ),
           jointAnalysis.width,
           jointAnalysis.height,
@@ -911,10 +914,12 @@ function inferDrawnArms(
         const branchDistance = distanceAlongStroke(path, branch);
         const terminalDistance = distanceAlongStroke(path, terminal);
         const armLength = Math.abs(terminalDistance - branchDistance);
+        const branchIsMedial = side === "left" ? branch.x > terminal.x : branch.x < terminal.x;
         if (
+          !branchIsMedial ||
           reach < bounds.width * 0.08 ||
           armLength < bounds.height * 0.12 ||
-          terminalY < branchY - 0.08 ||
+          terminalY < branchY - MAX_DRAWN_HAND_RISE ||
           terminalY > 0.9
         ) {
           continue;
@@ -933,13 +938,36 @@ function inferDrawnArms(
       }
     }
   }
-  const best = (side: "left" | "right"): StrokeArmInference | null =>
-    candidates
-      .filter((candidate) => candidate.side === side)
-      .sort(
-        (left, right) => right.score - left.score || left.arm.strokeOrder - right.arm.strokeOrder,
-      )[0]?.arm ?? null;
-  return { left: best("left"), right: best("right") };
+  const leftCandidates = candidates.filter((candidate) => candidate.side === "left");
+  const rightCandidates = candidates.filter((candidate) => candidate.side === "right");
+  const paired = leftCandidates
+    .flatMap((left) =>
+      rightCandidates.flatMap((right) => {
+        const shoulderDifference = Math.abs(left.arm.shoulder.y - right.arm.shoulder.y);
+        return left.arm.strokeOrder !== right.arm.strokeOrder &&
+          shoulderDifference <= MAX_DRAWN_SHOULDER_LEVEL_DIFFERENCE
+          ? [{ left, right, score: left.score + right.score - shoulderDifference * bounds.height }]
+          : [];
+      }),
+    )
+    .sort(
+      (left, right) =>
+        right.score - left.score ||
+        left.left.arm.strokeOrder - right.left.arm.strokeOrder ||
+        left.right.arm.strokeOrder - right.right.arm.strokeOrder,
+    )[0];
+  if (paired !== undefined) {
+    return { left: paired.left.arm, right: paired.right.arm };
+  }
+  const best = (
+    sideCandidates: readonly (typeof candidates)[number][],
+  ): StrokeArmInference | null =>
+    [...sideCandidates].sort(
+      (left, right) => right.score - left.score || left.arm.strokeOrder - right.arm.strokeOrder,
+    )[0]?.arm ?? null;
+  return leftCandidates.length === 0 || rightCandidates.length === 0
+    ? { left: best(leftCandidates), right: best(rightCandidates) }
+    : { left: null, right: null };
 }
 
 function distanceAlongStroke(
@@ -1830,6 +1858,7 @@ function findExistingFaceRegions(
   artwork: RgbaPixels,
   analysis: FaceAnalysisInput,
   jointPoints: readonly NormalizedPoint[],
+  sourceDrawing?: DrawingDocument,
 ): readonly FaceControlRegion[] {
   const bounds = analysis.bounds;
   if (bounds === null) {
@@ -1839,7 +1868,26 @@ function findExistingFaceRegions(
   const headCenterX = bounds.x + (jointPoints[2]?.x ?? 0.5) * (bounds.width - 1);
   const headBottom = findHeadBottom(analysis.visualMask, artwork.width, bounds, headCenterX);
   const headMaximumY = normalizedY(headBottom, bounds);
-  const headPixels = collectVisiblePixels(artwork, analysis, bounds, 0.08, 0.92, 0, headMaximumY);
+  const drawnHeadBounds = findDrawnHeadBounds(
+    sourceDrawing,
+    artwork.width,
+    artwork.height,
+    bounds,
+    headCenterX,
+  );
+  const headPixels = collectVisiblePixels(
+    artwork,
+    analysis,
+    bounds,
+    0.08,
+    0.92,
+    0,
+    headMaximumY,
+  ).filter((pixelIndex) =>
+    drawnHeadBounds === null
+      ? true
+      : pixelIsInsideHorizontalBounds(pixelIndex, artwork.width, drawnHeadBounds),
+  );
   const headArea = Math.max(
     1,
     Math.ceil(bounds.width * 0.84) * Math.ceil((headBottom - bounds.y + 1) * 0.84),
@@ -1953,6 +2001,83 @@ function findExistingFaceRegions(
       ? []
       : [{ name: target.name, vertexIndices: nearest, sourcePixelIndices: featurePixels }];
   });
+}
+
+function findDrawnHeadBounds(
+  document: DrawingDocument | undefined,
+  targetWidth: number,
+  targetHeight: number,
+  characterBounds: ArtworkBounds,
+  headCenterX: number,
+): PixelBounds | null {
+  if (document === undefined) {
+    return null;
+  }
+  const scaleX = targetWidth / document.width;
+  const scaleY = targetHeight / document.height;
+  const maximumCenterY = characterBounds.y + (characterBounds.height - 1) * 0.4;
+  const candidates = document.strokes.flatMap((stroke): readonly PixelBounds[] => {
+    if (stroke.tool !== "brush" || stroke.points.length < 8) {
+      return [];
+    }
+    const first = stroke.points[0];
+    const last = stroke.points.at(-1);
+    if (first === undefined || last === undefined) {
+      return [];
+    }
+    let minimumX = Number.POSITIVE_INFINITY;
+    let maximumX = Number.NEGATIVE_INFINITY;
+    let minimumY = Number.POSITIVE_INFINITY;
+    let maximumY = Number.NEGATIVE_INFINITY;
+    for (const point of stroke.points) {
+      minimumX = Math.min(minimumX, point.x * scaleX);
+      maximumX = Math.max(maximumX, point.x * scaleX);
+      minimumY = Math.min(minimumY, point.y * scaleY);
+      maximumY = Math.max(maximumY, point.y * scaleY);
+    }
+    const width = maximumX - minimumX;
+    const height = maximumY - minimumY;
+    const scaledBrushSize = stroke.size * Math.max(scaleX, scaleY);
+    const closureDistance = Math.hypot((last.x - first.x) * scaleX, (last.y - first.y) * scaleY);
+    const centerY = (minimumY + maximumY) / 2;
+    if (
+      closureDistance > Math.max(scaledBrushSize * 2, Math.hypot(width, height) * 0.12) ||
+      width < characterBounds.width * 0.08 ||
+      width > characterBounds.width * 0.6 ||
+      height < characterBounds.height * 0.08 ||
+      height > characterBounds.height * 0.45 ||
+      centerY > maximumCenterY ||
+      width < height * 0.35
+    ) {
+      return [];
+    }
+    const radius = scaledBrushSize / 2;
+    return [
+      {
+        minimumX: Math.max(0, Math.floor(minimumX - radius)),
+        maximumX: Math.min(targetWidth - 1, Math.ceil(maximumX + radius)),
+        minimumY: Math.max(0, Math.floor(minimumY - radius)),
+        maximumY: Math.min(targetHeight - 1, Math.ceil(maximumY + radius)),
+      },
+    ];
+  });
+  return (
+    candidates.sort(
+      (left, right) =>
+        Math.abs((left.minimumX + left.maximumX) / 2 - headCenterX) -
+          Math.abs((right.minimumX + right.maximumX) / 2 - headCenterX) ||
+        left.minimumY - right.minimumY,
+    )[0] ?? null
+  );
+}
+
+function pixelIsInsideHorizontalBounds(
+  pixelIndex: number,
+  sourceWidth: number,
+  bounds: PixelBounds,
+): boolean {
+  const x = pixelIndex % sourceWidth;
+  return x >= bounds.minimumX && x <= bounds.maximumX;
 }
 
 function remapFaceControlRegions(
