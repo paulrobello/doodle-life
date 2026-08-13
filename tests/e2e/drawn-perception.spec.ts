@@ -161,6 +161,122 @@ test("keeps spiky hair out of drawn joints and maps the coral mouth", async ({
   expect(consoleErrors).toEqual([]);
 });
 
+test("keeps a near-closed head and hair out of the arm pair", async ({ page }, testInfo) => {
+  requireDesktop(testInfo);
+  const consoleErrors: string[] = [];
+  page.on("console", (message) => {
+    if (message.type() === "error") {
+      consoleErrors.push(message.text());
+    }
+  });
+
+  await page.goto("/?deterministic=1&time=0");
+  await page.getByRole("button", { name: /draw it here/i }).click();
+  const canvas = page.getByRole("img", { name: "Transparent drawing canvas" });
+
+  await selectBrush(page, "#272038", 12);
+  await drawPolyline(canvas, [...ellipsePoints(320, 190, 78, 105, 36).slice(0, -1), [397, 184]]);
+  await selectBrush(page, "#f4b942", 12);
+  await drawPolyline(canvas, [
+    [240, 130],
+    [205, 76],
+    [260, 118],
+    [255, 48],
+    [305, 112],
+    [330, 68],
+    [350, 118],
+    [382, 72],
+    [390, 132],
+  ]);
+  await selectBrush(page, "#5eb6a2", 18);
+  await drawPolyline(canvas, [[292, 172]]);
+  await selectBrush(page, "#2d7fb8", 24);
+  await drawPolyline(canvas, [[344, 172]]);
+  await selectBrush(page, "#ef6a52", 12);
+  await drawPolyline(canvas, [
+    [292, 245],
+    [350, 245],
+  ]);
+  await selectBrush(page, "#272038", 14);
+  await drawPolyline(canvas, [
+    [280, 300],
+    [258, 390],
+    [270, 480],
+  ]);
+  await drawPolyline(canvas, [
+    [280, 300],
+    [370, 300],
+  ]);
+  await drawPolyline(canvas, [
+    [370, 300],
+    [386, 390],
+    [370, 480],
+  ]);
+  await drawPolyline(canvas, [
+    [270, 480],
+    [370, 480],
+  ]);
+  await drawPolyline(canvas, [
+    [294, 480],
+    [286, 530],
+    [258, 580],
+    [205, 578],
+  ]);
+  await drawPolyline(canvas, [
+    [348, 480],
+    [356, 530],
+    [372, 580],
+    [440, 578],
+  ]);
+  await selectBrush(page, "#272038", 16);
+  await drawPolyline(canvas, [
+    [280, 300],
+    [230, 342],
+    [170, 350],
+  ]);
+  await drawPolyline(canvas, [
+    [370, 300],
+    [420, 342],
+    [480, 350],
+  ]);
+
+  await page.getByRole("button", { name: "Animate my drawing" }).click();
+  const confirmation = page.getByRole("region", { name: "Confirm your character" });
+  await confirmation.getByRole("button", { name: "Continue to outline" }).click();
+  await confirmation.getByRole("button", { name: "Continue to joints" }).click();
+  await expectJointNear(confirmation, "left shoulder", 280, 300, 18);
+  await expectJointNear(confirmation, "left hand", 170, 350, 18);
+  await expectJointNear(confirmation, "right shoulder", 370, 300, 18);
+  await expectJointNear(confirmation, "right hand", 480, 350, 18);
+  await confirmation.screenshot({ path: testInfo.outputPath("near-closed-head-joints.png") });
+
+  await confirmation.getByRole("button", { name: "Bring my character to life" }).click();
+  await page.getByRole("button", { name: "Fix character", exact: true }).click();
+  await page.getByRole("tab", { name: "Face" }).click();
+  const faceEditor = page.getByRole("region", { name: "Fix character" });
+  await expect(faceEditor.locator(".dl-face-map-summary")).toContainText("3 of 3 found");
+  await faceEditor.getByRole("button", { name: "Mouth", exact: true }).click();
+  const samples = await faceEditor
+    .getByRole("img", { name: "Automatic face map and brush for mouth" })
+    .evaluate((element) => {
+      if (!(element instanceof HTMLCanvasElement)) {
+        throw new Error("The Face map must be rendered on a canvas.");
+      }
+      const context = element.getContext("2d");
+      if (context === null) {
+        throw new Error("The Face map must expose readable pixels.");
+      }
+      const pixel = (x: number, y: number): readonly number[] =>
+        Array.from(context.getImageData(x, y, 1, 1).data).slice(0, 3);
+      return { mouth: pixel(320, 245), head: pixel(242, 190), hair: pixel(255, 52) };
+    });
+  expect(samples.mouth).toEqual([161, 73, 187]);
+  expect(samples.head).toEqual([39, 32, 56]);
+  expect(samples.hair).toEqual([244, 185, 66]);
+  await faceEditor.screenshot({ path: testInfo.outputPath("near-closed-head-face-map.png") });
+  expect(consoleErrors).toEqual([]);
+});
+
 function requireDesktop(testInfo: TestInfo): void {
   test.skip(
     testInfo.project.name !== "desktop-chrome",

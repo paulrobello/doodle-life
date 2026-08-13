@@ -50,6 +50,71 @@ describe("in-app drawn perception", () => {
     expect(rig.sourceHash).toBe(`sha256:${sourceHash}`);
   });
 
+  it("rejects a head outline and hair stroke that resemble a paired arm set", async () => {
+    const { artwork, document } = await createHeadHairPairDrawing();
+    const sourceBytes = new Uint8ClampedArray(artwork.data);
+    const sourceHash = artwork.sourceHash;
+
+    const rig = await createAutomaticRig(
+      { ...artwork, sourceDrawing: document },
+      analyzeArtworkLocally(artwork),
+    );
+    const goldPixels = pixelsWithColor(artwork.data, parseColor(GOLD));
+    const armJointNames = [
+      "left-shoulder",
+      "left-elbow",
+      "left-hand",
+      "right-shoulder",
+      "right-elbow",
+      "right-hand",
+    ] as const;
+
+    expect(rig.sourceDrawing?.armStrokeOrder).toEqual({
+      "left-arm": 11,
+      "right-arm": 12,
+    });
+    expect(
+      armJointNames.filter((name) => {
+        const [x, y] = jointPosition(rig, name);
+        return goldPixels.has(Math.round(y) * WIDTH + Math.round(x));
+      }),
+    ).toEqual([]);
+    const leftEye = new Set(
+      rig.faceControlRegions?.find((region) => region.name === "left-eye")?.sourcePixelIndices ??
+        [],
+    );
+    const rightEye = new Set(
+      rig.faceControlRegions?.find((region) => region.name === "right-eye")?.sourcePixelIndices ??
+        [],
+    );
+    const mouth = new Set(
+      rig.faceControlRegions?.find((region) => region.name === "mouth")?.sourcePixelIndices ?? [],
+    );
+    const greenPixels = pixelsWithColor(artwork.data, parseColor(GREEN));
+    const bluePixels = pixelsWithColor(artwork.data, parseColor(BLUE));
+    const coralPixels = pixelsWithColor(artwork.data, parseColor(CORAL));
+    const darkPixels = pixelsWithColor(artwork.data, parseColor(DARK));
+    const goldPixelsInFace = pixelsWithColor(artwork.data, parseColor(GOLD));
+
+    expect([...greenPixels].every((pixelIndex) => leftEye.has(pixelIndex))).toBe(true);
+    expect([...bluePixels].every((pixelIndex) => rightEye.has(pixelIndex))).toBe(true);
+    expect([...coralPixels].every((pixelIndex) => mouth.has(pixelIndex))).toBe(true);
+    expect(
+      [...leftEye, ...rightEye, ...mouth].filter(
+        (pixelIndex) => darkPixels.has(pixelIndex) || goldPixelsInFace.has(pixelIndex),
+      ),
+    ).toEqual([]);
+    expect(rig.sourceDrawing?.strokes.map((stroke) => stroke.order)).toEqual(
+      document.strokes.map((_, order) => order),
+    );
+    expect(rig.sourceDrawing?.strokes[11]?.points.map((point) => point.pressure)).toEqual([
+      0.35, 0.6, 0.9,
+    ]);
+    expect(artwork.data).toEqual(sourceBytes);
+    expect(artwork.sourceHash).toBe(sourceHash);
+    expect(rig.sourceHash).toBe(`sha256:${sourceHash}`);
+  });
+
   it("assigns the coral mouth without claiming head or hair pixels", async () => {
     const { artwork, document } = await createSpikyHairDrawing();
     const sourceBytes = new Uint8ClampedArray(artwork.data);
@@ -118,6 +183,39 @@ async function createSpikyHairDrawing() {
     brushStroke(15, DARK, 12, [point(90, 268, 0.45), point(54, 276, 0.8)]),
     brushStroke(16, DARK, 12, [point(540, 421, 0.45), point(578, 405, 0.75)]),
     brushStroke(17, DARK, 12, [point(540, 421, 0.4), point(582, 462, 0.8)]),
+  ];
+  const document: DrawingDocument = { width: WIDTH, height: HEIGHT, strokes };
+  const data = renderDocument(document);
+  return {
+    artwork: await createCanonicalArtwork({ width: WIDTH, height: HEIGHT, data }),
+    document,
+  };
+}
+
+async function createHeadHairPairDrawing() {
+  const base = await createSpikyHairDrawing();
+  const openHead = [...ellipsePoints(320, 190, 78, 105, 36).slice(0, -1), point(397, 184, 0.6)];
+  const strokes: DrawingStroke[] = [
+    brushStroke(1, DARK, 12, openHead),
+    ...base.document.strokes.slice(1, 5),
+    brushStroke(6, DARK, 14, [point(280, 300, 0.3), point(258, 390, 0.55), point(270, 480, 0.75)]),
+    brushStroke(7, DARK, 14, [point(280, 300, 0.35), point(370, 300, 0.7)]),
+    brushStroke(8, DARK, 14, [point(370, 300, 0.35), point(386, 390, 0.6), point(370, 480, 0.8)]),
+    brushStroke(9, DARK, 14, [point(270, 480, 0.4), point(370, 480, 0.75)]),
+    brushStroke(10, DARK, 14, [
+      point(294, 480, 0.35),
+      point(286, 530, 0.6),
+      point(258, 580, 0.9),
+      point(205, 578, 0.7),
+    ]),
+    brushStroke(11, DARK, 14, [
+      point(348, 480, 0.35),
+      point(356, 530, 0.65),
+      point(372, 580, 0.9),
+      point(440, 578, 0.75),
+    ]),
+    brushStroke(12, DARK, 16, [point(280, 300, 0.35), point(230, 342, 0.6), point(170, 350, 0.9)]),
+    brushStroke(13, DARK, 16, [point(370, 300, 0.3), point(420, 342, 0.65), point(480, 350, 0.95)]),
   ];
   const document: DrawingDocument = { width: WIDTH, height: HEIGHT, strokes };
   const data = renderDocument(document);

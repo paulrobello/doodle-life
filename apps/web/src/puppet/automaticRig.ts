@@ -222,10 +222,23 @@ export async function createAutomaticRig(
       : createStrokeConnectivityGraph(
           assertSourceDrawingDimensions(artwork.sourceDrawing, artwork),
         );
-  const drawnArms =
-    artwork.sourceDrawing === undefined || strokeGraph === null
+  const artworkCenterX = bounds.x + (bounds.width - 1) / 2;
+  const hasForegroundAboveCharacter = analysis.visualMask
+    .subarray(0, bounds.y * artwork.width)
+    .some((value) => value > 0);
+  const drawnHeadCenterX = hasForegroundAboveCharacter
+    ? null
+    : findHeadCenter(analysis.visualMask, artwork.width, bounds, artworkCenterX);
+  const drawnShoulderMinimumY =
+    artwork.sourceDrawing === undefined
       ? null
-      : inferDrawnArms(artwork.sourceDrawing, strokeGraph, bounds);
+      : drawnHeadCenterX === null
+        ? bounds.y
+        : findHeadBottom(analysis.visualMask, artwork.width, bounds, drawnHeadCenterX);
+  const drawnArms =
+    artwork.sourceDrawing === undefined || strokeGraph === null || drawnShoulderMinimumY === null
+      ? null
+      : inferDrawnArms(artwork.sourceDrawing, strokeGraph, bounds, drawnShoulderMinimumY);
   const rasterSkeleton =
     artwork.sourceDrawing === undefined && jointAnalysis.bounds !== null
       ? analyzeRasterSkeleton(
@@ -887,6 +900,7 @@ function inferDrawnArms(
   document: DrawingDocument,
   graph: StrokeConnectivityGraph,
   bounds: ArtworkBounds,
+  minimumShoulderY: number,
 ): DrawnArmInference {
   const centerX = bounds.x + (bounds.width - 1) / 2;
   const pathsByOrder = new Map(brushStrokePaths(document).map((path) => [path.order, path]));
@@ -897,7 +911,7 @@ function inferDrawnArms(
   }> = [];
   for (const branch of graph.nodes.filter((node) => node.degree >= 3)) {
     const branchY = normalizedY(branch.y, bounds);
-    if (branchY < 0.02 || branchY > 0.55) {
+    if (branch.y < minimumShoulderY || branchY > 0.55) {
       continue;
     }
     for (const order of branch.strokeOrders) {
@@ -1867,7 +1881,6 @@ function findExistingFaceRegions(
 
   const headCenterX = bounds.x + (jointPoints[2]?.x ?? 0.5) * (bounds.width - 1);
   const headBottom = findHeadBottom(analysis.visualMask, artwork.width, bounds, headCenterX);
-  const headMaximumY = normalizedY(headBottom, bounds);
   const drawnHeadBounds = findDrawnHeadBounds(
     sourceDrawing,
     artwork.width,
@@ -1875,6 +1888,8 @@ function findExistingFaceRegions(
     bounds,
     headCenterX,
   );
+  const resolvedHeadBottom = drawnHeadBounds?.maximumY ?? headBottom;
+  const headMaximumY = normalizedY(resolvedHeadBottom, bounds);
   const headPixels = collectVisiblePixels(
     artwork,
     analysis,
@@ -1886,11 +1901,11 @@ function findExistingFaceRegions(
   ).filter((pixelIndex) =>
     drawnHeadBounds === null
       ? true
-      : pixelIsInsideHorizontalBounds(pixelIndex, artwork.width, drawnHeadBounds),
+      : pixelIsInsideBounds(pixelIndex, artwork.width, drawnHeadBounds),
   );
   const headArea = Math.max(
     1,
-    Math.ceil(bounds.width * 0.84) * Math.ceil((headBottom - bounds.y + 1) * 0.84),
+    Math.ceil(bounds.width * 0.84) * Math.ceil((resolvedHeadBottom - bounds.y + 1) * 0.84),
   );
   const sparseLineArtwork = headPixels.length / headArea < 0.65;
   const headBounds = headPixels.reduce(
@@ -1912,14 +1927,21 @@ function findExistingFaceRegions(
     },
   );
   const faceBounds =
-    headPixels.length > 0
+    drawnHeadBounds !== null
       ? {
-          x: headBounds.minimumX,
-          y: headBounds.minimumY,
-          width: headBounds.maximumX - headBounds.minimumX + 1,
-          height: headBounds.maximumY - headBounds.minimumY + 1,
+          x: drawnHeadBounds.minimumX,
+          y: drawnHeadBounds.minimumY,
+          width: drawnHeadBounds.maximumX - drawnHeadBounds.minimumX + 1,
+          height: drawnHeadBounds.maximumY - drawnHeadBounds.minimumY + 1,
         }
-      : bounds;
+      : headPixels.length > 0
+        ? {
+            x: headBounds.minimumX,
+            y: headBounds.minimumY,
+            width: headBounds.maximumX - headBounds.minimumX + 1,
+            height: headBounds.maximumY - headBounds.minimumY + 1,
+          }
+        : bounds;
   const targets = [
     { name: "left-eye", minimumX: 0.18, maximumX: 0.5, minimumY: 0.38, maximumY: 0.68 },
     { name: "right-eye", minimumX: 0.5, maximumX: 0.82, minimumY: 0.38, maximumY: 0.68 },
@@ -2069,15 +2091,6 @@ function findDrawnHeadBounds(
         left.minimumY - right.minimumY,
     )[0] ?? null
   );
-}
-
-function pixelIsInsideHorizontalBounds(
-  pixelIndex: number,
-  sourceWidth: number,
-  bounds: PixelBounds,
-): boolean {
-  const x = pixelIndex % sourceWidth;
-  return x >= bounds.minimumX && x <= bounds.maximumX;
 }
 
 function remapFaceControlRegions(
