@@ -88,6 +88,28 @@ describe("rig artifact contract", () => {
     );
   });
 
+  it("validates normalized soft body-group memberships when a rig provides them", () => {
+    const candidate = jsonClone(HAND_AUTHORED_FIXTURE_RIG) as unknown as {
+      mesh: {
+        bodyGroupMembershipsPerVertex: Array<Array<{ bodyGroup: string; weight: number }>>;
+      };
+    };
+    candidate.mesh.bodyGroupMembershipsPerVertex[0] = [
+      { bodyGroup: "head", weight: 0.7 },
+      { bodyGroup: "head", weight: 0.2 },
+    ];
+
+    const result = validateRigArtifact(candidate);
+
+    expect(result.success).toBe(false);
+    expect(issuePaths(result)).toEqual(
+      expect.arrayContaining([
+        "$.mesh.bodyGroupMembershipsPerVertex[0][1].bodyGroup",
+        "$.mesh.bodyGroupMembershipsPerVertex[0]",
+      ]),
+    );
+  });
+
   it("rejects contradictory skeleton and face data", () => {
     const candidate = jsonClone(HAND_AUTHORED_FIXTURE_RIG) as unknown as {
       skeleton: {

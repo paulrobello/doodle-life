@@ -17,11 +17,10 @@ import {
 import { assertValidPixels, type CanonicalArtwork, type RgbaPixels } from "../artwork/core";
 import type { DrawingDocument, DrawingPoint, DrawingStroke } from "../artwork/drawing";
 import { analyzeRasterSkeleton, type RasterSkeletonAnalysis } from "./rasterSkeleton";
+import { type BodyGroupPolyline, createContourSupportMesh } from "./supportMesh";
 
 export const ANALYSIS_LONG_EDGE_LIMIT = 1_024;
 
-const GRID_COLUMNS = 25;
-const GRID_ROWS = 25;
 const SHA_256_PATTERN = /^[0-9a-f]{64}$/u;
 const SPARSE_FEATURE_BACKGROUND_DISTANCE = 90;
 const MAX_FACE_CANDIDATES_PER_TARGET = 6;
@@ -244,30 +243,29 @@ export async function createAutomaticRig(
     bounds.x + point.x * (bounds.width - 1),
     bounds.y + point.y * (bounds.height - 1),
   ]);
-  const gridMesh = createGridMesh(artwork.width, artwork.height, bounds, jointRestPositions);
-  const mesh = jointInference.hasSeparatedLegs
-    ? gridMesh
-    : {
-        ...gridMesh,
-        bodyGroupPerTriangle: gridMesh.bodyGroupPerTriangle.map((bodyGroup) =>
-          bodyGroup === "left-leg" || bodyGroup === "right-leg" ? "torso" : bodyGroup,
-        ),
-      };
+  const mesh = createSupportMesh(
+    artwork.width,
+    artwork.height,
+    analysis.supportMask,
+    jointRestPositions,
+    jointInference.hasSeparatedLegs,
+  );
   const analysisArtwork = createArtworkAnalysisInput(artwork);
   const analysisBounds = jointAnalysis.bounds;
-  const faceControlRegions =
+  const analysisRegions =
     analysisBounds === null
       ? []
       : remapFaceControlRegions(
           findExistingFaceRegions(
-            createGridMesh(
+            createSupportMesh(
               jointAnalysis.width,
               jointAnalysis.height,
-              analysisBounds,
+              jointAnalysis.visualMask,
               jointInference.points.flatMap((point) => [
                 analysisBounds.x + point.x * (analysisBounds.width - 1),
                 analysisBounds.y + point.y * (analysisBounds.height - 1),
               ]),
+              jointInference.hasSeparatedLegs,
             ),
             analysisArtwork,
             {
@@ -283,6 +281,7 @@ export async function createAutomaticRig(
           artwork.height,
           analysis.visualMask,
         );
+  const faceControlRegions = bindFaceControlVertices(analysisRegions, mesh, artwork.width);
   const candidate = {
     rigFormatVersion: RIG_FORMAT_VERSION,
     sourceHash,
@@ -291,9 +290,9 @@ export async function createAutomaticRig(
       description:
         artwork.sourceDrawing === undefined
           ? (rasterSkeleton?.terminalBranches.length ?? 0) > 0
-            ? "Deterministic local mask bounds, medial-axis skeleton graph, and grid geometry; no generated imagery or learned pose output."
-            : "Deterministic local mask bounds, grid geometry, and mask-profile heuristic joints; no generated imagery or learned pose output."
-          : "Deterministic local mask bounds, source-stroke connectivity, and grid geometry; no generated imagery or learned pose output.",
+            ? "Deterministic local mask bounds, medial-axis skeleton graph, and contour-constrained Delaunay geometry; no generated imagery or learned pose output."
+            : "Deterministic local mask bounds, contour-constrained Delaunay geometry, and mask-profile heuristic joints; no generated imagery or learned pose output."
+          : "Deterministic local mask bounds, source-stroke connectivity, and contour-constrained Delaunay geometry; no generated imagery or learned pose output.",
     },
     artifacts: {
       originalTexture: createArtifactReference(
@@ -1803,107 +1802,27 @@ function assertValidInputs(artwork: CanonicalArtwork, analysis: LocalArtworkAnal
   }
 }
 
-export function createGridMesh(
+export function createSupportMesh(
   sourceWidth: number,
   sourceHeight: number,
-  bounds: NonNullable<LocalArtworkAnalysis["bounds"]>,
+  supportMask: Uint8ClampedArray,
   jointRestPositions: readonly number[],
+  hasSeparatedLegs: boolean,
 ): MeshContract {
-  const normalizedWidth = Math.max(1, bounds.width - 1);
-  const normalizedHeight = Math.max(1, bounds.height - 1);
-  const jointPoints = JOINT_NAMES.map((_, index) => ({
-    x: ((jointRestPositions[index * 2] ?? bounds.x) - bounds.x) / normalizedWidth,
-    y: ((jointRestPositions[index * 2 + 1] ?? bounds.y) - bounds.y) / normalizedHeight,
-  }));
-  const restPositions: number[] = [];
-  const textureUVs: number[] = [];
-  for (let row = 0; row < GRID_ROWS; row += 1) {
-    const normalizedY = row / (GRID_ROWS - 1);
-    const y = bounds.y + normalizedY * (bounds.height - 1);
-    for (let column = 0; column < GRID_COLUMNS; column += 1) {
-      const normalizedX = column / (GRID_COLUMNS - 1);
-      const x = bounds.x + normalizedX * (bounds.width - 1);
-      restPositions.push(x, y);
-      textureUVs.push(x / sourceWidth, y / sourceHeight);
-    }
-  }
-
-  const triangleIndices: number[] = [];
-  const bodyGroupPerTriangle: string[] = [];
-  for (let row = 0; row < GRID_ROWS - 1; row += 1) {
-    for (let column = 0; column < GRID_COLUMNS - 1; column += 1) {
-      const topLeft = row * GRID_COLUMNS + column;
-      const topRight = topLeft + 1;
-      const bottomLeft = topLeft + GRID_COLUMNS;
-      const bottomRight = bottomLeft + 1;
-      triangleIndices.push(topLeft, topRight, bottomLeft, topRight, bottomRight, bottomLeft);
-
-      const bodyGroup = classifyBodyGroup(
-        (column + 0.5) / (GRID_COLUMNS - 1),
-        (row + 0.5) / (GRID_ROWS - 1),
-        jointPoints,
-      );
-      bodyGroupPerTriangle.push(bodyGroup, bodyGroup);
-    }
-  }
-
-  return {
-    coordinateSpace: "source-pixels",
-    restPositions,
-    textureUVs,
-    triangleIndices,
-    bodyGroupPerTriangle,
-  };
-}
-
-function classifyBodyGroup(
-  normalizedX: number,
-  normalizedY: number,
-  jointPoints: readonly NormalizedPoint[],
-): string {
-  let closestGroup = "torso";
-  let closestDistanceSquared = Number.POSITIVE_INFINITY;
-  for (const chain of BODY_GROUP_JOINT_CHAINS) {
-    const points = chain.joints
-      .map((jointIndex) => jointPoints[jointIndex])
-      .filter((point): point is NormalizedPoint => point !== undefined);
-    const distanceSquared = distanceToPolylineSquared(normalizedX, normalizedY, points);
-    if (distanceSquared < closestDistanceSquared) {
-      closestDistanceSquared = distanceSquared;
-      closestGroup = chain.group;
-    }
-  }
-  return closestGroup;
-}
-
-function distanceToPolylineSquared(
-  x: number,
-  y: number,
-  points: readonly NormalizedPoint[],
-): number {
-  if (points.length === 1) {
-    const point = points[0];
-    return point === undefined ? Number.POSITIVE_INFINITY : (x - point.x) ** 2 + (y - point.y) ** 2;
-  }
-  let closest = Number.POSITIVE_INFINITY;
-  for (let index = 0; index < points.length - 1; index += 1) {
-    const start = points[index];
-    const end = points[index + 1];
-    if (start === undefined || end === undefined) {
-      continue;
-    }
-    const spanX = end.x - start.x;
-    const spanY = end.y - start.y;
-    const lengthSquared = spanX * spanX + spanY * spanY;
-    const progress =
-      lengthSquared < 1e-8
-        ? 0
-        : Math.max(0, Math.min(1, ((x - start.x) * spanX + (y - start.y) * spanY) / lengthSquared));
-    const closestX = start.x + spanX * progress;
-    const closestY = start.y + spanY * progress;
-    closest = Math.min(closest, (x - closestX) ** 2 + (y - closestY) ** 2);
-  }
-  return closest;
+  const polylines: BodyGroupPolyline[] = BODY_GROUP_JOINT_CHAINS.flatMap(
+    (chain): readonly BodyGroupPolyline[] => {
+      if (!hasSeparatedLegs && (chain.group === "left-leg" || chain.group === "right-leg")) {
+        return [];
+      }
+      const points = chain.joints.flatMap((jointIndex): readonly [number, number][] => {
+        const x = jointRestPositions[jointIndex * 2];
+        const y = jointRestPositions[jointIndex * 2 + 1];
+        return x === undefined || y === undefined ? [] : [[x, y]];
+      });
+      return points.length === 0 ? [] : [{ bodyGroup: chain.group, points }];
+    },
+  );
+  return createContourSupportMesh(sourceWidth, sourceHeight, supportMask, polylines);
 }
 
 function findExistingFaceRegions(
@@ -2072,6 +1991,42 @@ function remapFaceControlRegions(
       }
     }
     return { ...region, sourcePixelIndices: [...sourcePixelIndices] };
+  });
+}
+
+function bindFaceControlVertices(
+  regions: readonly FaceControlRegion[],
+  mesh: MeshContract,
+  sourceWidth: number,
+): readonly FaceControlRegion[] {
+  return regions.flatMap((region): readonly FaceControlRegion[] => {
+    const sourcePixelIndices = region.sourcePixelIndices ?? [];
+    if (sourcePixelIndices.length === 0) {
+      return [];
+    }
+    const targetX =
+      sourcePixelIndices.reduce((sum, pixelIndex) => sum + (pixelIndex % sourceWidth), 0) /
+      sourcePixelIndices.length;
+    const targetY =
+      sourcePixelIndices.reduce(
+        (sum, pixelIndex) => sum + Math.floor(pixelIndex / sourceWidth),
+        0,
+      ) / sourcePixelIndices.length;
+    const vertexIndices = Array.from(
+      { length: mesh.restPositions.length / 2 },
+      (_, vertexIndex) => vertexIndex,
+    )
+      .sort((left, right) => {
+        const leftDistance =
+          ((mesh.restPositions[left * 2] ?? 0) - targetX) ** 2 +
+          ((mesh.restPositions[left * 2 + 1] ?? 0) - targetY) ** 2;
+        const rightDistance =
+          ((mesh.restPositions[right * 2] ?? 0) - targetX) ** 2 +
+          ((mesh.restPositions[right * 2 + 1] ?? 0) - targetY) ** 2;
+        return leftDistance - rightDistance || left - right;
+      })
+      .slice(0, 4);
+    return vertexIndices.length === 0 ? [] : [{ ...region, vertexIndices }];
   });
 }
 

@@ -90,6 +90,36 @@ export const HAND_AUTHORED_FIXTURE_RIG = deepFreezeContract({
       "left-leg",
       "right-leg",
     ],
+    bodyGroupMembershipsPerVertex: [
+      [{ bodyGroup: "head", weight: 1 }],
+      [{ bodyGroup: "head", weight: 1 }],
+      [{ bodyGroup: "head", weight: 1 }],
+      [{ bodyGroup: "head", weight: 1 }],
+      [
+        { bodyGroup: "torso", weight: 0.6 },
+        { bodyGroup: "left-arm", weight: 0.4 },
+      ],
+      [
+        { bodyGroup: "torso", weight: 0.6 },
+        { bodyGroup: "right-arm", weight: 0.4 },
+      ],
+      [
+        { bodyGroup: "torso", weight: 0.5 },
+        { bodyGroup: "left-leg", weight: 0.5 },
+      ],
+      [
+        { bodyGroup: "torso", weight: 0.5 },
+        { bodyGroup: "right-leg", weight: 0.5 },
+      ],
+      [{ bodyGroup: "left-arm", weight: 1 }],
+      [{ bodyGroup: "right-arm", weight: 1 }],
+      [{ bodyGroup: "left-leg", weight: 1 }],
+      [{ bodyGroup: "right-leg", weight: 1 }],
+      [
+        { bodyGroup: "left-leg", weight: 0.5 },
+        { bodyGroup: "right-leg", weight: 0.5 },
+      ],
+    ],
   },
   skeleton: {
     jointNames: [

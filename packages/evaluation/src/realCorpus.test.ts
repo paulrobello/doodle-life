@@ -5,6 +5,7 @@ import {
   REAL_DOODLE_CORPUS,
   runRealCorpusEvaluation,
   verifyRealCorpusArtifacts,
+  verifyRealCorpusRigIntegrity,
 } from "./realCorpus";
 
 describe("licensed real-doodle corpus", () => {
@@ -35,6 +36,23 @@ describe("licensed real-doodle corpus", () => {
         observations: [],
       }),
     ).toThrow(/creator group .* spans calibration and held-out/iu);
+  });
+
+  it("builds valid native contour rigs for every licensed corpus artifact", async () => {
+    const evidence = await verifyRealCorpusRigIntegrity();
+
+    expect(
+      evidence.map(({ artifactId, width, height }) => ({ artifactId, width, height })),
+    ).toEqual(
+      REAL_DOODLE_CORPUS.artifacts.map((artifact) => ({
+        artifactId: artifact.id,
+        width: artifact.image.width,
+        height: artifact.image.height,
+      })),
+    );
+    expect(
+      evidence.every(({ vertexCount, triangleCount }) => vertexCount > 3 && triangleCount > 1),
+    ).toBe(true);
   });
 
   it("evaluates the local heuristic against manual joints and face labels", async () => {

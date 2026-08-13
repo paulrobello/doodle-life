@@ -12,6 +12,7 @@
     "@doodle-life/rig-format": "workspace:*",
     "@fontsource-variable/fraunces": "5.3.0",
     "@fontsource/atkinson-hyperlegible": "5.3.0",
+    "cdt2d": "1.0.0",
     "pixi.js": "8.19.0",
     "react": "19.2.8",
     "react-dom": "19.2.8"

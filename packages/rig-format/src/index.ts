@@ -29,12 +29,18 @@ export interface RigProvenance {
   readonly description: string;
 }
 
+export interface BodyGroupMembership {
+  readonly bodyGroup: string;
+  readonly weight: number;
+}
+
 export interface MeshContract {
   readonly coordinateSpace: "source-pixels";
   readonly restPositions: readonly number[];
   readonly textureUVs: readonly number[];
   readonly triangleIndices: readonly number[];
   readonly bodyGroupPerTriangle: readonly string[];
+  readonly bodyGroupMembershipsPerVertex?: readonly (readonly BodyGroupMembership[])[];
 }
 
 export interface SkeletonContract {
@@ -418,7 +424,60 @@ function validateMesh(value: unknown, path: string, issues: ValidationIssue[]): 
     }
   }
 
+  validateBodyGroupMemberships(value.bodyGroupMembershipsPerVertex, vertexCount, path, issues);
+
   return vertexCount;
+}
+
+function validateBodyGroupMemberships(
+  value: unknown,
+  vertexCount: number,
+  meshPath: string,
+  issues: ValidationIssue[],
+): void {
+  if (value === undefined) {
+    return;
+  }
+  const path = `${meshPath}.bodyGroupMembershipsPerVertex`;
+  if (!Array.isArray(value) || value.length !== vertexCount) {
+    addIssue(issues, path, `must contain exactly ${vertexCount} vertex membership arrays`);
+    return;
+  }
+  value.forEach((memberships: unknown, vertexIndex: number) => {
+    const vertexPath = `${path}[${vertexIndex}]`;
+    if (!Array.isArray(memberships) || memberships.length === 0) {
+      addIssue(issues, vertexPath, "must be a non-empty array");
+      return;
+    }
+    const groups = new Set<string>();
+    let total = 0;
+    memberships.forEach((membership: unknown, membershipIndex: number) => {
+      const membershipPath = `${vertexPath}[${membershipIndex}]`;
+      if (!isRecord(membership)) {
+        addIssue(issues, membershipPath, "must be an object");
+        return;
+      }
+      if (validateNonEmptyString(membership.bodyGroup, `${membershipPath}.bodyGroup`, issues)) {
+        if (groups.has(membership.bodyGroup)) {
+          addIssue(issues, `${membershipPath}.bodyGroup`, "must be unique per vertex");
+        }
+        groups.add(membership.bodyGroup);
+      }
+      if (
+        typeof membership.weight !== "number" ||
+        !Number.isFinite(membership.weight) ||
+        membership.weight <= 0 ||
+        membership.weight > 1
+      ) {
+        addIssue(issues, `${membershipPath}.weight`, "must be finite and in the range (0, 1]");
+      } else {
+        total += membership.weight;
+      }
+    });
+    if (Math.abs(total - 1) > 1e-6) {
+      addIssue(issues, vertexPath, "weights must sum to 1");
+    }
+  });
 }
 
 function validateSkeleton(value: unknown, path: string, issues: ValidationIssue[]): void {

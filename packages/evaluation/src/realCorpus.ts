@@ -48,23 +48,60 @@ interface CanonicalArtwork extends CanonicalArtworkInput {
   readonly sourceHash: string;
 }
 
+interface LocalArtworkAnalysis {
+  readonly visualMask: Uint8ClampedArray;
+  readonly supportMask: Uint8ClampedArray;
+}
+
 interface AutomaticRigResult {
+  readonly sourceHash: string;
+  readonly artifacts: {
+    readonly originalTexture: {
+      readonly contentHash: string;
+      readonly width: number;
+      readonly height: number;
+      readonly immutable: boolean;
+    };
+    readonly visualMask: { readonly width: number; readonly height: number };
+    readonly supportMask: { readonly width: number; readonly height: number };
+  };
+  readonly mesh: {
+    readonly restPositions: readonly number[];
+    readonly textureUVs: readonly number[];
+    readonly triangleIndices: readonly number[];
+    readonly bodyGroupPerTriangle: readonly string[];
+    readonly bodyGroupMembershipsPerVertex?: readonly (readonly {
+      readonly bodyGroup: string;
+      readonly weight: number;
+    }[])[];
+  };
   readonly skeleton: {
     readonly jointNames: readonly string[];
     readonly restPositions: readonly number[];
     readonly visibility: readonly string[];
     readonly enabledFlags: readonly boolean[];
   };
-  readonly faceControlRegions?: readonly { readonly name: string }[];
+  readonly faceControlRegions?: readonly {
+    readonly name: string;
+    readonly vertexIndices: readonly number[];
+  }[];
 }
 
 interface LocalPipelineModules {
   readonly createCanonicalArtwork: (input: CanonicalArtworkInput) => Promise<CanonicalArtwork>;
-  readonly analyzeArtworkLocally: (artwork: CanonicalArtwork) => unknown;
+  readonly analyzeArtworkLocally: (artwork: CanonicalArtwork) => LocalArtworkAnalysis;
   readonly createAutomaticRig: (
     artwork: CanonicalArtwork,
-    analysis: unknown,
+    analysis: LocalArtworkAnalysis,
   ) => Promise<AutomaticRigResult>;
+}
+
+export interface RealCorpusRigIntegrity {
+  readonly artifactId: string;
+  readonly width: number;
+  readonly height: number;
+  readonly vertexCount: number;
+  readonly triangleCount: number;
 }
 
 async function importLocalModule(specifier: string): Promise<unknown> {
@@ -220,19 +257,7 @@ function isFaceFeatureLabel(value: string): value is FaceFeatureLabel {
 }
 
 async function evaluateArtifact(artifact: RealDoodleArtifact): Promise<RealCorpusObservation> {
-  const { analyzeArtworkLocally, createAutomaticRig, createCanonicalArtwork } =
-    await loadLocalPipelineModules();
-  const { data, info } = await sharp(corpusArtifactPath(artifact))
-    .rotate()
-    .ensureAlpha()
-    .raw()
-    .toBuffer({ resolveWithObject: true });
-  const artwork = await createCanonicalArtwork({
-    width: info.width,
-    height: info.height,
-    data: new Uint8ClampedArray(data),
-  });
-  const rig = await createAutomaticRig(artwork, analyzeArtworkLocally(artwork));
+  const { rig } = await createRealArtifactRig(artifact);
   const joints = rig.skeleton.jointNames.flatMap((name, index) => {
     if (rig.skeleton.enabledFlags[index] !== true) {
       return [];
@@ -258,6 +283,122 @@ async function evaluateArtifact(artifact: RealDoodleArtifact): Promise<RealCorpu
     .map((region) => region.name)
     .filter(isFaceFeatureLabel);
   return { artifactId: artifact.id, prediction: { joints, faceLabels } };
+}
+
+async function createRealArtifactRig(artifact: RealDoodleArtifact): Promise<{
+  readonly artwork: CanonicalArtwork;
+  readonly analysis: LocalArtworkAnalysis;
+  readonly rig: AutomaticRigResult;
+}> {
+  const { analyzeArtworkLocally, createAutomaticRig, createCanonicalArtwork } =
+    await loadLocalPipelineModules();
+  const { data, info } = await sharp(corpusArtifactPath(artifact))
+    .rotate()
+    .ensureAlpha()
+    .raw()
+    .toBuffer({ resolveWithObject: true });
+  const artwork = await createCanonicalArtwork({
+    width: info.width,
+    height: info.height,
+    data: new Uint8ClampedArray(data),
+  });
+  const analysis = analyzeArtworkLocally(artwork);
+  return { artwork, analysis, rig: await createAutomaticRig(artwork, analysis) };
+}
+
+export async function verifyRealCorpusRigIntegrity(): Promise<readonly RealCorpusRigIntegrity[]> {
+  return Promise.all(
+    REAL_DOODLE_CORPUS.artifacts.map(async (artifact): Promise<RealCorpusRigIntegrity> => {
+      const { artwork, analysis, rig } = await createRealArtifactRig(artifact);
+      assertNativeArtifacts(artifact, artwork, rig);
+      assertMeshIntegrity(artifact.id, artwork, analysis, rig);
+      return {
+        artifactId: artifact.id,
+        width: artwork.width,
+        height: artwork.height,
+        vertexCount: rig.mesh.restPositions.length / 2,
+        triangleCount: rig.mesh.triangleIndices.length / 3,
+      };
+    }),
+  );
+}
+
+function assertNativeArtifacts(
+  artifact: RealDoodleArtifact,
+  artwork: CanonicalArtwork,
+  rig: AutomaticRigResult,
+): void {
+  if (artwork.width !== artifact.image.width || artwork.height !== artifact.image.height) {
+    throw new TypeError(`Rig input dimensions changed for ${artifact.id}`);
+  }
+  const expectedHash = `sha256:${artwork.sourceHash}`;
+  if (
+    rig.sourceHash !== expectedHash ||
+    rig.artifacts.originalTexture.contentHash !== expectedHash ||
+    rig.artifacts.originalTexture.immutable !== true
+  ) {
+    throw new TypeError(`Original texture identity changed for ${artifact.id}`);
+  }
+  for (const artifactReference of Object.values(rig.artifacts)) {
+    if (artifactReference.width !== artwork.width || artifactReference.height !== artwork.height) {
+      throw new TypeError(`Rig artifact dimensions changed for ${artifact.id}`);
+    }
+  }
+}
+
+function assertMeshIntegrity(
+  artifactId: string,
+  artwork: CanonicalArtwork,
+  analysis: LocalArtworkAnalysis,
+  rig: AutomaticRigResult,
+): void {
+  const vertexCount = rig.mesh.restPositions.length / 2;
+  const triangleCount = rig.mesh.triangleIndices.length / 3;
+  if (
+    vertexCount < 3 ||
+    rig.mesh.textureUVs.length !== rig.mesh.restPositions.length ||
+    !rig.mesh.textureUVs.every((coordinate) => coordinate >= 0 && coordinate <= 1) ||
+    !Number.isInteger(triangleCount) ||
+    triangleCount < 1 ||
+    rig.mesh.bodyGroupPerTriangle.length !== triangleCount ||
+    rig.mesh.bodyGroupMembershipsPerVertex?.length !== vertexCount
+  ) {
+    throw new TypeError(`Invalid support mesh shape for ${artifactId}`);
+  }
+  for (const memberships of rig.mesh.bodyGroupMembershipsPerVertex ?? []) {
+    const total = memberships.reduce((sum, membership) => sum + membership.weight, 0);
+    if (memberships.length === 0 || Math.abs(total - 1) > 1e-6) {
+      throw new TypeError(`Invalid body-group memberships for ${artifactId}`);
+    }
+  }
+  for (let offset = 0; offset < rig.mesh.triangleIndices.length; offset += 3) {
+    const indices = rig.mesh.triangleIndices.slice(offset, offset + 3);
+    const points = indices.map(
+      (vertexIndex) =>
+        [
+          rig.mesh.restPositions[vertexIndex * 2] ?? Number.NaN,
+          rig.mesh.restPositions[vertexIndex * 2 + 1] ?? Number.NaN,
+        ] as const,
+    );
+    const [a, b, c] = points;
+    if (a === undefined || b === undefined || c === undefined) {
+      throw new TypeError(`Incomplete support triangle for ${artifactId}`);
+    }
+    const signedArea = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+    const centerX = Math.min(artwork.width - 1, Math.max(0, Math.floor((a[0] + b[0] + c[0]) / 3)));
+    const centerY = Math.min(artwork.height - 1, Math.max(0, Math.floor((a[1] + b[1] + c[1]) / 3)));
+    if (signedArea <= 0 || (analysis.supportMask[centerY * artwork.width + centerX] ?? 0) === 0) {
+      throw new TypeError(`Support triangle leaves the mask for ${artifactId}`);
+    }
+  }
+  for (const region of rig.faceControlRegions ?? []) {
+    if (
+      region.vertexIndices.length === 0 ||
+      region.vertexIndices.some((vertexIndex) => vertexIndex < 0 || vertexIndex >= vertexCount)
+    ) {
+      throw new TypeError(`Invalid face-region vertex for ${artifactId}`);
+    }
+  }
 }
 
 export async function runRealCorpusEvaluation(): Promise<RealCorpusReport> {

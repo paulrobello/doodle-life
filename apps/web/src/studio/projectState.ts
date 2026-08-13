@@ -18,7 +18,7 @@ import {
   type NormalizedRect,
   type VisualMaskEdit,
 } from "../components";
-import { createAutomaticRig, createGridMesh } from "../puppet";
+import { createAutomaticRig, createSupportMesh } from "../puppet";
 
 const FACE_REGION_NAMES = {
   leftEye: "left-eye",
@@ -100,19 +100,17 @@ export async function createAcceptedCharacter(
   }
 
   const restPositions = correctedJointPositions(automaticRig, artwork, corrections);
-  const gridMesh = createGridMesh(artwork.width, artwork.height, analysis.bounds, restPositions);
   const hasSeparatedLegs = ["left-hip", "right-hip"].every((jointName) => {
     const jointIndex = automaticRig.skeleton.jointNames.indexOf(jointName);
     return jointIndex >= 0 && automaticRig.skeleton.enabledFlags[jointIndex];
   });
-  const mesh = hasSeparatedLegs
-    ? gridMesh
-    : {
-        ...gridMesh,
-        bodyGroupPerTriangle: gridMesh.bodyGroupPerTriangle.map((bodyGroup) =>
-          bodyGroup === "left-leg" || bodyGroup === "right-leg" ? "torso" : bodyGroup,
-        ),
-      };
+  const mesh = createSupportMesh(
+    artwork.width,
+    artwork.height,
+    analysis.supportMask,
+    restPositions,
+    hasSeparatedLegs,
+  );
   const correctedRig = parseRigArtifact({
     ...automaticRig,
     provenance: {
@@ -125,7 +123,7 @@ export async function createAcceptedCharacter(
       ...automaticRig.skeleton,
       restPositions,
     },
-    faceControlRegions: correctedFaceRegions(automaticRig, artwork, corrections),
+    faceControlRegions: correctedFaceRegions({ ...automaticRig, mesh }, artwork, corrections),
   });
   return { analysis, rig: correctedRig };
 }

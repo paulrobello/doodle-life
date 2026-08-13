@@ -28,6 +28,18 @@ async function artwork(includeCornerMark = false) {
   return createCanonicalArtwork({ width: 8, height: 10, data });
 }
 
+async function artworkWithMargin() {
+  const width = 20;
+  const height = 24;
+  const data = new Uint8ClampedArray(width * height * 4);
+  for (let y = 2; y < 22; y += 1) {
+    for (let x = 6; x < 14; x += 1) {
+      data.set([20, 40, 80, 255], (y * width + x) * 4);
+    }
+  }
+  return createCanonicalArtwork({ width, height, data });
+}
+
 describe("accepted project corrections", () => {
   it("paints only mask alpha and never mutates source artwork", async () => {
     const source = await artwork();
@@ -103,6 +115,27 @@ describe("accepted project corrections", () => {
     expect(corrected.rig.artifacts).toEqual(automatic.rig.artifacts);
     expect(corrected.analysis.visualMask).toEqual(automatic.analysis.visualMask);
     expect(corrected.analysis.supportMask).toEqual(automatic.analysis.supportMask);
+  });
+
+  it("rebuilds contour topology and memberships after an accepted outline edit", async () => {
+    const source = await artworkWithMargin();
+    const analysis = analyzeArtworkLocally(source);
+    const automatic = await createAcceptedCharacter(source, analysis, createCorrectionState());
+    const corrected = await createAcceptedCharacter(
+      source,
+      analysis,
+      addVisualMaskEdit(createCorrectionState(), "background", 0.15, { x: 0.5, y: 0.5 }),
+    );
+
+    expect(corrected.rig.mesh.restPositions).not.toEqual(automatic.rig.mesh.restPositions);
+    expect(corrected.rig.mesh.triangleIndices).not.toEqual(automatic.rig.mesh.triangleIndices);
+    expect(corrected.rig.mesh.bodyGroupMembershipsPerVertex).toHaveLength(
+      corrected.rig.mesh.restPositions.length / 2,
+    );
+    expect(corrected.rig.artifacts.originalTexture).toEqual(
+      automatic.rig.artifacts.originalTexture,
+    );
+    expect(corrected.rig.sourceHash).toBe(automatic.rig.sourceHash);
   });
 
   it("returns automatic provenance when no correction was accepted", async () => {

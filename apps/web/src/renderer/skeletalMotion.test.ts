@@ -221,6 +221,36 @@ describe("mesh-geodesic linear blend skinning", () => {
     );
   });
 
+  it("feeds pixel-space soft body memberships into the normalized LBS weights", () => {
+    const vertexIndex = 4;
+    const torsoWeighted = createSkeletalRuntime(
+      rigWithVertexMemberships(vertexIndex, [
+        { bodyGroup: "torso", weight: 0.95 },
+        { bodyGroup: "left-arm", weight: 0.05 },
+      ]),
+    );
+    const armWeighted = createSkeletalRuntime(
+      rigWithVertexMemberships(vertexIndex, [
+        { bodyGroup: "torso", weight: 0.05 },
+        { bodyGroup: "left-arm", weight: 0.95 },
+      ]),
+    );
+
+    expect(leftArmInfluence(armWeighted, vertexIndex)).toBeGreaterThan(
+      leftArmInfluence(torsoWeighted, vertexIndex),
+    );
+    expect(normalizedInfluenceTotal(armWeighted, vertexIndex)).toBeCloseTo(1, 5);
+    expect(normalizedInfluenceTotal(torsoWeighted, vertexIndex)).toBeCloseTo(1, 5);
+  });
+
+  it("keeps legacy dominant-body-group rigs compatible when memberships are absent", () => {
+    const runtime = createSkeletalRuntime(rigWithoutVertexMemberships());
+
+    for (let vertexIndex = 0; vertexIndex < runtime.vertexCount; vertexIndex += 1) {
+      expect(normalizedInfluenceTotal(runtime, vertexIndex)).toBeCloseTo(1, 5);
+    }
+  });
+
   it("reuses caller-owned FK and skinned vertex buffers", () => {
     const runtime = createSkeletalRuntime(HAND_AUTHORED_FIXTURE_RIG);
     const rotations = new Float32Array(runtime.jointCount);
@@ -278,6 +308,66 @@ function rigWithRightHandBesideHip(): RigArtifact {
     ...HAND_AUTHORED_FIXTURE_RIG,
     skeleton: { ...HAND_AUTHORED_FIXTURE_RIG.skeleton, restPositions },
   };
+}
+
+function rigWithVertexMemberships(
+  vertexIndex: number,
+  memberships: NonNullable<RigArtifact["mesh"]["bodyGroupMembershipsPerVertex"]>[number],
+): RigArtifact {
+  const perVertex: Array<typeof memberships> = [
+    ...(HAND_AUTHORED_FIXTURE_RIG.mesh.bodyGroupMembershipsPerVertex ?? []),
+  ];
+  perVertex[vertexIndex] = memberships;
+  return {
+    ...HAND_AUTHORED_FIXTURE_RIG,
+    mesh: {
+      ...HAND_AUTHORED_FIXTURE_RIG.mesh,
+      bodyGroupMembershipsPerVertex: perVertex,
+    },
+  };
+}
+
+function rigWithoutVertexMemberships(): RigArtifact {
+  const mesh = HAND_AUTHORED_FIXTURE_RIG.mesh;
+  return {
+    ...HAND_AUTHORED_FIXTURE_RIG,
+    mesh: {
+      coordinateSpace: mesh.coordinateSpace,
+      restPositions: mesh.restPositions,
+      textureUVs: mesh.textureUVs,
+      triangleIndices: mesh.triangleIndices,
+      bodyGroupPerTriangle: mesh.bodyGroupPerTriangle,
+    },
+  };
+}
+
+function leftArmInfluence(
+  runtime: ReturnType<typeof createSkeletalRuntime>,
+  vertexIndex: number,
+): number {
+  const leftArmJoints = new Set(["left-shoulder", "left-hand"]);
+  let total = 0;
+  const count = runtime.skinInfluenceCounts[vertexIndex] ?? 0;
+  for (let influenceIndex = 0; influenceIndex < count; influenceIndex += 1) {
+    const offset = vertexIndex * 4 + influenceIndex;
+    const jointName = runtime.rig.skeleton.jointNames[runtime.skinJointIndices[offset] ?? -1];
+    if (jointName !== undefined && leftArmJoints.has(jointName)) {
+      total += runtime.skinWeights[offset] ?? 0;
+    }
+  }
+  return total;
+}
+
+function normalizedInfluenceTotal(
+  runtime: ReturnType<typeof createSkeletalRuntime>,
+  vertexIndex: number,
+): number {
+  let total = 0;
+  const count = runtime.skinInfluenceCounts[vertexIndex] ?? 0;
+  for (let influenceIndex = 0; influenceIndex < count; influenceIndex += 1) {
+    total += runtime.skinWeights[vertexIndex * 4 + influenceIndex] ?? 0;
+  }
+  return total;
 }
 
 function jointClipById(clips: readonly JointMotionClip[], id: string): JointMotionClip {

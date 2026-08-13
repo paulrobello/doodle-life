@@ -1,4 +1,5 @@
 import {
+  type BodyGroupMembership,
   type JointMotionClip,
   parseRigArtifact,
   type RigArtifact,
@@ -54,6 +55,7 @@ export interface FootLockSample {
 interface WeightedJoint {
   readonly jointIndex: number;
   readonly distance: number;
+  readonly membershipWeight: number;
 }
 
 export function createSkeletalRuntime(rig: RigArtifact): SkeletalRuntime {
@@ -62,6 +64,7 @@ export function createSkeletalRuntime(rig: RigArtifact): SkeletalRuntime {
   const vertexCount = validatedRig.mesh.restPositions.length / 2;
   const restVertexPositions = new Float32Array(validatedRig.mesh.restPositions);
   const bodyGroups = bodyGroupsByVertex(validatedRig, vertexCount);
+  const bodyGroupMemberships = bodyGroupMembershipsByVertex(validatedRig, bodyGroups);
   const adjacency = meshAdjacency(validatedRig, restVertexPositions, vertexCount);
   const jointIndexes = new Map(
     validatedRig.skeleton.jointNames.map((name, index) => [name, index]),
@@ -81,20 +84,27 @@ export function createSkeletalRuntime(rig: RigArtifact): SkeletalRuntime {
   const skinWeights = new Float32Array(vertexCount * MAX_SKIN_INFLUENCES);
 
   for (let vertexIndex = 0; vertexIndex < vertexCount; vertexIndex += 1) {
-    const candidates = candidateJointIndexes(
+    const candidates = candidateJoints(
       validatedRig,
-      bodyGroups[vertexIndex] ?? new Set(),
+      bodyGroupMemberships[vertexIndex] ?? [],
       jointIndexes,
     );
     const weighted = candidates
       .map(
-        (jointIndex): WeightedJoint => ({
-          jointIndex,
-          distance: distancesByJoint[jointIndex]?.[vertexIndex] ?? Number.POSITIVE_INFINITY,
+        (candidate): WeightedJoint => ({
+          ...candidate,
+          distance:
+            distancesByJoint[candidate.jointIndex]?.[vertexIndex] ?? Number.POSITIVE_INFINITY,
         }),
       )
       .filter(({ distance }) => Number.isFinite(distance))
-      .sort((left, right) => left.distance - right.distance || left.jointIndex - right.jointIndex)
+      .sort(
+        (left, right) =>
+          (left.distance + 1) / left.membershipWeight -
+            (right.distance + 1) / right.membershipWeight ||
+          left.distance - right.distance ||
+          left.jointIndex - right.jointIndex,
+      )
       .slice(0, MAX_SKIN_INFLUENCES);
     const usable =
       weighted.length > 0
@@ -107,7 +117,7 @@ export function createSkeletalRuntime(rig: RigArtifact): SkeletalRuntime {
       if (influence === undefined) {
         continue;
       }
-      const weight = 1 / (1 + influence.distance / distanceScale) ** 2;
+      const weight = influence.membershipWeight / (1 + influence.distance / distanceScale) ** 2;
       const offset = vertexIndex * MAX_SKIN_INFLUENCES + influenceIndex;
       skinJointIndices[offset] = influence.jointIndex;
       skinWeights[offset] = weight;
@@ -448,6 +458,16 @@ function bodyGroupsByVertex(rig: RigArtifact, vertexCount: number): readonly Set
   return result;
 }
 
+function bodyGroupMembershipsByVertex(
+  rig: RigArtifact,
+  bodyGroups: readonly ReadonlySet<string>[],
+): readonly (readonly BodyGroupMembership[])[] {
+  if (rig.mesh.bodyGroupMembershipsPerVertex !== undefined) {
+    return rig.mesh.bodyGroupMembershipsPerVertex;
+  }
+  return bodyGroups.map((groups) => [...groups].map((bodyGroup) => ({ bodyGroup, weight: 1 })));
+}
+
 function meshAdjacency(
   rig: RigArtifact,
   restPositions: Float32Array,
@@ -550,28 +570,31 @@ function nearestJointVertex(
   return nearest;
 }
 
-function candidateJointIndexes(
+function candidateJoints(
   rig: RigArtifact,
-  groups: ReadonlySet<string>,
+  memberships: readonly BodyGroupMembership[],
   jointIndexes: ReadonlyMap<string, number>,
-): readonly number[] {
-  const candidates = new Set<number>();
-  for (const group of groups) {
-    for (const jointName of BODY_GROUP_JOINTS[group] ?? []) {
+): readonly Pick<WeightedJoint, "jointIndex" | "membershipWeight">[] {
+  const candidates = new Map<number, number>();
+  for (const membership of memberships) {
+    for (const jointName of BODY_GROUP_JOINTS[membership.bodyGroup] ?? []) {
       const jointIndex = jointIndexes.get(jointName);
       if (jointIndex !== undefined && rig.skeleton.enabledFlags[jointIndex]) {
-        candidates.add(jointIndex);
+        candidates.set(jointIndex, Math.max(candidates.get(jointIndex) ?? 0, membership.weight));
       }
     }
   }
   if (candidates.size === 0) {
     rig.skeleton.enabledFlags.forEach((enabled, index) => {
       if (enabled) {
-        candidates.add(index);
+        candidates.set(index, 1);
       }
     });
   }
-  return [...candidates];
+  return [...candidates].map(([jointIndex, membershipWeight]) => ({
+    jointIndex,
+    membershipWeight,
+  }));
 }
 
 function nearestEnabledJoint(
@@ -596,7 +619,7 @@ function nearestEnabledJoint(
       nearestDistance = distance;
     }
   });
-  return { jointIndex: nearest, distance: nearestDistance };
+  return { jointIndex: nearest, distance: nearestDistance, membershipWeight: 1 };
 }
 
 function meanPositiveDistance(influences: readonly WeightedJoint[]): number {

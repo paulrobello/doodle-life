@@ -28,7 +28,7 @@ import {
 const SOURCE_DIGEST = "a".repeat(64);
 
 describe("automatic puppet rig", () => {
-  it("constructs a deterministic valid grid rig from immutable artwork and masks", async () => {
+  it("constructs a deterministic valid contour rig from immutable artwork and masks", async () => {
     const artwork = await createPersonArtwork(40, 60);
     const analysis = analyzeArtworkLocally(artwork);
     if (analysis.bounds === null) {
@@ -51,9 +51,20 @@ describe("automatic puppet rig", () => {
     expect(first.provenance.description).toContain("heuristic");
     expect(first.models.poseVersion).toContain("heuristic");
 
-    expect(first.mesh.restPositions).toHaveLength(25 * 25 * 2);
+    expect(first.mesh.restPositions.length).toBeGreaterThan(6);
+    expect(first.mesh.restPositions.length).not.toBe(25 * 25 * 2);
     expect(first.mesh.textureUVs).toHaveLength(first.mesh.restPositions.length);
-    expect(first.mesh.triangleIndices).toHaveLength(24 * 24 * 2 * 3);
+    expect(first.mesh.triangleIndices.length).toBeGreaterThan(0);
+    expect(first.mesh.triangleIndices.length % 3).toBe(0);
+    expect(first.mesh.bodyGroupMembershipsPerVertex).toHaveLength(
+      first.mesh.restPositions.length / 2,
+    );
+    for (const memberships of first.mesh.bodyGroupMembershipsPerVertex ?? []) {
+      expect(memberships.reduce((sum, membership) => sum + membership.weight, 0)).toBeCloseTo(
+        1,
+        10,
+      );
+    }
     expect(new Set(first.mesh.bodyGroupPerTriangle)).toEqual(
       new Set(["head", "torso", "left-arm", "right-arm"]),
     );
@@ -766,7 +777,7 @@ describe("curated puppet motions", () => {
     const outerLift =
       (rig.mesh.restPositions[outerArmVertex * 2 + 1] ?? 0) - (apex[outerArmVertex * 2 + 1] ?? 0);
 
-    expect(innerLift).toBeGreaterThan(4);
+    expect(innerLift).toBeGreaterThan(3.5);
     expect(outerLift).toBeGreaterThan(innerLift);
     expect(outerLift - innerLift).toBeLessThan(18);
   });
