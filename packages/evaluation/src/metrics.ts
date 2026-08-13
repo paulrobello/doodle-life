@@ -1,4 +1,16 @@
-import type { BinaryMask, BinaryValue, IntegrityQualityMetrics } from "./contracts";
+import {
+  FACE_FEATURE_LABELS,
+  type BinaryMask,
+  type BinaryValue,
+  type FaceFeatureLabel,
+  type IntegrityQualityMetrics,
+  type JointAnnotation,
+  type JointPrediction,
+  type StructuralPrediction,
+  type StructuralQualityMetrics,
+  type StructuralReference,
+  type TemplateFallbackRate,
+} from "./contracts";
 
 export function createBinaryMask(
   width: number,
@@ -39,6 +51,136 @@ function assertMatchingDimensions(reference: BinaryMask, name: string, mask: Bin
 
 function ratio(numerator: number, denominator: number): number {
   return denominator === 0 ? 1 : numerator / denominator;
+}
+
+function uniqueByName<T extends JointAnnotation>(
+  label: string,
+  values: readonly T[],
+): Map<string, T> {
+  const byName = new Map<string, T>();
+  for (const value of values) {
+    if (value.name.length === 0 || !Number.isFinite(value.x) || !Number.isFinite(value.y)) {
+      throw new TypeError(`${label} joints require a name and finite coordinates`);
+    }
+    if (byName.has(value.name)) {
+      throw new TypeError(`Duplicate ${label} joint: ${value.name}`);
+    }
+    byName.set(value.name, value);
+  }
+  return byName;
+}
+
+function uniqueFaceLabels(
+  label: string,
+  values: readonly FaceFeatureLabel[],
+): Set<FaceFeatureLabel> {
+  const validLabels = new Set<string>(FACE_FEATURE_LABELS);
+  const result = new Set<FaceFeatureLabel>();
+  for (const value of values) {
+    if (!validLabels.has(value)) {
+      throw new TypeError(`Unsupported ${label} face label: ${value}`);
+    }
+    if (result.has(value)) {
+      throw new TypeError(`Duplicate ${label} face label: ${value}`);
+    }
+    result.add(value);
+  }
+  return result;
+}
+
+export function computeJointPck(
+  referenceJoints: readonly JointAnnotation[],
+  predictedJoints: readonly JointPrediction[],
+  characterHeight: number,
+  threshold = 0.1,
+): Pick<
+  StructuralQualityMetrics,
+  "pckThreshold" | "correctJointCount" | "referenceJointCount" | "jointPck"
+> {
+  if (!Number.isFinite(characterHeight) || characterHeight <= 0) {
+    throw new TypeError("Character height must be a positive finite number");
+  }
+  if (!Number.isFinite(threshold) || threshold < 0) {
+    throw new TypeError("PCK threshold must be a non-negative finite number");
+  }
+  const references = uniqueByName("reference", referenceJoints);
+  const predictions = uniqueByName("predicted", predictedJoints);
+  const correctJointCount = [...references].filter(([name, reference]) => {
+    const prediction = predictions.get(name);
+    return (
+      prediction !== undefined &&
+      Math.hypot(prediction.x - reference.x, prediction.y - reference.y) / characterHeight <=
+        threshold
+    );
+  }).length;
+  return {
+    pckThreshold: threshold,
+    correctJointCount,
+    referenceJointCount: references.size,
+    jointPck: ratio(correctJointCount, references.size),
+  };
+}
+
+export function computeFacePrecisionRecall(
+  referenceLabels: readonly FaceFeatureLabel[],
+  predictedLabels: readonly FaceFeatureLabel[],
+): Pick<
+  StructuralQualityMetrics,
+  | "faceTruePositiveCount"
+  | "facePredictionCount"
+  | "faceReferenceCount"
+  | "facePrecision"
+  | "faceRecall"
+> {
+  const references = uniqueFaceLabels("reference", referenceLabels);
+  const predictions = uniqueFaceLabels("predicted", predictedLabels);
+  const faceTruePositiveCount = [...predictions].filter((label) => references.has(label)).length;
+  return {
+    faceTruePositiveCount,
+    facePredictionCount: predictions.size,
+    faceReferenceCount: references.size,
+    facePrecision: ratio(faceTruePositiveCount, predictions.size),
+    faceRecall: ratio(faceTruePositiveCount, references.size),
+  };
+}
+
+export function computeStructuralQualityMetrics(
+  reference: StructuralReference,
+  prediction: StructuralPrediction,
+  pckThreshold = 0.1,
+): StructuralQualityMetrics {
+  return {
+    ...computeJointPck(
+      reference.joints,
+      prediction.joints,
+      reference.characterBounds.height,
+      pckThreshold,
+    ),
+    ...computeFacePrecisionRecall(reference.faceLabels, prediction.faceLabels),
+  };
+}
+
+export function computeTemplateFallbackRates(
+  predictions: readonly StructuralPrediction[],
+): readonly TemplateFallbackRate[] {
+  const counts = new Map<string, { fallbackCount: number; predictionCount: number }>();
+  for (const prediction of predictions) {
+    for (const joint of uniqueByName("predicted", prediction.joints).values()) {
+      const count = counts.get(joint.name) ?? { fallbackCount: 0, predictionCount: 0 };
+      count.predictionCount += 1;
+      if (joint.source === "template-fallback") {
+        count.fallbackCount += 1;
+      }
+      counts.set(joint.name, count);
+    }
+  }
+  return [...counts]
+    .sort(([left], [right]) => left.localeCompare(right))
+    .map(([jointName, count]) => ({
+      jointName,
+      ...count,
+      templateFallbackRate: ratio(count.fallbackCount, count.predictionCount),
+    }));
 }
 
 function collectComponents(mask: BinaryMask, target: BinaryValue): readonly (readonly number[])[] {

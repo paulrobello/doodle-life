@@ -2,7 +2,13 @@ import { describe, expect, it } from "vitest";
 
 import { SYNTHETIC_BASELINE_RUN, SYNTHETIC_FIXTURES } from "./fixtures";
 import { buildEvaluationReport, serializeEvaluationReport } from "./index";
-import { computeIntegrityQualityMetrics, createBinaryMask } from "./metrics";
+import {
+  computeFacePrecisionRecall,
+  computeIntegrityQualityMetrics,
+  computeJointPck,
+  computeTemplateFallbackRates,
+  createBinaryMask,
+} from "./metrics";
 
 describe("binary-mask integrity metrics", () => {
   it("measures holes and source traceability without an inferred acceptance threshold", () => {
@@ -44,6 +50,79 @@ describe("binary-mask integrity metrics", () => {
     expect(() => computeIntegrityQualityMetrics(onePixel, twoPixels, onePixel, onePixel)).toThrow(
       /dimensions/u,
     );
+  });
+});
+
+describe("structural detection metrics", () => {
+  it("computes PCK from Euclidean joint error normalized by character height", () => {
+    expect(
+      computeJointPck(
+        [
+          { name: "head", x: 0, y: 0 },
+          { name: "left-hand", x: 0, y: 100 },
+        ],
+        [
+          { name: "head", x: 6, y: 8, source: "measured" },
+          { name: "left-hand", x: 20, y: 100, source: "template-fallback" },
+        ],
+        100,
+        0.1,
+      ),
+    ).toEqual({
+      pckThreshold: 0.1,
+      correctJointCount: 1,
+      referenceJointCount: 2,
+      jointPck: 0.5,
+    });
+  });
+
+  it("reports template fallback rates per joint", () => {
+    expect(
+      computeTemplateFallbackRates([
+        {
+          joints: [
+            { name: "head", x: 0, y: 0, source: "measured" },
+            { name: "left-hand", x: 0, y: 0, source: "template-fallback" },
+          ],
+          faceLabels: [],
+        },
+        {
+          joints: [{ name: "head", x: 0, y: 0, source: "template-fallback" }],
+          faceLabels: [],
+        },
+      ]),
+    ).toEqual([
+      {
+        jointName: "head",
+        fallbackCount: 1,
+        predictionCount: 2,
+        templateFallbackRate: 0.5,
+      },
+      {
+        jointName: "left-hand",
+        fallbackCount: 1,
+        predictionCount: 1,
+        templateFallbackRate: 1,
+      },
+    ]);
+  });
+
+  it("uses vacuous truth for empty face prediction and reference sets", () => {
+    expect(computeFacePrecisionRecall([], [])).toMatchObject({
+      facePrecision: 1,
+      faceRecall: 1,
+    });
+    expect(computeFacePrecisionRecall(["mouth"], [])).toMatchObject({
+      facePrecision: 1,
+      faceRecall: 0,
+    });
+    expect(computeFacePrecisionRecall([], ["mouth"])).toMatchObject({
+      facePrecision: 0,
+      faceRecall: 1,
+    });
+    expect(
+      computeFacePrecisionRecall(["left-eye", "right-eye", "mouth"], ["left-eye", "mouth"]),
+    ).toMatchObject({ facePrecision: 1, faceRecall: 2 / 3 });
   });
 });
 

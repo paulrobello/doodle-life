@@ -1,6 +1,6 @@
 SHELL := /bin/bash
 
-.PHONY: setup build test lint fmt fmt-check typecheck evaluate checkall pre-commit dev test-browser test-browser-headed run-shot
+.PHONY: setup build test lint fmt fmt-check typecheck evaluate evaluate-real ci-evaluation checkall pre-commit dev test-browser test-browser-headed run-shot
 
 setup:
 	bun install --frozen-lockfile
@@ -25,6 +25,13 @@ typecheck:
 
 evaluate:
 	@bun run evaluate
+
+evaluate-real:
+	@bun run evaluate:real
+
+ci-evaluation:
+	bun run --cwd packages/evaluation checkall
+	bun run --cwd packages/evaluation baseline:real
 
 test-browser:
 	PLAYWRIGHT_HEADLESS=1 bun run test:browser

@@ -6,19 +6,24 @@
   "sideEffects": false,
   "exports": {
     ".": "./src/index.ts",
-    "./fixtures": "./src/fixtures.ts"
+    "./fixtures": "./src/fixtures.ts",
+    "./real-corpus": "./src/realCorpus.ts"
   },
   "bin": {
     "doodle-life-evaluation": "./src/cli.ts"
   },
   "scripts": {
     "baseline": "bun src/cli.ts",
+    "baseline:real": "bun src/realCli.ts",
     "build": "tsc -p tsconfig.json",
     "format:check": "biome format src",
     "lint": "biome lint src",
-    "test": "vitest run --root ../.. packages/evaluation/src/evaluation.test.ts",
+    "test": "vitest run --root ../.. packages/evaluation/src/evaluation.test.ts packages/evaluation/src/realCorpus.test.ts",
     "typecheck": "tsc -p tsconfig.json",
     "checkall": "bun run format:check && bun run lint && bun run typecheck && bun run test"
+  },
+  "dependencies": {
+    "sharp": "0.35.3"
   },
   "devDependencies": {
     "@biomejs/biome": "2.5.8",

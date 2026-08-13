@@ -14,6 +14,7 @@
     "format": "biome format --write .",
     "format:check": "biome format .",
     "evaluate": "bun run --cwd packages/evaluation baseline",
+    "evaluate:real": "bun run --cwd packages/evaluation baseline:real",
     "lint": "biome lint .",
     "test": "vitest run",
     "test:browser": "playwright test",

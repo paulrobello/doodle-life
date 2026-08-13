@@ -1,0 +1,152 @@
+{
+  "corpusVersion": "1.0.0",
+  "artifacts": [
+    {
+      "id": "william-robinson-person-1",
+      "label": "Child Art Aged 4.5 Person 1",
+      "category": "thin-limbs",
+      "creatorGroupId": "william-robinson-2004-09-05",
+      "split": "calibration",
+      "image": {
+        "relativePath": "tests/fixtures/real-doodles/william-robinson-person-1.png",
+        "mediaType": "image/png",
+        "width": 889,
+        "height": 869,
+        "sha256": "ea42adee82b73784450e9763957570e5c4c2ca3b245bb03785bb56bc9c11905f"
+      },
+      "provenance": {
+        "kind": "licensed-real-artwork",
+        "sourcePageUrl": "https://commons.wikimedia.org/wiki/File:Child_Art_Aged_4.5_Person_1.png",
+        "downloadUrl": "https://upload.wikimedia.org/wikipedia/commons/7/7f/Child_Art_Aged_4.5_Person_1.png",
+        "author": "William Robinson",
+        "licenseName": "CC BY-SA 2.5",
+        "licenseUrl": "https://creativecommons.org/licenses/by-sa/2.5/",
+        "originalFileSha1": "c43d01c1d9f5d016f94349aadd009136e7ad9dba",
+        "artifactTreatment": "original-file"
+      },
+      "annotation": {
+        "method": "manual-visual-inspection",
+        "annotatedAt": "2026-08-13"
+      },
+      "reference": {
+        "characterBounds": { "x": 0, "y": 0, "width": 889, "height": 869 },
+        "joints": [
+          { "name": "pelvis", "x": 442, "y": 527 },
+          { "name": "torso", "x": 443, "y": 345 },
+          { "name": "head", "x": 463, "y": 112 },
+          { "name": "left-shoulder", "x": 270, "y": 367 },
+          { "name": "left-elbow", "x": 166, "y": 345 },
+          { "name": "left-hand", "x": 7, "y": 345 },
+          { "name": "right-shoulder", "x": 611, "y": 418 },
+          { "name": "right-elbow", "x": 741, "y": 447 },
+          { "name": "right-hand", "x": 883, "y": 496 },
+          { "name": "left-hip", "x": 344, "y": 520 },
+          { "name": "left-knee", "x": 297, "y": 694 },
+          { "name": "left-foot", "x": 304, "y": 775 },
+          { "name": "right-hip", "x": 514, "y": 529 },
+          { "name": "right-knee", "x": 493, "y": 705 },
+          { "name": "right-foot", "x": 505, "y": 862 }
+        ],
+        "faceLabels": ["left-eye", "right-eye", "mouth"]
+      }
+    },
+    {
+      "id": "william-robinson-person-2",
+      "label": "Child Art Aged 4.5 Person 2",
+      "category": "hollow-figures",
+      "creatorGroupId": "william-robinson-2004-09-05",
+      "split": "calibration",
+      "image": {
+        "relativePath": "tests/fixtures/real-doodles/william-robinson-person-2.png",
+        "mediaType": "image/png",
+        "width": 558,
+        "height": 397,
+        "sha256": "151e7c21e839e7c2d2ca21ff65fe78de72eb05f77b6beec572ed4b4f07ceae9a"
+      },
+      "provenance": {
+        "kind": "licensed-real-artwork",
+        "sourcePageUrl": "https://commons.wikimedia.org/wiki/File:Child_Art_Aged_4.5_Person_2.png",
+        "downloadUrl": "https://upload.wikimedia.org/wikipedia/commons/a/ad/Child_Art_Aged_4.5_Person_2.png",
+        "author": "William Robinson",
+        "licenseName": "CC BY-SA 2.5",
+        "licenseUrl": "https://creativecommons.org/licenses/by-sa/2.5/",
+        "originalFileSha1": "8a62685756a3ddbba3a1369db580b337f4c91f51",
+        "artifactTreatment": "original-file"
+      },
+      "annotation": {
+        "method": "manual-visual-inspection",
+        "annotatedAt": "2026-08-13"
+      },
+      "reference": {
+        "characterBounds": { "x": 0, "y": 4, "width": 558, "height": 393 },
+        "joints": [
+          { "name": "pelvis", "x": 281, "y": 278 },
+          { "name": "torso", "x": 289, "y": 184 },
+          { "name": "head", "x": 288, "y": 112 },
+          { "name": "left-shoulder", "x": 169, "y": 133 },
+          { "name": "left-elbow", "x": 79, "y": 98 },
+          { "name": "left-hand", "x": 5, "y": 67 },
+          { "name": "right-shoulder", "x": 438, "y": 190 },
+          { "name": "right-elbow", "x": 499, "y": 217 },
+          { "name": "right-hand", "x": 555, "y": 226 },
+          { "name": "left-hip", "x": 218, "y": 258 },
+          { "name": "left-knee", "x": 184, "y": 323 },
+          { "name": "left-foot", "x": 164, "y": 394 },
+          { "name": "right-hip", "x": 335, "y": 273 },
+          { "name": "right-knee", "x": 343, "y": 331 },
+          { "name": "right-foot", "x": 335, "y": 395 }
+        ],
+        "faceLabels": ["left-eye", "right-eye", "mouth"]
+      }
+    },
+    {
+      "id": "eden-tooth-fairy",
+      "label": "Child's Drawing of the Tooth Fairy",
+      "category": "limb-overlap",
+      "creatorGroupId": "eden-tooth-fairy-2010-01-16",
+      "split": "held-out",
+      "image": {
+        "relativePath": "tests/fixtures/real-doodles/eden-tooth-fairy-500px.jpg",
+        "mediaType": "image/jpeg",
+        "width": 500,
+        "height": 667,
+        "sha256": "6ebc33c5a32d152975bf8cb6eb0df824d3f9ac07199b40fbd5c638270c33c75d"
+      },
+      "provenance": {
+        "kind": "licensed-real-artwork",
+        "sourcePageUrl": "https://commons.wikimedia.org/wiki/File:Child%27s_Drawing_of_the_Tooth_Fairy.jpg",
+        "downloadUrl": "https://upload.wikimedia.org/wikipedia/commons/thumb/4/40/Child%27s_Drawing_of_the_Tooth_Fairy.jpg/500px-Child%27s_Drawing_of_the_Tooth_Fairy.jpg",
+        "author": "Eden",
+        "licenseName": "CC BY 2.0",
+        "licenseUrl": "https://creativecommons.org/licenses/by/2.0/",
+        "originalFileSha1": "06a31a592bc45ba2b7f524e2d116c860141ae43f",
+        "artifactTreatment": "commons-thumbnail"
+      },
+      "annotation": {
+        "method": "manual-visual-inspection",
+        "annotatedAt": "2026-08-13"
+      },
+      "reference": {
+        "characterBounds": { "x": 13, "y": 38, "width": 466, "height": 629 },
+        "joints": [
+          { "name": "pelvis", "x": 254, "y": 535 },
+          { "name": "torso", "x": 253, "y": 447 },
+          { "name": "head", "x": 251, "y": 220 },
+          { "name": "left-shoulder", "x": 185, "y": 416 },
+          { "name": "left-elbow", "x": 132, "y": 474 },
+          { "name": "left-hand", "x": 105, "y": 520 },
+          { "name": "right-shoulder", "x": 317, "y": 415 },
+          { "name": "right-elbow", "x": 358, "y": 478 },
+          { "name": "right-hand", "x": 389, "y": 511 },
+          { "name": "left-hip", "x": 225, "y": 548 },
+          { "name": "left-knee", "x": 210, "y": 608 },
+          { "name": "left-foot", "x": 193, "y": 655 },
+          { "name": "right-hip", "x": 284, "y": 548 },
+          { "name": "right-knee", "x": 300, "y": 609 },
+          { "name": "right-foot", "x": 318, "y": 655 }
+        ],
+        "faceLabels": ["left-eye", "right-eye", "mouth"]
+      }
+    }
+  ]
+}
