@@ -11,8 +11,13 @@ import { describe, expect, it } from "vitest";
 
 import { analyzeArtworkLocally } from "../artwork/analysis";
 import { type CanonicalArtwork, createCanonicalArtwork } from "../artwork/core";
+import type { DrawingDocument, DrawingStroke } from "../artwork/drawing";
 import { bindSkeletonToMesh, resolveSkeletonJointPositions } from "../renderer/stageModel";
-import { createAutomaticRig, normalizeSourceHash } from "./automaticRig";
+import {
+  createAutomaticRig,
+  createStrokeConnectivityGraph,
+  normalizeSourceHash,
+} from "./automaticRig";
 import { CURATED_MOTION_IDS, createCuratedMotionLibrary } from "./motionLibrary";
 
 const SOURCE_DIGEST = "a".repeat(64);
@@ -241,6 +246,91 @@ describe("automatic puppet rig", () => {
       jointDetails.get("head")?.confidence ?? 0,
     );
     expect(new Set(rig.skeleton.confidence).size).toBeGreaterThan(2);
+    expect(rig.sourceDrawing).toBeUndefined();
+  });
+
+  it("uses a deterministic drawn-stroke graph to place hanging arms and persist pressure", async () => {
+    const { artwork, document } = await createDrawnHangingArmFixture("right-arm");
+    const sourceBytes = new Uint8ClampedArray(artwork.data);
+    const sourceHash = artwork.sourceHash;
+    const analysis = analyzeArtworkLocally(artwork);
+    const uploadRig = await createAutomaticRig(artwork, analysis);
+    const drawnRig = await createAutomaticRig({ ...artwork, sourceDrawing: document }, analysis);
+    const graph = createStrokeConnectivityGraph(document);
+
+    expect(createStrokeConnectivityGraph(document)).toEqual(graph);
+    expect(graph.nodes.filter((node) => node.degree >= 3).length).toBeGreaterThanOrEqual(2);
+    expect(graph.edges.length).toBeGreaterThan(document.strokes.length);
+    expect(graph.edges.every((edge) => edge.length > 0)).toBe(true);
+
+    expectJointNear(drawnRig, "left-shoulder", 90, 145, 2);
+    expectJointNear(drawnRig, "left-elbow", 60, 203, 2);
+    expectJointNear(drawnRig, "left-hand", 60, 280, 2);
+    expectJointNear(drawnRig, "right-shoulder", 130, 145, 2);
+    expectJointNear(drawnRig, "right-elbow", 160, 203, 2);
+    expectJointNear(drawnRig, "right-hand", 160, 280, 2);
+    expect(
+      Math.hypot(
+        jointPosition(uploadRig, "left-hand")[0] - jointPosition(drawnRig, "left-hand")[0],
+        jointPosition(uploadRig, "left-hand")[1] - jointPosition(drawnRig, "left-hand")[1],
+      ),
+    ).toBeGreaterThan(30);
+    expect(
+      Math.hypot(
+        jointPosition(uploadRig, "right-hand")[0] - jointPosition(drawnRig, "right-hand")[0],
+        jointPosition(uploadRig, "right-hand")[1] - jointPosition(drawnRig, "right-hand")[1],
+      ),
+    ).toBeGreaterThan(30);
+    expect(drawnRig.skeleton.visibility[drawnRig.skeleton.jointNames.indexOf("left-hand")]).toBe(
+      "visible",
+    );
+    expect(drawnRig.skeleton.visibility[drawnRig.skeleton.jointNames.indexOf("right-hand")]).toBe(
+      "visible",
+    );
+
+    const persisted = parseRigArtifact(JSON.parse(JSON.stringify(drawnRig)));
+    expect(persisted.sourceDrawing?.strokes.map((stroke) => stroke.order)).toEqual(
+      document.strokes.map((_, order) => order),
+    );
+    expect(persisted.sourceDrawing?.strokes[0]?.points.map((point) => point.pressure)).toEqual([
+      0.2, 0.8,
+    ]);
+    expect(persisted.sourceDrawing?.armStrokeOrder).toEqual({
+      "left-arm": 7,
+      "right-arm": 8,
+    });
+    expect(drawnRig.sourceHash).toBe(uploadRig.sourceHash);
+    expect(drawnRig.artifacts.originalTexture).toEqual(uploadRig.artifacts.originalTexture);
+    expect(artwork.sourceHash).toBe(sourceHash);
+    expect(artwork.data).toEqual(sourceBytes);
+  });
+
+  it("uses later drawn arm strokes as the initial front layer", async () => {
+    const rightFront = await createDrawnHangingArmFixture("right-arm");
+    const leftFront = await createDrawnHangingArmFixture("left-arm");
+    const [rightFrontRig, leftFrontRig] = await Promise.all([
+      createAutomaticRig(
+        { ...rightFront.artwork, sourceDrawing: rightFront.document },
+        analyzeArtworkLocally(rightFront.artwork),
+      ),
+      createAutomaticRig(
+        { ...leftFront.artwork, sourceDrawing: leftFront.document },
+        analyzeArtworkLocally(leftFront.artwork),
+      ),
+    ]);
+    const rightDepth = bodyGroupDepth(createCuratedMotionLibrary(rightFrontRig)[0]);
+    const leftDepth = bodyGroupDepth(createCuratedMotionLibrary(leftFrontRig)[0]);
+
+    expect(rightFrontRig.sourceDrawing?.armStrokeOrder).toEqual({
+      "left-arm": 7,
+      "right-arm": 8,
+    });
+    expect(leftFrontRig.sourceDrawing?.armStrokeOrder).toEqual({
+      "left-arm": 8,
+      "right-arm": 7,
+    });
+    expect(rightDepth.get("right-arm")).toBeGreaterThan(rightDepth.get("left-arm") ?? 0);
+    expect(leftDepth.get("left-arm")).toBeGreaterThan(leftDepth.get("right-arm") ?? 0);
   });
 
   it("keeps shoulder and hip anchors separated on a hollow torso outline", async () => {
@@ -912,6 +1002,104 @@ async function createHollowFigureArtwork(width: number, height: number): Promise
   return createCanonicalArtwork({ width, height, data });
 }
 
+async function createDrawnHangingArmFixture(frontArm: "left-arm" | "right-arm"): Promise<{
+  readonly artwork: CanonicalArtwork;
+  readonly document: DrawingDocument;
+}> {
+  const width = 220;
+  const height = 360;
+  const ink = "#2d1e3c";
+  const baseStrokes: readonly Omit<DrawingStroke, "id">[] = [
+    {
+      tool: "circle",
+      color: ink,
+      size: 6,
+      points: [
+        { x: 80, y: 40, pressure: 0.2 },
+        { x: 140, y: 100, pressure: 0.8 },
+      ],
+    },
+    brushStroke(ink, [
+      [90, 130, 0.35],
+      [90, 250, 0.7],
+    ]),
+    brushStroke(ink, [
+      [90, 130, 0.4],
+      [130, 130, 0.75],
+    ]),
+    brushStroke(ink, [
+      [130, 130, 0.45],
+      [130, 250, 0.8],
+    ]),
+    brushStroke(ink, [
+      [90, 250, 0.3],
+      [130, 250, 0.65],
+    ]),
+    brushStroke(ink, [
+      [100, 250, 0.25],
+      [90, 335, 0.9],
+    ]),
+    brushStroke(ink, [
+      [120, 250, 0.3],
+      [130, 335, 0.85],
+    ]),
+  ];
+  const leftArm = brushStroke(ink, [
+    [90, 145, 0.3],
+    [60, 160, 0.55],
+    [60, 280, 0.95],
+  ]);
+  const rightArm = brushStroke(ink, [
+    [130, 145, 0.25],
+    [160, 160, 0.6],
+    [160, 280, 0.9],
+  ]);
+  const ordered = [
+    ...baseStrokes,
+    ...(frontArm === "right-arm" ? [leftArm, rightArm] : [rightArm, leftArm]),
+  ];
+  const strokes = ordered.map((stroke, index): DrawingStroke => ({ ...stroke, id: index + 1 }));
+  const document: DrawingDocument = { width, height, strokes };
+  const data = new Uint8ClampedArray(width * height * 4);
+  const color = [45, 30, 60, 255] as const;
+  for (const stroke of strokes) {
+    if (stroke.tool === "circle") {
+      drawRing(data, width, height, 110, 70, 30, stroke.size / 2, color);
+      continue;
+    }
+    for (let index = 1; index < stroke.points.length; index += 1) {
+      const start = stroke.points[index - 1];
+      const end = stroke.points[index];
+      if (start !== undefined && end !== undefined) {
+        drawThickSegment(
+          data,
+          width,
+          height,
+          start.x,
+          start.y,
+          end.x,
+          end.y,
+          stroke.size / 2,
+          color,
+        );
+      }
+    }
+  }
+  return { artwork: await createCanonicalArtwork({ width, height, data }), document };
+}
+
+function brushStroke(
+  color: string,
+  points: readonly (readonly [x: number, y: number, pressure: number])[],
+): Omit<DrawingStroke, "id"> {
+  return {
+    tool: "brush",
+    color,
+    size: 6,
+    points: points.map(([x, y, pressure]) => ({ x, y, pressure })),
+  };
+}
+
 async function createHangingArmFigureArtwork(
   width: number,
   height: number,
@@ -1392,6 +1580,10 @@ function clipById(clips: readonly MotionClip[], id: string): MotionClip {
     throw new Error(`Missing expected clip ${id}.`);
   }
   return clip;
+}
+
+function bodyGroupDepth(clip: MotionClip): ReadonlyMap<string, number> {
+  return new Map(clip.bodyGroupDepth.map(({ bodyGroup, depth }) => [bodyGroup, depth]));
 }
 
 function findForbiddenPayloadKeys(value: unknown, path = "$root"): readonly string[] {

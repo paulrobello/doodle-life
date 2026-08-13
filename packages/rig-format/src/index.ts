@@ -57,6 +57,30 @@ export interface ModelVersions {
   readonly poseVersion: string | null;
 }
 
+export type SourceDrawingTool = "box" | "brush" | "circle" | "eraser" | "fill";
+
+export interface SourceDrawingPoint {
+  readonly x: number;
+  readonly y: number;
+  readonly pressure: number;
+}
+
+export interface SourceDrawingStroke {
+  readonly id: number;
+  readonly order: number;
+  readonly tool: SourceDrawingTool;
+  readonly color: string;
+  readonly size: number;
+  readonly points: readonly SourceDrawingPoint[];
+}
+
+export interface SourceDrawingMetadata {
+  readonly width: number;
+  readonly height: number;
+  readonly strokes: readonly SourceDrawingStroke[];
+  readonly armStrokeOrder?: Readonly<Record<"left-arm" | "right-arm", number>>;
+}
+
 export interface RigArtifact {
   readonly rigFormatVersion: typeof RIG_FORMAT_VERSION;
   readonly sourceHash: SourceHash;
@@ -69,6 +93,7 @@ export interface RigArtifact {
   readonly mesh: MeshContract;
   readonly skeleton: SkeletonContract;
   readonly faceControlRegions?: readonly FaceControlRegion[];
+  readonly sourceDrawing?: SourceDrawingMetadata;
   readonly models: ModelVersions;
 }
 
@@ -178,6 +203,13 @@ const FACE_CONTROL_NAMES: ReadonlySet<FaceControlRegion["name"]> = new Set([
   "left-eye",
   "mouth",
   "right-eye",
+]);
+const SOURCE_DRAWING_TOOLS: ReadonlySet<SourceDrawingTool> = new Set([
+  "box",
+  "brush",
+  "circle",
+  "eraser",
+  "fill",
 ]);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -545,9 +577,118 @@ function validateModelVersions(value: unknown, path: string, issues: ValidationI
   }
 }
 
+function validateSourceDrawing(
+  value: unknown,
+  sourceWidth: number | null,
+  sourceHeight: number | null,
+  path: string,
+  issues: ValidationIssue[],
+): void {
+  if (!isRecord(value)) {
+    addIssue(issues, path, "must be an object when present");
+    return;
+  }
+  for (const [name, expected] of [
+    ["width", sourceWidth],
+    ["height", sourceHeight],
+  ] as const) {
+    const dimension = value[name];
+    if (!Number.isInteger(dimension) || (dimension as number) <= 0) {
+      addIssue(issues, `${path}.${name}`, "must be a positive integer");
+    } else if (expected !== null && dimension !== expected) {
+      addIssue(issues, `${path}.${name}`, "must match the original texture");
+    }
+  }
+  if (!Array.isArray(value.strokes) || value.strokes.length === 0) {
+    addIssue(issues, `${path}.strokes`, "must be a non-empty array");
+    return;
+  }
+  const seenIds = new Set<number>();
+  value.strokes.forEach((stroke: unknown, order: number) => {
+    const strokePath = `${path}.strokes[${order}]`;
+    if (!isRecord(stroke)) {
+      addIssue(issues, strokePath, "must be an object");
+      return;
+    }
+    if (!Number.isInteger(stroke.id) || (stroke.id as number) < 0) {
+      addIssue(issues, `${strokePath}.id`, "must be a non-negative integer");
+    } else if (seenIds.has(stroke.id as number)) {
+      addIssue(issues, `${strokePath}.id`, "must be unique");
+    } else {
+      seenIds.add(stroke.id as number);
+    }
+    if (stroke.order !== order) {
+      addIssue(issues, `${strokePath}.order`, `must equal its zero-based order ${order}`);
+    }
+    if (!SOURCE_DRAWING_TOOLS.has(stroke.tool as SourceDrawingTool)) {
+      addIssue(issues, `${strokePath}.tool`, "has an unsupported drawing tool");
+    }
+    validateNonEmptyString(stroke.color, `${strokePath}.color`, issues);
+    if (typeof stroke.size !== "number" || !Number.isFinite(stroke.size) || stroke.size <= 0) {
+      addIssue(issues, `${strokePath}.size`, "must be a finite positive number");
+    }
+    if (!Array.isArray(stroke.points) || stroke.points.length === 0) {
+      addIssue(issues, `${strokePath}.points`, "must be a non-empty array");
+      return;
+    }
+    stroke.points.forEach((point: unknown, pointIndex: number) => {
+      const pointPath = `${strokePath}.points[${pointIndex}]`;
+      if (!isRecord(point)) {
+        addIssue(issues, pointPath, "must be an object");
+        return;
+      }
+      for (const [coordinate, maximum] of [
+        ["x", value.width],
+        ["y", value.height],
+      ] as const) {
+        const coordinateValue = point[coordinate];
+        if (
+          typeof coordinateValue !== "number" ||
+          !Number.isFinite(coordinateValue) ||
+          coordinateValue < 0 ||
+          typeof maximum !== "number" ||
+          coordinateValue > maximum
+        ) {
+          addIssue(issues, `${pointPath}.${coordinate}`, "must be inside the drawing bounds");
+        }
+      }
+      if (
+        typeof point.pressure !== "number" ||
+        !Number.isFinite(point.pressure) ||
+        point.pressure < 0 ||
+        point.pressure > 1
+      ) {
+        addIssue(issues, `${pointPath}.pressure`, "must be in the inclusive range 0..1");
+      }
+    });
+  });
+  if (value.armStrokeOrder !== undefined) {
+    if (!isRecord(value.armStrokeOrder)) {
+      addIssue(issues, `${path}.armStrokeOrder`, "must be an object when present");
+    } else {
+      for (const group of ["left-arm", "right-arm"] as const) {
+        const order = value.armStrokeOrder[group];
+        if (
+          !Number.isInteger(order) ||
+          (order as number) < 0 ||
+          (order as number) >= value.strokes.length
+        ) {
+          addIssue(
+            issues,
+            `${path}.armStrokeOrder.${group}`,
+            "must refer to a stored stroke order",
+          );
+        }
+      }
+    }
+  }
+}
+
 export function validateRigArtifact(value: unknown): ValidationResult<RigArtifact> {
   const issues: ValidationIssue[] = [];
   let sourcePixelCount: number | null = null;
+  let sourceWidth: number | null = null;
+  let sourceHeight: number | null = null;
   if (!isRecord(value)) {
     return { success: false, issues: [{ path: "$", message: "must be an object" }] };
   }
@@ -580,6 +721,8 @@ export function validateRigArtifact(value: unknown): ValidationResult<RigArtifac
     );
     if (originalValid) {
       sourcePixelCount = originalTexture.width * originalTexture.height;
+      sourceWidth = originalTexture.width;
+      sourceHeight = originalTexture.height;
     }
     const visualValid = validateArtifactReference(
       visualMask,
@@ -622,6 +765,15 @@ export function validateRigArtifact(value: unknown): ValidationResult<RigArtifac
       vertexCount,
       sourcePixelCount,
       "$.faceControlRegions",
+      issues,
+    );
+  }
+  if (value.sourceDrawing !== undefined) {
+    validateSourceDrawing(
+      value.sourceDrawing,
+      sourceWidth,
+      sourceHeight,
+      "$.sourceDrawing",
       issues,
     );
   }

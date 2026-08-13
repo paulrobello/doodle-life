@@ -659,6 +659,14 @@ function createFootContacts(id: CuratedMotionId, durationMs: number): readonly F
 function createBodyGroupDepth(rig: RigArtifact) {
   const groups = [...new Set(rig.mesh.bodyGroupPerTriangle)];
   groups.sort((left, right) => {
+    const armStrokeOrder = rig.sourceDrawing?.armStrokeOrder;
+    if (
+      armStrokeOrder !== undefined &&
+      (left === "left-arm" || left === "right-arm") &&
+      (right === "left-arm" || right === "right-arm")
+    ) {
+      return armStrokeOrder[left] - armStrokeOrder[right];
+    }
     const leftPriority = DEPTH_PRIORITY.indexOf(left as (typeof DEPTH_PRIORITY)[number]);
     const rightPriority = DEPTH_PRIORITY.indexOf(right as (typeof DEPTH_PRIORITY)[number]);
     return (

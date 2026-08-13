@@ -14,6 +14,7 @@ import {
   analyzeArtworkLocally,
   type CanonicalArtwork,
   decodeArtworkBlob,
+  type DrawingDocument,
   type LocalArtworkAnalysis,
   measureCharacterMask,
   pixelsToPngBlob,
@@ -133,7 +134,7 @@ export function useDoodleProject() {
 
   const setActiveArtwork = useCallback(
     async (
-      nextArtwork: CanonicalArtwork,
+      nextArtwork: CanonicalArtwork & { readonly sourceDrawing?: DrawingDocument },
       name: string,
       fixture?: { readonly analysis: LocalArtworkAnalysis; readonly rig: RigArtifact },
     ): Promise<void> => {
@@ -330,13 +331,14 @@ export function useDoodleProject() {
         throw new Error("The saved motion is not available for this character.");
       }
       const restoredScene = await hydrateStoredScene(storedScene);
-      const automatic = analyzeArtworkLocally(decoded);
+      const restoredArtwork = restoreSourceDrawing(decoded, acceptedRig);
+      const automatic = analyzeArtworkLocally(restoredArtwork);
       setProject({
         id: record.id,
         name: record.name,
         createdAt: record.createdAt,
         updatedAt: record.updatedAt,
-        artwork: decoded,
+        artwork: restoredArtwork,
         automaticAnalysis: automatic,
         analysis: automatic,
         rig: acceptedRig,
@@ -540,7 +542,8 @@ export function useDoodleProject() {
       setError(undefined);
       setMode("draw" as const);
     },
-    acceptDrawing: (nextArtwork: CanonicalArtwork) => setActiveArtwork(nextArtwork, "My Doodle"),
+    acceptDrawing: (nextArtwork: CanonicalArtwork & { readonly sourceDrawing: DrawingDocument }) =>
+      setActiveArtwork(nextArtwork, "My Doodle"),
     startFixture: () =>
       startFixture().catch((reason: unknown) => {
         setError(reason instanceof Error ? reason.message : "The fixture could not load.");
@@ -567,6 +570,29 @@ export function useDoodleProject() {
     cancelGate,
     handleDiagnostics,
     dismissError: () => setError(undefined),
+  };
+}
+
+function restoreSourceDrawing(
+  artwork: CanonicalArtwork,
+  rig: RigArtifact,
+): CanonicalArtwork & { readonly sourceDrawing?: DrawingDocument } {
+  if (rig.sourceDrawing === undefined) {
+    return artwork;
+  }
+  return {
+    ...artwork,
+    sourceDrawing: {
+      width: rig.sourceDrawing.width,
+      height: rig.sourceDrawing.height,
+      strokes: rig.sourceDrawing.strokes.map((stroke) => ({
+        id: stroke.id,
+        tool: stroke.tool,
+        color: stroke.color,
+        size: stroke.size,
+        points: stroke.points.map((point) => ({ ...point })),
+      })),
+    },
   };
 }
 

@@ -8,6 +8,7 @@ import {
   canonicalizeCanvas,
   clearDrawing,
   createDrawingState,
+  type DrawingDocument,
   type DrawingPoint,
   type DrawingState,
   type DrawingTool,
@@ -39,7 +40,9 @@ const DRAWING_TOOLS: ReadonlyArray<{
 ];
 
 export interface DrawingStudioProps {
-  readonly onAnimate: (artwork: CanonicalArtwork) => void | Promise<void>;
+  readonly onAnimate: (
+    artwork: CanonicalArtwork & { readonly sourceDrawing: DrawingDocument },
+  ) => void | Promise<void>;
   readonly initialColor?: string;
   readonly initialSize?: number;
   readonly className?: string;
@@ -183,7 +186,10 @@ export function DrawingStudio({
     setIsPreparing(true);
     setMessage("Locking your original pixels…");
     try {
-      const artwork = await canonicalizeCanvas(canvas);
+      const artwork = {
+        ...(await canonicalizeCanvas(canvas)),
+        sourceDrawing: drawing.document,
+      };
       await onAnimate(artwork);
       setMessage("Artwork ready to animate.");
     } catch (error) {

@@ -5,6 +5,7 @@ import {
   parseRigArtifact,
   RIG_FORMAT_VERSION,
   type RigArtifact,
+  type SourceDrawingMetadata,
   type SourceHash,
 } from "@doodle-life/rig-format";
 
@@ -14,6 +15,7 @@ import {
   measureCharacterMask,
 } from "../artwork/analysis";
 import { assertValidPixels, type CanonicalArtwork, type RgbaPixels } from "../artwork/core";
+import type { DrawingDocument, DrawingPoint, DrawingStroke } from "../artwork/drawing";
 
 export const ANALYSIS_LONG_EDGE_LIMIT = 1_024;
 
@@ -123,6 +125,47 @@ interface JointInference {
   readonly points: readonly NormalizedPoint[];
 }
 
+export interface StrokeGraphNode {
+  readonly id: number;
+  readonly x: number;
+  readonly y: number;
+  readonly kind: "endpoint" | "intersection";
+  readonly degree: number;
+  readonly strokeOrders: readonly number[];
+}
+
+export interface StrokeGraphEdge {
+  readonly id: number;
+  readonly startNode: number;
+  readonly endNode: number;
+  readonly strokeOrder: number;
+  readonly length: number;
+}
+
+export interface StrokeConnectivityGraph {
+  readonly nodes: readonly StrokeGraphNode[];
+  readonly edges: readonly StrokeGraphEdge[];
+}
+
+interface StrokeEvent {
+  readonly distance: number;
+  readonly x: number;
+  readonly y: number;
+  readonly endpoint: boolean;
+}
+
+interface StrokeArmInference {
+  readonly elbow: NormalizedPoint;
+  readonly hand: NormalizedPoint;
+  readonly shoulder: NormalizedPoint;
+  readonly strokeOrder: number;
+}
+
+interface DrawnArmInference {
+  readonly left: StrokeArmInference | null;
+  readonly right: StrokeArmInference | null;
+}
+
 const JOINT_POINTS: readonly NormalizedPoint[] = [
   { x: 0.5, y: 0.7 },
   { x: 0.5, y: 0.39 },
@@ -150,7 +193,7 @@ const TEMPLATE_FALLBACK_CONFIDENCE = [
  * URIs identify canonical local assets; they never embed or invent RGB data.
  */
 export async function createAutomaticRig(
-  artwork: CanonicalArtwork,
+  artwork: CanonicalArtwork & { readonly sourceDrawing?: DrawingDocument },
   analysis: LocalArtworkAnalysis,
 ): Promise<RigArtifact> {
   assertValidInputs(artwork, analysis);
@@ -168,7 +211,17 @@ export async function createAutomaticRig(
     hashMask(artwork.width, artwork.height, analysis.supportMask),
   ]);
   const jointAnalysis = createMaskAnalysisInput(analysis, artwork.width, artwork.height);
-  const jointInference = inferJointPoints(jointAnalysis, jointAnalysis.width);
+  const strokeGraph =
+    artwork.sourceDrawing === undefined
+      ? null
+      : createStrokeConnectivityGraph(
+          assertSourceDrawingDimensions(artwork.sourceDrawing, artwork),
+        );
+  const drawnArms =
+    artwork.sourceDrawing === undefined || strokeGraph === null
+      ? null
+      : inferDrawnArms(artwork.sourceDrawing, strokeGraph, bounds);
+  const jointInference = inferJointPoints(jointAnalysis, jointAnalysis.width, drawnArms);
   const jointRestPositions = jointInference.points.flatMap((point) => [
     bounds.x + point.x * (bounds.width - 1),
     bounds.y + point.y * (bounds.height - 1),
@@ -210,7 +263,9 @@ export async function createAutomaticRig(
     provenance: {
       kind: "automatic-analysis",
       description:
-        "Deterministic local mask bounds, grid geometry, and mask-profile heuristic joints; no generated imagery or learned pose output.",
+        artwork.sourceDrawing === undefined
+          ? "Deterministic local mask bounds, grid geometry, and mask-profile heuristic joints; no generated imagery or learned pose output."
+          : "Deterministic local mask bounds, source-stroke connectivity, and grid geometry; no generated imagery or learned pose output.",
     },
     artifacts: {
       originalTexture: createArtifactReference(
@@ -244,17 +299,27 @@ export async function createAutomaticRig(
       enabledFlags: JOINT_NAMES.map(() => true),
     },
     faceControlRegions,
+    ...(artwork.sourceDrawing === undefined
+      ? {}
+      : { sourceDrawing: createSourceDrawingMetadata(artwork.sourceDrawing, drawnArms) }),
     models: {
       detectorVersion: "doodle-life-local-bounds-v1",
       segmentationVersion: `doodle-life-local-${analysis.mode}-v1`,
-      poseVersion: "doodle-life-mask-profile-heuristic-v7",
+      poseVersion:
+        artwork.sourceDrawing === undefined
+          ? "doodle-life-mask-profile-heuristic-v7"
+          : "doodle-life-stroke-connectivity-v1",
     },
   } satisfies RigArtifact;
 
   return deepFreezeContract(parseRigArtifact(candidate));
 }
 
-function inferJointPoints(analysis: LocalAnalysisMaskInput, sourceWidth: number): JointInference {
+function inferJointPoints(
+  analysis: LocalAnalysisMaskInput,
+  sourceWidth: number,
+  drawnArms: DrawnArmInference | null,
+): JointInference {
   const bounds = analysis.bounds;
   const evidenceScale = analysis.mode === "source-alpha" ? 1 : 0.82;
   const confidence = TEMPLATE_FALLBACK_CONFIDENCE.map((value) =>
@@ -426,11 +491,495 @@ function inferJointPoints(analysis: LocalAnalysisMaskInput, sourceWidth: number)
   } else {
     points[2] = { ...points[2], x: normalizedX(torsoCenterX, bounds) };
   }
+  if (drawnArms?.left !== null && drawnArms?.left !== undefined) {
+    recordMeasurement(3, drawnArms.left.shoulder, 0.96);
+    recordMeasurement(4, drawnArms.left.elbow, 0.94);
+    recordMeasurement(5, drawnArms.left.hand, 0.92);
+  }
+  if (drawnArms?.right !== null && drawnArms?.right !== undefined) {
+    recordMeasurement(6, drawnArms.right.shoulder, 0.96);
+    recordMeasurement(7, drawnArms.right.elbow, 0.94);
+    recordMeasurement(8, drawnArms.right.hand, 0.92);
+  }
   return { confidence, measured, points };
+}
+
+interface BrushStrokePath {
+  readonly order: number;
+  readonly stroke: DrawingStroke;
+  readonly cumulativeLengths: readonly number[];
+  readonly length: number;
+}
+
+interface SegmentHit {
+  readonly x: number;
+  readonly y: number;
+  readonly leftProgress: number;
+  readonly rightProgress: number;
+}
+
+/** Builds a deterministic centerline graph from committed brush strokes only. */
+export function createStrokeConnectivityGraph(document: DrawingDocument): StrokeConnectivityGraph {
+  const paths = brushStrokePaths(document);
+  const events = new Map<number, StrokeEvent[]>();
+  for (const path of paths) {
+    const first = path.stroke.points[0];
+    const last = path.stroke.points.at(-1);
+    if (first !== undefined && last !== undefined) {
+      events.set(path.order, [
+        { distance: 0, x: first.x, y: first.y, endpoint: true },
+        { distance: path.length, x: last.x, y: last.y, endpoint: true },
+      ]);
+    }
+  }
+
+  for (let leftIndex = 0; leftIndex < paths.length; leftIndex += 1) {
+    const left = paths[leftIndex];
+    if (left === undefined) {
+      continue;
+    }
+    for (let rightIndex = leftIndex + 1; rightIndex < paths.length; rightIndex += 1) {
+      const right = paths[rightIndex];
+      if (right === undefined) {
+        continue;
+      }
+      addPathIntersections(left, right, events);
+      addEndpointConnections(left, right, events);
+      addEndpointConnections(right, left, events);
+    }
+  }
+
+  const mutableNodes: Array<{
+    x: number;
+    y: number;
+    endpoint: boolean;
+    strokeOrders: Set<number>;
+    degree: number;
+  }> = [];
+  const edges: StrokeGraphEdge[] = [];
+  for (const path of paths) {
+    const orderedEvents = deduplicateStrokeEvents(events.get(path.order) ?? []);
+    const nodeIds = orderedEvents.map((event) => {
+      let nodeId = mutableNodes.findIndex(
+        (node) => Math.hypot(node.x - event.x, node.y - event.y) <= 1e-4,
+      );
+      if (nodeId < 0) {
+        nodeId = mutableNodes.length;
+        mutableNodes.push({
+          x: event.x,
+          y: event.y,
+          endpoint: event.endpoint,
+          strokeOrders: new Set([path.order]),
+          degree: 0,
+        });
+      } else {
+        const node = mutableNodes[nodeId];
+        node?.strokeOrders.add(path.order);
+        if (node !== undefined) {
+          node.endpoint ||= event.endpoint;
+        }
+      }
+      return nodeId;
+    });
+    for (let eventIndex = 1; eventIndex < orderedEvents.length; eventIndex += 1) {
+      const startNode = nodeIds[eventIndex - 1];
+      const endNode = nodeIds[eventIndex];
+      const start = orderedEvents[eventIndex - 1];
+      const end = orderedEvents[eventIndex];
+      if (
+        startNode === undefined ||
+        endNode === undefined ||
+        startNode === endNode ||
+        start === undefined ||
+        end === undefined ||
+        end.distance - start.distance <= 1e-4
+      ) {
+        continue;
+      }
+      edges.push({
+        id: edges.length,
+        startNode,
+        endNode,
+        strokeOrder: path.order,
+        length: end.distance - start.distance,
+      });
+      const startGraphNode = mutableNodes[startNode];
+      const endGraphNode = mutableNodes[endNode];
+      if (startGraphNode !== undefined) {
+        startGraphNode.degree += 1;
+      }
+      if (endGraphNode !== undefined) {
+        endGraphNode.degree += 1;
+      }
+    }
+  }
+
+  return {
+    nodes: mutableNodes.map((node, id) => ({
+      id,
+      x: node.x,
+      y: node.y,
+      kind: node.strokeOrders.size > 1 ? "intersection" : "endpoint",
+      degree: node.degree,
+      strokeOrders: [...node.strokeOrders].sort((left, right) => left - right),
+    })),
+    edges,
+  };
+}
+
+function brushStrokePaths(document: DrawingDocument): readonly BrushStrokePath[] {
+  return document.strokes.flatMap((stroke, order) => {
+    if (stroke.tool !== "brush" || stroke.points.length < 2) {
+      return [];
+    }
+    const cumulativeLengths = [0];
+    for (let index = 1; index < stroke.points.length; index += 1) {
+      const start = stroke.points[index - 1];
+      const end = stroke.points[index];
+      cumulativeLengths.push(
+        (cumulativeLengths.at(-1) ?? 0) +
+          (start === undefined || end === undefined
+            ? 0
+            : Math.hypot(end.x - start.x, end.y - start.y)),
+      );
+    }
+    const length = cumulativeLengths.at(-1) ?? 0;
+    return length <= 1e-4 ? [] : [{ order, stroke, cumulativeLengths, length }];
+  });
+}
+
+function addPathIntersections(
+  left: BrushStrokePath,
+  right: BrushStrokePath,
+  events: Map<number, StrokeEvent[]>,
+): void {
+  for (let leftSegment = 1; leftSegment < left.stroke.points.length; leftSegment += 1) {
+    const leftStart = left.stroke.points[leftSegment - 1];
+    const leftEnd = left.stroke.points[leftSegment];
+    if (leftStart === undefined || leftEnd === undefined) {
+      continue;
+    }
+    for (let rightSegment = 1; rightSegment < right.stroke.points.length; rightSegment += 1) {
+      const rightStart = right.stroke.points[rightSegment - 1];
+      const rightEnd = right.stroke.points[rightSegment];
+      if (rightStart === undefined || rightEnd === undefined) {
+        continue;
+      }
+      const hit = segmentIntersection(leftStart, leftEnd, rightStart, rightEnd);
+      if (hit === null) {
+        continue;
+      }
+      addStrokeEvent(events, left, leftSegment, hit.leftProgress, hit.x, hit.y, false);
+      addStrokeEvent(events, right, rightSegment, hit.rightProgress, hit.x, hit.y, false);
+    }
+  }
+}
+
+function segmentIntersection(
+  leftStart: DrawingPoint,
+  leftEnd: DrawingPoint,
+  rightStart: DrawingPoint,
+  rightEnd: DrawingPoint,
+): SegmentHit | null {
+  const leftX = leftEnd.x - leftStart.x;
+  const leftY = leftEnd.y - leftStart.y;
+  const rightX = rightEnd.x - rightStart.x;
+  const rightY = rightEnd.y - rightStart.y;
+  const cross = leftX * rightY - leftY * rightX;
+  if (Math.abs(cross) <= 1e-8) {
+    return null;
+  }
+  const offsetX = rightStart.x - leftStart.x;
+  const offsetY = rightStart.y - leftStart.y;
+  const leftProgress = (offsetX * rightY - offsetY * rightX) / cross;
+  const rightProgress = (offsetX * leftY - offsetY * leftX) / cross;
+  if (
+    leftProgress < -1e-8 ||
+    leftProgress > 1 + 1e-8 ||
+    rightProgress < -1e-8 ||
+    rightProgress > 1 + 1e-8
+  ) {
+    return null;
+  }
+  return {
+    x: leftStart.x + leftX * leftProgress,
+    y: leftStart.y + leftY * leftProgress,
+    leftProgress,
+    rightProgress,
+  };
+}
+
+function addEndpointConnections(
+  endpointPath: BrushStrokePath,
+  targetPath: BrushStrokePath,
+  events: Map<number, StrokeEvent[]>,
+): void {
+  for (const endpointIndex of [0, endpointPath.stroke.points.length - 1]) {
+    const endpoint = endpointPath.stroke.points[endpointIndex];
+    if (endpoint === undefined) {
+      continue;
+    }
+    let closest:
+      | {
+          readonly distance: number;
+          readonly segment: number;
+          readonly progress: number;
+          x: number;
+          y: number;
+        }
+      | undefined;
+    for (let segment = 1; segment < targetPath.stroke.points.length; segment += 1) {
+      const start = targetPath.stroke.points[segment - 1];
+      const end = targetPath.stroke.points[segment];
+      if (start === undefined || end === undefined) {
+        continue;
+      }
+      const projection = projectPointToSegment(endpoint, start, end);
+      if (closest === undefined || projection.distance < closest.distance) {
+        closest = { ...projection, segment };
+      }
+    }
+    const tolerance = (endpointPath.stroke.size + targetPath.stroke.size) / 2 + 1;
+    if (closest === undefined || closest.distance > tolerance) {
+      continue;
+    }
+    const x = (endpoint.x + closest.x) / 2;
+    const y = (endpoint.y + closest.y) / 2;
+    const endpointDistance = endpointIndex === 0 ? 0 : endpointPath.length;
+    (events.get(endpointPath.order) ?? []).push({
+      distance: endpointDistance,
+      x,
+      y,
+      endpoint: true,
+    });
+    addStrokeEvent(events, targetPath, closest.segment, closest.progress, x, y, false);
+  }
+}
+
+function projectPointToSegment(
+  point: DrawingPoint,
+  start: DrawingPoint,
+  end: DrawingPoint,
+): {
+  readonly distance: number;
+  readonly progress: number;
+  readonly x: number;
+  readonly y: number;
+} {
+  const spanX = end.x - start.x;
+  const spanY = end.y - start.y;
+  const lengthSquared = spanX * spanX + spanY * spanY;
+  const progress =
+    lengthSquared <= 1e-8
+      ? 0
+      : clampValue(
+          ((point.x - start.x) * spanX + (point.y - start.y) * spanY) / lengthSquared,
+          0,
+          1,
+        );
+  const x = start.x + spanX * progress;
+  const y = start.y + spanY * progress;
+  return { distance: Math.hypot(point.x - x, point.y - y), progress, x, y };
+}
+
+function addStrokeEvent(
+  events: Map<number, StrokeEvent[]>,
+  path: BrushStrokePath,
+  segment: number,
+  progress: number,
+  x: number,
+  y: number,
+  endpoint: boolean,
+): void {
+  const startDistance = path.cumulativeLengths[segment - 1] ?? 0;
+  const endDistance = path.cumulativeLengths[segment] ?? startDistance;
+  const list = events.get(path.order);
+  list?.push({
+    distance: startDistance + (endDistance - startDistance) * progress,
+    x,
+    y,
+    endpoint,
+  });
+}
+
+function deduplicateStrokeEvents(events: readonly StrokeEvent[]): readonly StrokeEvent[] {
+  const ordered = [...events].sort(
+    (left, right) => left.distance - right.distance || left.x - right.x || left.y - right.y,
+  );
+  const result: StrokeEvent[] = [];
+  for (const event of ordered) {
+    const previous = result.at(-1);
+    if (previous !== undefined && Math.abs(previous.distance - event.distance) <= 1e-4) {
+      result[result.length - 1] = {
+        distance: (previous.distance + event.distance) / 2,
+        x: (previous.x + event.x) / 2,
+        y: (previous.y + event.y) / 2,
+        endpoint: previous.endpoint || event.endpoint,
+      };
+    } else {
+      result.push(event);
+    }
+  }
+  return result;
+}
+
+function inferDrawnArms(
+  document: DrawingDocument,
+  graph: StrokeConnectivityGraph,
+  bounds: ArtworkBounds,
+): DrawnArmInference {
+  const centerX = bounds.x + (bounds.width - 1) / 2;
+  const pathsByOrder = new Map(brushStrokePaths(document).map((path) => [path.order, path]));
+  const candidates: Array<{
+    readonly side: "left" | "right";
+    readonly arm: StrokeArmInference;
+    readonly score: number;
+  }> = [];
+  for (const branch of graph.nodes.filter((node) => node.degree >= 3)) {
+    const branchY = normalizedY(branch.y, bounds);
+    if (branchY < 0.02 || branchY > 0.55) {
+      continue;
+    }
+    for (const order of branch.strokeOrders) {
+      const path = pathsByOrder.get(order);
+      if (path === undefined) {
+        continue;
+      }
+      for (const terminal of graph.nodes.filter(
+        (node) => node.degree === 1 && node.strokeOrders.includes(order),
+      )) {
+        const side = terminal.x < centerX ? "left" : "right";
+        const reach = Math.abs(terminal.x - branch.x);
+        const terminalY = normalizedY(terminal.y, bounds);
+        const branchDistance = distanceAlongStroke(path, branch);
+        const terminalDistance = distanceAlongStroke(path, terminal);
+        const armLength = Math.abs(terminalDistance - branchDistance);
+        if (
+          reach < bounds.width * 0.08 ||
+          armLength < bounds.height * 0.12 ||
+          terminalY < branchY - 0.08 ||
+          terminalY > 0.9
+        ) {
+          continue;
+        }
+        const elbow = pointAtStrokeDistance(path, (branchDistance + terminalDistance) / 2);
+        candidates.push({
+          side,
+          score: armLength + reach - Math.abs(branchY - 0.4) * bounds.height,
+          arm: {
+            shoulder: normalizedDrawingPoint(branch, bounds),
+            elbow: normalizedDrawingPoint(elbow, bounds),
+            hand: normalizedDrawingPoint(terminal, bounds),
+            strokeOrder: order,
+          },
+        });
+      }
+    }
+  }
+  const best = (side: "left" | "right"): StrokeArmInference | null =>
+    candidates
+      .filter((candidate) => candidate.side === side)
+      .sort(
+        (left, right) => right.score - left.score || left.arm.strokeOrder - right.arm.strokeOrder,
+      )[0]?.arm ?? null;
+  return { left: best("left"), right: best("right") };
+}
+
+function distanceAlongStroke(
+  path: BrushStrokePath,
+  point: Pick<StrokeGraphNode, "x" | "y">,
+): number {
+  let closestDistance = Number.POSITIVE_INFINITY;
+  let strokeDistance = 0;
+  for (let segment = 1; segment < path.stroke.points.length; segment += 1) {
+    const start = path.stroke.points[segment - 1];
+    const end = path.stroke.points[segment];
+    if (start === undefined || end === undefined) {
+      continue;
+    }
+    const projection = projectPointToSegment({ x: point.x, y: point.y, pressure: 0.5 }, start, end);
+    if (projection.distance < closestDistance) {
+      closestDistance = projection.distance;
+      const startDistance = path.cumulativeLengths[segment - 1] ?? 0;
+      const endDistance = path.cumulativeLengths[segment] ?? startDistance;
+      strokeDistance = startDistance + (endDistance - startDistance) * projection.progress;
+    }
+  }
+  return strokeDistance;
+}
+
+function pointAtStrokeDistance(path: BrushStrokePath, distance: number): PixelPoint {
+  const target = clampValue(distance, 0, path.length);
+  for (let segment = 1; segment < path.stroke.points.length; segment += 1) {
+    const start = path.stroke.points[segment - 1];
+    const end = path.stroke.points[segment];
+    const startDistance = path.cumulativeLengths[segment - 1] ?? 0;
+    const endDistance = path.cumulativeLengths[segment] ?? startDistance;
+    if (start === undefined || end === undefined || target > endDistance) {
+      continue;
+    }
+    const progress =
+      endDistance - startDistance <= 1e-8
+        ? 0
+        : (target - startDistance) / (endDistance - startDistance);
+    return {
+      x: start.x + (end.x - start.x) * progress,
+      y: start.y + (end.y - start.y) * progress,
+    };
+  }
+  const last = path.stroke.points.at(-1);
+  return { x: last?.x ?? 0, y: last?.y ?? 0 };
+}
+
+function normalizedDrawingPoint(
+  point: Pick<PixelPoint, "x" | "y">,
+  bounds: ArtworkBounds,
+): NormalizedPoint {
+  return {
+    x: clampValue(normalizedX(point.x, bounds), 0, 1),
+    y: clampValue(normalizedY(point.y, bounds), 0, 1),
+  };
+}
+
+function assertSourceDrawingDimensions(
+  document: DrawingDocument,
+  artwork: Pick<CanonicalArtwork, "width" | "height">,
+): DrawingDocument {
+  if (document.width !== artwork.width || document.height !== artwork.height) {
+    throw new RangeError("Source drawing dimensions must match the canonical artwork.");
+  }
+  return document;
+}
+
+function createSourceDrawingMetadata(
+  document: DrawingDocument,
+  arms: DrawnArmInference | null,
+): SourceDrawingMetadata {
+  const armStrokeOrder =
+    arms?.left === null || arms?.left === undefined || arms.right === null
+      ? undefined
+      : { "left-arm": arms.left.strokeOrder, "right-arm": arms.right.strokeOrder };
+  return {
+    width: document.width,
+    height: document.height,
+    strokes: document.strokes.map((stroke, order) => ({
+      id: stroke.id,
+      order,
+      tool: stroke.tool,
+      color: stroke.color,
+      size: stroke.size,
+      points: stroke.points.map((point) => ({ ...point })),
+    })),
+    ...(armStrokeOrder === undefined ? {} : { armStrokeOrder }),
+  };
 }
 
 function roundConfidence(value: number): number {
   return Math.round(value * 100) / 100;
+}
+
+function clampValue(value: number, minimum: number, maximum: number): number {
+  return Math.min(maximum, Math.max(minimum, value));
 }
 
 function findLowerLimbAttachmentX(
