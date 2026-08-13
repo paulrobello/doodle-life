@@ -21,6 +21,8 @@ const GRID_COLUMNS = 25;
 const GRID_ROWS = 25;
 const SHA_256_PATTERN = /^[0-9a-f]{64}$/u;
 const SPARSE_FEATURE_BACKGROUND_DISTANCE = 90;
+const MAX_FACE_CANDIDATES_PER_TARGET = 6;
+const MAX_FACE_CANDIDATE_SCORE = 1.35;
 
 const JOINT_NAMES = [
   "pelvis",
@@ -76,6 +78,18 @@ interface PixelBounds {
   readonly maximumX: number;
   readonly minimumY: number;
   readonly maximumY: number;
+}
+
+interface FaceTarget {
+  readonly name: "left-eye" | "right-eye" | "mouth";
+  readonly expectedX: number;
+  readonly expectedY: number;
+  readonly bounds: PixelBounds;
+}
+
+interface FaceCandidate {
+  readonly pixels: readonly number[];
+  readonly score: number;
 }
 
 interface LocalAnalysisMaskInput {
@@ -1312,7 +1326,6 @@ function findExistingFaceRegions(
     );
   });
   const candidates: Array<{ readonly index: number; readonly x: number; readonly y: number }> = [];
-  const claimedFeaturePixels = new Set<number>();
   for (let index = 0; index < mesh.restPositions.length; index += 2) {
     const x = mesh.restPositions[index];
     const y = mesh.restPositions[index + 1];
@@ -1322,32 +1335,28 @@ function findExistingFaceRegions(
     }
   }
 
-  return targets.flatMap((target): readonly FaceControlRegion[] => {
-    const expectedX =
-      faceBounds.x + ((target.minimumX + target.maximumX) / 2) * (faceBounds.width - 1);
-    const expectedY =
-      faceBounds.y + ((target.minimumY + target.maximumY) / 2) * (faceBounds.height - 1);
+  const resolvedTargets: readonly FaceTarget[] = targets.map((target) => {
     const paddingX = Math.max(1, faceBounds.width * 0.03);
     const paddingY = Math.max(1, faceBounds.height * 0.03);
-    const targetBounds = {
-      minimumX: faceBounds.x + target.minimumX * (faceBounds.width - 1) - paddingX,
-      maximumX: faceBounds.x + target.maximumX * (faceBounds.width - 1) + paddingX,
-      minimumY: faceBounds.y + target.minimumY * (faceBounds.height - 1) - paddingY,
-      maximumY: faceBounds.y + target.maximumY * (faceBounds.height - 1) + paddingY,
+    return {
+      name: target.name,
+      expectedX: faceBounds.x + ((target.minimumX + target.maximumX) / 2) * (faceBounds.width - 1),
+      expectedY: faceBounds.y + ((target.minimumY + target.maximumY) / 2) * (faceBounds.height - 1),
+      bounds: {
+        minimumX: faceBounds.x + target.minimumX * (faceBounds.width - 1) - paddingX,
+        maximumX: faceBounds.x + target.maximumX * (faceBounds.width - 1) + paddingX,
+        minimumY: faceBounds.y + target.minimumY * (faceBounds.height - 1) - paddingY,
+        maximumY: faceBounds.y + target.maximumY * (faceBounds.height - 1) + paddingY,
+      },
     };
-    const featurePixels = nearestConnectedPixels(
-      featureCandidates.filter((pixelIndex) => !claimedFeaturePixels.has(pixelIndex)),
-      artwork.width,
-      expectedX,
-      expectedY,
-      targetBounds,
-    );
+  });
+  const assignments = assignFaceFeaturePixels(featureCandidates, artwork.width, resolvedTargets);
+
+  return resolvedTargets.flatMap((target, targetIndex): readonly FaceControlRegion[] => {
+    const featurePixels = assignments[targetIndex] ?? [];
     if (featurePixels.length === 0) {
       return [];
     }
-    featurePixels.forEach((pixelIndex) => {
-      claimedFeaturePixels.add(pixelIndex);
-    });
     const targetX =
       featurePixels.reduce((total, pixelIndex) => total + (pixelIndex % artwork.width), 0) /
       featurePixels.length;
@@ -1497,16 +1506,42 @@ function resizeNearestNeighbor(
   return target;
 }
 
-function nearestConnectedPixels(
+function assignFaceFeaturePixels(
   pixelIndices: readonly number[],
   sourceWidth: number,
-  expectedX: number,
-  expectedY: number,
-  targetBounds: PixelBounds,
-): readonly number[] {
+  targets: readonly FaceTarget[],
+): readonly (readonly number[])[] {
   if (pixelIndices.length === 0) {
-    return [];
+    return targets.map(() => []);
   }
+  const components = collectConnectedPixelComponents(pixelIndices, sourceWidth);
+  const candidateLists = targets.map((target) =>
+    components
+      .flatMap((component): readonly FaceCandidate[] => {
+        const clipped = component.filter((pixelIndex) =>
+          pixelIsInsideBounds(pixelIndex, sourceWidth, target.bounds),
+        );
+        return collectConnectedPixelComponents(clipped, sourceWidth).map((pixels) => ({
+          pixels,
+          score: scoreFaceCandidate(pixels, component.length, sourceWidth, target),
+        }));
+      })
+      .filter((candidate) => candidate.score <= MAX_FACE_CANDIDATE_SCORE)
+      .sort(
+        (left, right) =>
+          left.score - right.score ||
+          (left.pixels[0] ?? Number.POSITIVE_INFINITY) -
+            (right.pixels[0] ?? Number.POSITIVE_INFINITY),
+      )
+      .slice(0, MAX_FACE_CANDIDATES_PER_TARGET),
+  );
+  return selectJointFaceAssignment(candidateLists, targets, sourceWidth);
+}
+
+function collectConnectedPixelComponents(
+  pixelIndices: readonly number[],
+  sourceWidth: number,
+): readonly (readonly number[])[] {
   const remaining = new Set(pixelIndices);
   const components: number[][] = [];
   for (const start of pixelIndices) {
@@ -1539,51 +1574,125 @@ function nearestConnectedPixels(
     }
     components.push(component);
   }
+  return components;
+}
 
-  const containedComponents = components.filter((component) => {
-    const bounds = component.reduce<PixelBounds>(
-      (current, pixelIndex) => {
-        const x = pixelIndex % sourceWidth;
-        const y = Math.floor(pixelIndex / sourceWidth);
-        return {
-          minimumX: Math.min(current.minimumX, x),
-          maximumX: Math.max(current.maximumX, x),
-          minimumY: Math.min(current.minimumY, y),
-          maximumY: Math.max(current.maximumY, y),
-        };
-      },
-      {
-        minimumX: Number.POSITIVE_INFINITY,
-        maximumX: Number.NEGATIVE_INFINITY,
-        minimumY: Number.POSITIVE_INFINITY,
-        maximumY: Number.NEGATIVE_INFINITY,
-      },
-    );
-    return (
-      bounds.minimumX >= targetBounds.minimumX &&
-      bounds.maximumX <= targetBounds.maximumX &&
-      bounds.minimumY >= targetBounds.minimumY &&
-      bounds.maximumY <= targetBounds.maximumY
-    );
-  });
-  const normalization = Math.max(1, Math.sqrt(pixelIndices.length));
+function pixelIsInsideBounds(
+  pixelIndex: number,
+  sourceWidth: number,
+  bounds: PixelBounds,
+): boolean {
+  const x = pixelIndex % sourceWidth;
+  const y = Math.floor(pixelIndex / sourceWidth);
   return (
-    containedComponents.sort((left, right) => {
-      const score = (component: readonly number[]): number => {
-        const centerX =
-          component.reduce((sum, pixelIndex) => sum + (pixelIndex % sourceWidth), 0) /
-          component.length;
-        const centerY =
-          component.reduce((sum, pixelIndex) => sum + Math.floor(pixelIndex / sourceWidth), 0) /
-          component.length;
-        return (
-          Math.hypot(centerX - expectedX, centerY - expectedY) / normalization +
-          Math.sqrt(component.length) / normalization / 4
-        );
-      };
-      return score(left) - score(right) || (left[0] ?? 0) - (right[0] ?? 0);
-    })[0] ?? []
+    x >= bounds.minimumX && x <= bounds.maximumX && y >= bounds.minimumY && y <= bounds.maximumY
   );
+}
+
+function scoreFaceCandidate(
+  pixels: readonly number[],
+  componentSize: number,
+  sourceWidth: number,
+  target: FaceTarget,
+): number {
+  const centerX =
+    pixels.reduce((sum, pixelIndex) => sum + (pixelIndex % sourceWidth), 0) / pixels.length;
+  const centerY =
+    pixels.reduce((sum, pixelIndex) => sum + Math.floor(pixelIndex / sourceWidth), 0) /
+    pixels.length;
+  const halfWidth = Math.max(1, (target.bounds.maximumX - target.bounds.minimumX + 1) / 2);
+  const halfHeight = Math.max(1, (target.bounds.maximumY - target.bounds.minimumY + 1) / 2);
+  const targetArea = Math.max(
+    1,
+    (target.bounds.maximumX - target.bounds.minimumX + 1) *
+      (target.bounds.maximumY - target.bounds.minimumY + 1),
+  );
+  const distance = Math.hypot(
+    (centerX - target.expectedX) / halfWidth,
+    (centerY - target.expectedY) / halfHeight,
+  );
+  const sizePenalty = Math.sqrt(pixels.length / targetArea) * 0.2;
+  const clippingPenalty = (1 - pixels.length / componentSize) * 0.75;
+  return distance + sizePenalty + clippingPenalty;
+}
+
+function selectJointFaceAssignment(
+  candidateLists: readonly (readonly FaceCandidate[])[],
+  targets: readonly FaceTarget[],
+  sourceWidth: number,
+): readonly (readonly number[])[] {
+  let bestScore = Number.POSITIVE_INFINITY;
+  let bestAssignments: readonly (readonly number[])[] = targets.map(() => []);
+  const selected: Array<FaceCandidate | undefined> = [];
+
+  const visit = (targetIndex: number): void => {
+    if (targetIndex < targets.length) {
+      for (const candidate of [undefined, ...(candidateLists[targetIndex] ?? [])]) {
+        selected[targetIndex] = candidate;
+        visit(targetIndex + 1);
+      }
+      return;
+    }
+
+    const assignments = partitionCandidateOverlap(selected, targets, sourceWidth);
+    if (
+      selected.some(
+        (candidate, index) => candidate !== undefined && assignments[index]?.length === 0,
+      )
+    ) {
+      return;
+    }
+    const score = selected.reduce((total, candidate, index) => {
+      if (candidate === undefined) {
+        return total + MAX_FACE_CANDIDATE_SCORE;
+      }
+      const retainedFraction = (assignments[index]?.length ?? 0) / candidate.pixels.length;
+      return total + candidate.score + (1 - retainedFraction) * 0.25;
+    }, 0);
+    if (score < bestScore) {
+      bestScore = score;
+      bestAssignments = assignments;
+    }
+  };
+
+  visit(0);
+  return bestAssignments;
+}
+
+function partitionCandidateOverlap(
+  selected: readonly (FaceCandidate | undefined)[],
+  targets: readonly FaceTarget[],
+  sourceWidth: number,
+): readonly (readonly number[])[] {
+  const owners = new Map<number, number[]>();
+  selected.forEach((candidate, targetIndex) => {
+    for (const pixelIndex of candidate?.pixels ?? []) {
+      const targetOwners = owners.get(pixelIndex) ?? [];
+      targetOwners.push(targetIndex);
+      owners.set(pixelIndex, targetOwners);
+    }
+  });
+  const assignments = targets.map((): number[] => []);
+  for (const [pixelIndex, targetOwners] of owners) {
+    const x = pixelIndex % sourceWidth;
+    const y = Math.floor(pixelIndex / sourceWidth);
+    const targetIndex = [...targetOwners].sort((leftIndex, rightIndex) => {
+      const targetDistance = (index: number): number => {
+        const target = targets[index];
+        if (target === undefined) {
+          return Number.POSITIVE_INFINITY;
+        }
+        const halfWidth = Math.max(1, (target.bounds.maximumX - target.bounds.minimumX + 1) / 2);
+        const halfHeight = Math.max(1, (target.bounds.maximumY - target.bounds.minimumY + 1) / 2);
+        return Math.hypot((x - target.expectedX) / halfWidth, (y - target.expectedY) / halfHeight);
+      };
+      return targetDistance(leftIndex) - targetDistance(rightIndex) || leftIndex - rightIndex;
+    })[0];
+    if (targetIndex !== undefined) {
+      assignments[targetIndex]?.push(pixelIndex);
+    }
+  }
+  return assignments.map((pixels) => pixels.sort((left, right) => left - right));
 }
 
 function findHeadBottom(

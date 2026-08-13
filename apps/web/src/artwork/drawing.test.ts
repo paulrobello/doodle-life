@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { createCanonicalArtwork } from "./core";
 import {
   appendStrokePoint,
   beginStroke,
@@ -147,6 +148,27 @@ describe("bounded fill", () => {
     expect(floodFillPixels(pixels, 2, 2, 0, 0, coral)).toBe(true);
     expect(readPixel(pixels, 2, 1, 1)).toEqual([0, 0, 0, 0]);
     expect(floodFillPixels(pixels, 2, 2, 0, 0, coral)).toBe(false);
+  });
+
+  it("absorbs only a small antialiased halo and changes the canonical hash deliberately", async () => {
+    const pixels = new Uint8ClampedArray(3 * 4);
+    const paper = [255, 250, 240, 255] as const;
+    const nearPaper = [249, 246, 236, 251] as const;
+    const distinctMark = [246, 250, 240, 255] as const;
+    const coral = [239, 106, 82, 255] as const;
+    setPixel(pixels, 3, 0, 0, paper);
+    setPixel(pixels, 3, 1, 0, nearPaper);
+    setPixel(pixels, 3, 2, 0, distinctMark);
+    const before = await createCanonicalArtwork({ width: 3, height: 1, data: pixels });
+
+    expect(floodFillPixels(pixels, 3, 1, 0, 0, coral)).toBe(true);
+
+    expect(readPixel(pixels, 3, 0, 0)).toEqual(coral);
+    expect(readPixel(pixels, 3, 1, 0)).toEqual(coral);
+    expect(readPixel(pixels, 3, 2, 0)).toEqual(distinctMark);
+    expect(before.data).toEqual(new Uint8ClampedArray([...paper, ...nearPaper, ...distinctMark]));
+    const after = await createCanonicalArtwork({ width: 3, height: 1, data: pixels });
+    expect(after.sourceHash).not.toBe(before.sourceHash);
   });
 });
 

@@ -1,5 +1,7 @@
 export type DrawingTool = "brush" | "eraser" | "box" | "circle" | "fill";
 
+const FILL_COLOR_TOLERANCE = 8;
+
 export type DrawingColor = readonly [red: number, green: number, blue: number, alpha: number];
 
 export interface DrawingPoint {
@@ -408,10 +410,10 @@ function queueTargetPixel(
 
 function pixelMatches(pixels: Uint8ClampedArray, offset: number, color: DrawingColor): boolean {
   return (
-    pixels[offset] === color[0] &&
-    pixels[offset + 1] === color[1] &&
-    pixels[offset + 2] === color[2] &&
-    pixels[offset + 3] === color[3]
+    Math.abs((pixels[offset] ?? 0) - color[0]) <= FILL_COLOR_TOLERANCE &&
+    Math.abs((pixels[offset + 1] ?? 0) - color[1]) <= FILL_COLOR_TOLERANCE &&
+    Math.abs((pixels[offset + 2] ?? 0) - color[2]) <= FILL_COLOR_TOLERANCE &&
+    Math.abs((pixels[offset + 3] ?? 0) - color[3]) <= FILL_COLOR_TOLERANCE
   );
 }
 
