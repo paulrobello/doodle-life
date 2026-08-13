@@ -497,6 +497,26 @@ describe("curated puppet motions", () => {
     expect(outerLift - innerLift).toBeLessThan(18);
   });
 
+  it("keeps the torso out of the waving arm influence", async () => {
+    const artwork = await createOutstretchedReferenceFigureArtwork(220, 360);
+    const rig = await createAutomaticRig(artwork, analyzeArtworkLocally(artwork));
+    const wave = clipById(createCuratedMotionLibrary(rig), "wave");
+    const clockwiseFrame = wave.frames[1]?.vertexPositions;
+    if (clockwiseFrame === undefined) {
+      throw new Error("Wave needs a clockwise frame.");
+    }
+
+    const torsoOnlyVertices = exclusiveBodyGroupVertices(rig, "torso");
+    expect(torsoOnlyVertices.length).toBeGreaterThan(3);
+    expect(
+      Math.max(
+        ...torsoOnlyVertices.map((vertexIndex) =>
+          Math.abs(vertexOffset(rig, clockwiseFrame, vertexIndex)[1]),
+        ),
+      ),
+    ).toBeLessThan(1e-8);
+  });
+
   it("rotates the complete hand around its attached wrist during Wave", async () => {
     const artwork = await createOutstretchedReferenceFigureArtwork(220, 360, true);
     const rig = await createAutomaticRig(artwork, analyzeArtworkLocally(artwork));
@@ -1084,6 +1104,24 @@ function bodyGroupVertices(rig: RigArtifact, group: string): readonly number[] {
   return [...vertices];
 }
 
+function exclusiveBodyGroupVertices(rig: RigArtifact, group: string): readonly number[] {
+  const groupsByVertex = Array.from(
+    { length: rig.mesh.restPositions.length / 2 },
+    () => new Set<string>(),
+  );
+  rig.mesh.bodyGroupPerTriangle.forEach((triangleGroup, triangleIndex) => {
+    for (let corner = 0; corner < 3; corner += 1) {
+      const vertex = rig.mesh.triangleIndices[triangleIndex * 3 + corner];
+      if (vertex !== undefined) {
+        groupsByVertex[vertex]?.add(triangleGroup);
+      }
+    }
+  });
+  return groupsByVertex.flatMap((groups, vertexIndex) =>
+    groups.size === 1 && groups.has(group) ? [vertexIndex] : [],
+  );
+}
+
 function bodyGroupNearestPoint(rig: RigArtifact, x: number, y: number): string {
   let closestGroup = "torso";
   let closestDistance = Number.POSITIVE_INFINITY;
@@ -1139,6 +1177,17 @@ function vertexDisplacement(
     (posed[vertexIndex * 2] ?? 0) - (rig.mesh.restPositions[vertexIndex * 2] ?? 0),
     (posed[vertexIndex * 2 + 1] ?? 0) - (rig.mesh.restPositions[vertexIndex * 2 + 1] ?? 0),
   );
+}
+
+function vertexOffset(
+  rig: RigArtifact,
+  posed: readonly number[],
+  vertexIndex: number,
+): readonly [number, number] {
+  return [
+    (posed[vertexIndex * 2] ?? 0) - (rig.mesh.restPositions[vertexIndex * 2] ?? 0),
+    (posed[vertexIndex * 2 + 1] ?? 0) - (rig.mesh.restPositions[vertexIndex * 2 + 1] ?? 0),
+  ];
 }
 
 function jointFromPositions(

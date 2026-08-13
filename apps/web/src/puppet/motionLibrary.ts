@@ -166,11 +166,24 @@ function inferVertexInfluences(
   bounds: MeshBounds,
 ): readonly (readonly VertexInfluence[])[] {
   const blendRadius = Math.max(1, Math.min(bounds.width, bounds.height) / 24);
+  const bodyGroupsByVertex = Array.from(
+    { length: rig.mesh.restPositions.length / 2 },
+    () => new Set<string>(),
+  );
+  rig.mesh.bodyGroupPerTriangle.forEach((group, triangleIndex) => {
+    for (let corner = 0; corner < 3; corner += 1) {
+      const vertexIndex = rig.mesh.triangleIndices[triangleIndex * 3 + corner];
+      if (vertexIndex !== undefined) {
+        bodyGroupsByVertex[vertexIndex]?.add(group);
+      }
+    }
+  });
   const influences: VertexInfluence[][] = [];
   for (let index = 0; index < rig.mesh.restPositions.length; index += 2) {
     const x = rig.mesh.restPositions[index];
     const y = rig.mesh.restPositions[index + 1];
-    const distances = Object.keys(GROUP_JOINT_CHAINS).map((group) => ({
+    const ownedGroups = [...(bodyGroupsByVertex[index / 2] ?? [])].sort();
+    const distances = (ownedGroups.length === 0 ? ["torso"] : ownedGroups).map((group) => ({
       group,
       distance: projectToJointChain(rig, group, x, y).distance,
     }));

@@ -147,3 +147,12 @@ Original prompt: it got worse, how is this passing your tests? another reference
 - Unit coverage verifies compact shape actions, shape undo/redo, closed-region fill, no diagonal leakage, and no-op fills. Headed Chrome verifies live drag previews, exact outline/fill pixels, touch input, unchanged scroll position, undo/redo, and handoff of the edited RGBA canvas into Frame confirmation on desktop, tablet, and phone.
 - The required headed web-game client produced a drawing-canvas capture with no console-error artifact, and the exact desktop drawing-tools capture was inspected directly.
 - `make checkall` passes with exit code 0: format, lint, type-check, 135 unit tests, production build, and 120 browser paths with 58 intentional device skips. The gate used isolated port 4222 because the supervised main dev server owns canonical port 4221.
+
+## Wave torso isolation
+
+- Reproduced the reported body pull as a motion-ownership leak: vertices used only by torso triangles still inherited up to 0.81 px of vertical right-arm lift at the clockwise Wave phase.
+- Limited each vertex's distance-based motion candidates to the body groups of its adjacent triangles. Vertices on the shoulder seam still blend torso and arm chains, while body-only cells no longer follow a nearby arm.
+- Added a red-green regression for torso-only vertical stability and retained the corrected-shoulder, continuous-arm, and rigid-hand Wave checks.
+- Focused motion verification passes 4/4. The deterministic headless baseline passes, and the headed automatic hollow-character capture was inspected with stable torso sides and pelvis while the raised arm remained continuous.
+- The required headed web-game client produced a clean Wave renderer capture with the skeleton overlay and no console-error artifact.
+- `make checkall` passes with exit code 0: format, lint, type-check, 136 unit tests, production build, and 120 browser paths with 58 intentional device skips. The gate used isolated port 4222 because the supervised main dev server owns canonical port 4221.
