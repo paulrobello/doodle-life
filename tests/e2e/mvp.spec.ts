@@ -1286,7 +1286,7 @@ test("reports deterministic renderer and browser-local diagnostics", async ({ pa
   });
 });
 
-test("blinks configured eyes at seeded intervals while motion is paused", async ({
+test("blinks configured eyes at deterministic playback times and holds the paused pose", async ({
   page,
 }, testInfo) => {
   requireDesktop(testInfo);
