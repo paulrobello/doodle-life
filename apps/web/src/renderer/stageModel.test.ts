@@ -19,11 +19,13 @@ import {
   createPlaybackClock,
   createStageDiagnostics,
   deformMouthPlane,
+  FACE_LAYER_DEPTH_OFFSET,
   groupRigTriangles,
   MOTION_CROSS_FADE_DURATION_MS,
   resolveBodyVoiceTransform,
   resolveBodyGroupDepth,
   resolveEyeSpriteScaleY,
+  resolveFaceLayerDepth,
   resolveFacePose,
   resolveSkeletonDebugJointPositions,
   resolveSkeletonJointPositions,
@@ -31,6 +33,7 @@ import {
   sampleBlinkLevel,
   samplePlaybackClock,
   uploadSampledVertexPositions,
+  UNLISTED_BODY_GROUP_DEPTH,
 } from "./stageModel";
 
 describe("renderer stage model", () => {
@@ -48,6 +51,24 @@ describe("renderer stage model", () => {
     expect(resolveBodyGroupDepth(depths, "left-arm", overrides)).toBe(-ARM_LAYER_OVERRIDE_DEPTH);
     expect(resolveBodyGroupDepth(depths, "right-arm", overrides)).toBe(ARM_LAYER_OVERRIDE_DEPTH);
     expect(resolveBodyGroupDepth(depths, "torso", overrides)).toBe(0);
+    expect(resolveBodyGroupDepth(depths, "unknown-cape", overrides)).toBe(
+      UNLISTED_BODY_GROUP_DEPTH,
+    );
+  });
+
+  it("places face sprites above the actual frontmost head or present arm", () => {
+    const overrides = { leftArm: "automatic", rightArm: "front" } as const;
+    const depths = createBodyGroupDepthLookup(HAND_AUTHORED_WAVE_CLIP);
+    const faceDepth = resolveFaceLayerDepth(depths, overrides);
+
+    expect(faceDepth).toBe(ARM_LAYER_OVERRIDE_DEPTH + FACE_LAYER_DEPTH_OFFSET);
+    expect(faceDepth).toBeGreaterThan(resolveBodyGroupDepth(depths, "right-arm", overrides));
+
+    const withoutRightArm = new Map(depths);
+    withoutRightArm.delete("right-arm");
+    expect(resolveFaceLayerDepth(withoutRightArm, overrides)).toBe(
+      Math.max(depths.get("head") ?? 0, depths.get("left-arm") ?? 0) + FACE_LAYER_DEPTH_OFFSET,
+    );
   });
 
   it("precomputes clip depths before repeated body-group lookups", () => {

@@ -11,6 +11,8 @@ export type MouthExpression = "neutral" | "happy" | "frown";
 export const STAGE_SOURCE_FIT_RATIO = 0.68;
 export const MOUTH_VOICE_OPEN_SCALE_FACTOR = 0.65;
 export const ARM_LAYER_OVERRIDE_DEPTH = 1_000;
+export const UNLISTED_BODY_GROUP_DEPTH = -ARM_LAYER_OVERRIDE_DEPTH - 1;
+export const FACE_LAYER_DEPTH_OFFSET = 0.5;
 export const MOTION_CROSS_FADE_DURATION_MS = 180;
 
 export interface StageLayerOverrides {
@@ -619,7 +621,21 @@ export function resolveBodyGroupDepth(
   if (group === "right-arm" && overrides.rightArm !== "automatic") {
     return overrides.rightArm === "front" ? ARM_LAYER_OVERRIDE_DEPTH : -ARM_LAYER_OVERRIDE_DEPTH;
   }
-  return depthByBodyGroup.get(group) ?? 0;
+  return depthByBodyGroup.get(group) ?? UNLISTED_BODY_GROUP_DEPTH;
+}
+
+export function resolveFaceLayerDepth(
+  depthByBodyGroup: BodyGroupDepthLookup,
+  overrides: StageLayerOverrides,
+): number {
+  const presentFaceGroups = ["head", "left-arm", "right-arm"].filter((group) =>
+    depthByBodyGroup.has(group),
+  );
+  const frontmostDepth = presentFaceGroups.reduce(
+    (depth, group) => Math.max(depth, resolveBodyGroupDepth(depthByBodyGroup, group, overrides)),
+    UNLISTED_BODY_GROUP_DEPTH,
+  );
+  return frontmostDepth + FACE_LAYER_DEPTH_OFFSET;
 }
 
 export interface WritableVertexPositionBuffer {

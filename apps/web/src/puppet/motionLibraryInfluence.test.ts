@@ -4,7 +4,12 @@ import type { RigArtifact } from "@doodle-life/rig-format";
 import { HAND_AUTHORED_FIXTURE_RIG } from "@doodle-life/rig-format/fixture";
 import { describe, expect, it, vi } from "vitest";
 
-import { createCuratedMotionLibrary, type MotionLibraryBuildMeasurement } from "./motionLibrary";
+import {
+  CANONICAL_BODY_GROUP_DEPTH,
+  createCuratedMotionLibrary,
+  type MotionLibraryBuildMeasurement,
+  UNKNOWN_BODY_GROUP_DEPTH,
+} from "./motionLibrary";
 
 const BASELINE_CLIP_HASHES = {
   idle: "33262520a5bd6e321dbbcece91c14aa3a2d000099d5752d5a127aaa51c838dd7",
@@ -63,4 +68,71 @@ describe("curated motion influence preparation", () => {
       },
     ]);
   });
+
+  it("keeps canonical group depths stable when groups are missing and puts unknown groups behind", () => {
+    const fullDepths = bodyGroupDepth(createCuratedMotionLibrary(HAND_AUTHORED_FIXTURE_RIG)[0]);
+    const withoutRightLeg = rigWithBodyGroups((group) =>
+      group === "right-leg" ? "left-leg" : group,
+    );
+    const withUnknownGroup = rigWithBodyGroups((group) => (group === "head" ? "cape" : group));
+    const missingDepths = bodyGroupDepth(createCuratedMotionLibrary(withoutRightLeg)[0]);
+    const unknownDepths = bodyGroupDepth(createCuratedMotionLibrary(withUnknownGroup)[0]);
+
+    for (const group of ["left-leg", "torso", "head", "left-arm", "right-arm"] as const) {
+      expect(missingDepths.get(group)).toBe(fullDepths.get(group));
+      expect(missingDepths.get(group)).toBe(CANONICAL_BODY_GROUP_DEPTH[group]);
+    }
+    expect(missingDepths.has("right-leg")).toBe(false);
+    expect(unknownDepths.get("cape")).toBe(UNKNOWN_BODY_GROUP_DEPTH);
+    expect(unknownDepths.get("cape")).toBeLessThan(
+      Math.min(...Object.values(CANONICAL_BODY_GROUP_DEPTH)),
+    );
+  });
+
+  it("keeps the later drawn arm in the fixed front-arm slot", () => {
+    const rightFront = rigWithArmStrokeOrder({ "left-arm": 0, "right-arm": 1 });
+    const leftFront = rigWithArmStrokeOrder({ "left-arm": 1, "right-arm": 0 });
+    const rightDepths = bodyGroupDepth(createCuratedMotionLibrary(rightFront)[0]);
+    const leftDepths = bodyGroupDepth(createCuratedMotionLibrary(leftFront)[0]);
+
+    expect(rightDepths.get("right-arm")).toBe(CANONICAL_BODY_GROUP_DEPTH["right-arm"]);
+    expect(rightDepths.get("left-arm")).toBe(CANONICAL_BODY_GROUP_DEPTH["left-arm"]);
+    expect(leftDepths.get("left-arm")).toBe(CANONICAL_BODY_GROUP_DEPTH["right-arm"]);
+    expect(leftDepths.get("right-arm")).toBe(CANONICAL_BODY_GROUP_DEPTH["left-arm"]);
+  });
 });
+
+function bodyGroupDepth(clip: ReturnType<typeof createCuratedMotionLibrary>[number]) {
+  return new Map(clip.bodyGroupDepth.map(({ bodyGroup, depth }) => [bodyGroup, depth]));
+}
+
+function rigWithBodyGroups(rename: (group: string) => string): RigArtifact {
+  return {
+    ...HAND_AUTHORED_FIXTURE_RIG,
+    mesh: {
+      ...HAND_AUTHORED_FIXTURE_RIG.mesh,
+      bodyGroupPerTriangle: HAND_AUTHORED_FIXTURE_RIG.mesh.bodyGroupPerTriangle.map(rename),
+    },
+  };
+}
+
+function rigWithArmStrokeOrder(
+  armStrokeOrder: Readonly<Record<"left-arm" | "right-arm", number>>,
+): RigArtifact {
+  return {
+    ...HAND_AUTHORED_FIXTURE_RIG,
+    sourceDrawing: {
+      width: HAND_AUTHORED_FIXTURE_RIG.artifacts.originalTexture.width,
+      height: HAND_AUTHORED_FIXTURE_RIG.artifacts.originalTexture.height,
+      strokes: [0, 1].map((order) => ({
+        id: order,
+        order,
+        tool: "brush" as const,
+        color: "#000000",
+        size: 1,
+        points: [{ x: order, y: order, pressure: 0.5 }],
+      })),
+      armStrokeOrder,
+    },
+  };
+}

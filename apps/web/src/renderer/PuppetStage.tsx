@@ -16,7 +16,7 @@ import {
   Text,
   Texture,
 } from "pixi.js";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   assertSourceOnlyCanvasMatchesRig,
   createFaceTextureCanvases,
@@ -37,6 +37,7 @@ import {
   resolveBodyVoiceTransform,
   resolveBodyGroupDepth,
   resolveEyeSpriteScaleY,
+  resolveFaceLayerDepth,
   resolveFacePose,
   resolveSkeletonDebugJointPositions,
   sampleBlinkPlayback,
@@ -190,6 +191,14 @@ export function PuppetStage(props: PuppetStageProps) {
   const [backdropError, setBackdropError] = useState<string>();
   latestPropsRef.current = props;
   onCanvasReadyRef.current = props.onCanvasReady;
+  const displayedLayerDepths = useMemo(() => {
+    const depths = createBodyGroupDepthLookup(props.clip);
+    return {
+      face: resolveFaceLayerDepth(depths, props.layerOverrides),
+      leftArm: resolveBodyGroupDepth(depths, "left-arm", props.layerOverrides),
+      rightArm: resolveBodyGroupDepth(depths, "right-arm", props.layerOverrides),
+    };
+  }, [props.clip, props.layerOverrides]);
 
   useEffect(() => {
     const host = hostRef.current;
@@ -415,6 +424,10 @@ export function PuppetStage(props: PuppetStageProps) {
             latest.layerOverrides,
           );
         }
+        const faceLayerDepth = resolveFaceLayerDepth(
+          runtime.depthByBodyGroup,
+          latest.layerOverrides,
+        );
         for (const faceSprite of runtime.faceSprites) {
           const pose = resolveFacePose(
             latest.rig,
@@ -445,8 +458,7 @@ export function PuppetStage(props: PuppetStageProps) {
             );
             positionBuffer.update();
           }
-          faceSprite.sprite.zIndex =
-            resolveBodyGroupDepth(runtime.depthByBodyGroup, "head", latest.layerOverrides) + 0.5;
+          faceSprite.sprite.zIndex = faceLayerDepth;
         }
         const showSkeletonDebug = latest.showSkeletonDebug ?? false;
         drawSkeletonDebug(
@@ -616,6 +628,9 @@ export function PuppetStage(props: PuppetStageProps) {
       data-renderer={rendererName}
       data-rig-provenance={props.rig.provenance.kind}
       data-skeleton-overlay={props.showSkeletonDebug ? "visible" : "hidden"}
+      data-face-layer-depth={displayedLayerDepths.face}
+      data-left-arm-layer-depth={displayedLayerDepths.leftArm}
+      data-right-arm-layer-depth={displayedLayerDepths.rightArm}
     >
       <div className="puppet-stage" ref={hostRef} />
       <span className="sr-only" id={captionDescriptionId}>

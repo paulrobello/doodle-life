@@ -89,9 +89,18 @@ export const CURATED_MOTION_FRAME_PHASES = [
   0, 0.125, 0.25, 0.375, 0.5, 0.625, 0.75, 0.875, 1,
 ] as const;
 export const VERTEX_INFLUENCE_BLEND_RADIUS_DIVISOR = 24;
-export const BODY_GROUP_DEPTH_CENTER_INDEX = 3;
-export const BODY_GROUP_DEPTH_STEP = 10;
-const DEPTH_PRIORITY = ["left-leg", "right-leg", "torso", "head", "left-arm", "right-arm"] as const;
+/** Fixed back-to-front slots keep every known group stable when neighboring groups are absent. */
+export const CANONICAL_BODY_GROUP_DEPTH: Readonly<Record<string, number>> = Object.freeze({
+  "left-leg": -30,
+  "right-leg": -20,
+  torso: -10,
+  head: 0,
+  "left-arm": 10,
+  "right-arm": 20,
+});
+/** Unrecognized groups stay behind every canonical body group instead of becoming frontmost. */
+export const UNKNOWN_BODY_GROUP_DEPTH = -40;
+const DEPTH_PRIORITY = Object.keys(CANONICAL_BODY_GROUP_DEPTH);
 
 /** Bakes ten deterministic geometry-only motion tracks for one validated rig. */
 export function createCuratedMotionLibrary(
@@ -668,23 +677,24 @@ function createFootContacts(id: CuratedMotionId, durationMs: number): readonly F
 function createBodyGroupDepth(rig: RigArtifact) {
   const groups = [...new Set(rig.mesh.bodyGroupPerTriangle)];
   groups.sort((left, right) => {
-    const armStrokeOrder = rig.sourceDrawing?.armStrokeOrder;
-    if (
-      armStrokeOrder !== undefined &&
-      (left === "left-arm" || left === "right-arm") &&
-      (right === "left-arm" || right === "right-arm")
-    ) {
-      return armStrokeOrder[left] - armStrokeOrder[right];
-    }
-    const leftPriority = DEPTH_PRIORITY.indexOf(left as (typeof DEPTH_PRIORITY)[number]);
-    const rightPriority = DEPTH_PRIORITY.indexOf(right as (typeof DEPTH_PRIORITY)[number]);
+    const leftPriority = DEPTH_PRIORITY.indexOf(left);
+    const rightPriority = DEPTH_PRIORITY.indexOf(right);
     return (
       (leftPriority < 0 ? DEPTH_PRIORITY.length : leftPriority) -
         (rightPriority < 0 ? DEPTH_PRIORITY.length : rightPriority) || left.localeCompare(right)
     );
   });
-  return groups.map((bodyGroup, index) => ({
+  const armStrokeOrder = rig.sourceDrawing?.armStrokeOrder;
+  const frontArm =
+    armStrokeOrder !== undefined && armStrokeOrder["left-arm"] > armStrokeOrder["right-arm"]
+      ? "left-arm"
+      : "right-arm";
+  return groups.map((bodyGroup) => ({
     bodyGroup,
-    depth: (index - BODY_GROUP_DEPTH_CENTER_INDEX) * BODY_GROUP_DEPTH_STEP,
+    depth:
+      bodyGroup === "left-arm" || bodyGroup === "right-arm"
+        ? (CANONICAL_BODY_GROUP_DEPTH[bodyGroup === frontArm ? "right-arm" : "left-arm"] ??
+          UNKNOWN_BODY_GROUP_DEPTH)
+        : (CANONICAL_BODY_GROUP_DEPTH[bodyGroup] ?? UNKNOWN_BODY_GROUP_DEPTH),
   }));
 }
