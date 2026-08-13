@@ -1,5 +1,22 @@
 Original prompt: it got worse, how is this passing your tests? another reference image for you
 
+## Direct export and visible correction entry — 2026-08-13
+
+- Local project export now downloads immediately and produces byte-stable project bundles without an adult check. Privacy diagnostics and PRD 0.3 distinguish this local download from future outward sharing or publishing.
+- Removed the arithmetic challenge from the site. Destructive local actions retain a plain, accessible confirmation with Cancel and Continue controls.
+- **Fix character** now owns the correction area's accessibility target and, when opened, scrolls and focuses the rendered editor. Reduced-motion users get an immediate jump instead of smooth scrolling.
+- Headed Chrome on desktop, tablet, and phone verified that the correction heading, change count, tabs, and first correction controls land visibly in the viewport; all three captures were inspected.
+- `make checkall` passes with exit code 0 on isolated port 4251: format, lint, type-check, 206 unit tests, production build, and 144 browser paths with 72 passed and 72 intentional skips. The tracked Playwright configuration remains canonical port 4221.
+
+## Wave body and head isolation — 2026-08-13
+
+- Replayed the supplied private in-app project and measured the saved mesh/runtime seam: 1,444 head-only vertices and 256 torso-only vertices inherited terminal arm-joint influence from soft memberships outside their actual triangle ownership.
+- Skeletal skinning now intersects soft memberships with each vertex's adjacent triangle groups and renormalizes the remaining weights. Real shoulder-seam vertices can still blend, while head-only and torso-only cells cannot follow a waving arm.
+- A generic connected-head regression failed before the fix with 0.875 left-arm influence on a head-only vertex and now requires zero; the supplied project measures zero terminal-arm influence across every head-only and torso-only vertex.
+- Headed desktop Chrome imported the private project at a deterministic Wave phase; the inspected WebGL capture keeps the head and torso stable while the intended arm moves. The private export and capture were not added to the repository.
+- The one affected automatic-stick Wave baseline was inspected and refreshed: the prior expected image visibly pulled the head toward the arm, while the accepted image keeps it upright.
+- `make checkall` passes with exit code 0 on isolated port 4251: format, lint, type-check, 207 unit tests, production build, and 141 browser paths with 69 passed and 72 intentional skips. The tracked Playwright configuration remains canonical port 4221.
+
 ## Detection and animation improvement plan complete — 2026-08-13
 
 - Implemented and squash-merged all 22 numbered items from `plan.md`; the board has no open Doodle Life plan cards.

@@ -243,6 +243,21 @@ describe("mesh-geodesic linear blend skinning", () => {
     expect(normalizedInfluenceTotal(torsoWeighted, vertexIndex)).toBeCloseTo(1, 5);
   });
 
+  it("ignores soft memberships outside a vertex's adjacent triangle groups", () => {
+    const headVertex = 0;
+    const runtime = createSkeletalRuntime(
+      rigWithConnectedHead(
+        rigWithVertexMemberships(headVertex, [
+          { bodyGroup: "head", weight: 0.05 },
+          { bodyGroup: "left-arm", weight: 0.95 },
+        ]),
+      ),
+    );
+
+    expect(bodyGroupInfluence(runtime, headVertex, "left-arm")).toBe(0);
+    expect(normalizedInfluenceTotal(runtime, headVertex)).toBeCloseTo(1, 5);
+  });
+
   it("keeps legacy dominant-body-group rigs compatible when memberships are absent", () => {
     const runtime = createSkeletalRuntime(rigWithoutVertexMemberships());
 
@@ -341,6 +356,17 @@ function rigWithoutVertexMemberships(): RigArtifact {
   };
 }
 
+function rigWithConnectedHead(rig: RigArtifact): RigArtifact {
+  return {
+    ...rig,
+    mesh: {
+      ...rig.mesh,
+      triangleIndices: [...rig.mesh.triangleIndices, 2, 3, 4],
+      bodyGroupPerTriangle: [...rig.mesh.bodyGroupPerTriangle, "head"],
+    },
+  };
+}
+
 function leftArmInfluence(
   runtime: ReturnType<typeof createSkeletalRuntime>,
   vertexIndex: number,
@@ -352,6 +378,28 @@ function leftArmInfluence(
     const offset = vertexIndex * 4 + influenceIndex;
     const jointName = runtime.rig.skeleton.jointNames[runtime.skinJointIndices[offset] ?? -1];
     if (jointName !== undefined && leftArmJoints.has(jointName)) {
+      total += runtime.skinWeights[offset] ?? 0;
+    }
+  }
+  return total;
+}
+
+function bodyGroupInfluence(
+  runtime: ReturnType<typeof createSkeletalRuntime>,
+  vertexIndex: number,
+  bodyGroup: "left-arm" | "right-arm",
+): number {
+  const groupJoints = new Set(
+    bodyGroup === "left-arm"
+      ? ["left-shoulder", "left-elbow", "left-hand"]
+      : ["right-shoulder", "right-elbow", "right-hand"],
+  );
+  let total = 0;
+  const count = runtime.skinInfluenceCounts[vertexIndex] ?? 0;
+  for (let influenceIndex = 0; influenceIndex < count; influenceIndex += 1) {
+    const offset = vertexIndex * 4 + influenceIndex;
+    const jointName = runtime.rig.skeleton.jointNames[runtime.skinJointIndices[offset] ?? -1];
+    if (jointName !== undefined && groupJoints.has(jointName)) {
       total += runtime.skinWeights[offset] ?? 0;
     }
   }

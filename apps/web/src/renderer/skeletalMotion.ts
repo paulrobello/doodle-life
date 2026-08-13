@@ -463,7 +463,16 @@ function bodyGroupMembershipsByVertex(
   bodyGroups: readonly ReadonlySet<string>[],
 ): readonly (readonly BodyGroupMembership[])[] {
   if (rig.mesh.bodyGroupMembershipsPerVertex !== undefined) {
-    return rig.mesh.bodyGroupMembershipsPerVertex;
+    return rig.mesh.bodyGroupMembershipsPerVertex.map((memberships, vertexIndex) => {
+      const ownedGroups = bodyGroups[vertexIndex] ?? new Set<string>();
+      const ownedMemberships = memberships.filter(({ bodyGroup }) => ownedGroups.has(bodyGroup));
+      const usable =
+        ownedMemberships.length > 0
+          ? ownedMemberships
+          : [...ownedGroups].map((bodyGroup) => ({ bodyGroup, weight: 1 }));
+      const total = usable.reduce((sum, { weight }) => sum + weight, 0);
+      return usable.map(({ bodyGroup, weight }) => ({ bodyGroup, weight: weight / total }));
+    });
   }
   return bodyGroups.map((groups) => [...groups].map((bodyGroup) => ({ bodyGroup, weight: 1 })));
 }

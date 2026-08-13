@@ -1,4 +1,4 @@
-import { type FormEvent, useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef } from "react";
 
 import {
   authorizeGuardianAction,
@@ -59,26 +59,11 @@ function PendingGuardianGateDialog({
 }: PendingGuardianGateDialogProps) {
   const titleId = useId();
   const descriptionId = useId();
-  const answerId = useId();
-  const errorId = useId();
-  const answerInputRef = useRef<HTMLInputElement>(null);
-  const [answer, setAnswer] = useState("");
-  const [error, setError] = useState<string | null>(null);
+  const continueButtonRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
-    answerInputRef.current?.focus();
+    continueButtonRef.current?.focus();
   }, []);
-
-  const submit = (event: FormEvent<HTMLFormElement>): void => {
-    event.preventDefault();
-    if (answer.trim() !== "12") {
-      setError("That answer doesn't match yet. Ask a grown-up to try again.");
-      return;
-    }
-
-    setError(null);
-    onAuthorize(authorizeGuardianAction(gate, Date.now()));
-  };
 
   return (
     <div
@@ -94,45 +79,24 @@ function PendingGuardianGateDialog({
       }}
     >
       <section className="guardian-gate-dialog">
-        <h2 id={titleId}>Grown-up check</h2>
+        <h2 id={titleId}>Confirm action</h2>
         <p id={descriptionId}>
-          {actionLabel} needs a grown-up. This check only unlocks the requested action; it does not
-          perform it.
+          {actionLabel} changes data stored in this browser. Continue only if that is what you
+          intended.
         </p>
 
-        <form onSubmit={submit} noValidate>
-          <label htmlFor={answerId}>What is 7 + 5?</label>
-          <input
-            ref={answerInputRef}
-            id={answerId}
-            name="guardian-answer"
-            type="text"
-            inputMode="numeric"
-            pattern="[0-9]*"
-            autoComplete="off"
-            value={answer}
-            aria-invalid={error !== null}
-            aria-describedby={error === null ? descriptionId : `${descriptionId} ${errorId}`}
-            onChange={(event) => {
-              setAnswer(event.currentTarget.value);
-              if (error !== null) {
-                setError(null);
-              }
-            }}
-          />
-          {error === null ? null : (
-            <p id={errorId} role="alert">
-              {error}
-            </p>
-          )}
-
-          <div className="guardian-gate-actions">
-            <button type="button" onClick={onCancel}>
-              Cancel
-            </button>
-            <button type="submit">Continue as grown-up</button>
-          </div>
-        </form>
+        <div className="guardian-gate-actions">
+          <button type="button" onClick={onCancel}>
+            Cancel
+          </button>
+          <button
+            ref={continueButtonRef}
+            type="button"
+            onClick={() => onAuthorize(authorizeGuardianAction(gate, Date.now()))}
+          >
+            Continue
+          </button>
+        </div>
       </section>
     </div>
   );

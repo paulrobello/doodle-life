@@ -1,8 +1,8 @@
 # Doodle Life Product Requirements Document
 
 - **Status:** Draft for implementation
-- **Version:** 0.2
-- **Date:** 2026-08-12
+- **Version:** 0.3
+- **Date:** 2026-08-13
 - **Product URL:** <https://doodle.pardev.net>
 
 ## 1. Product summary
@@ -211,7 +211,8 @@ Corrections must preserve both the automatic prediction and the accepted result 
 - Support local project persistence without requiring an account.
 - Make the secure web app installable as a standalone PWA with local browser, Apple touch, and installable-app icons plus a same-origin web app manifest.
 - Save the original artwork, accepted rig, selected motion, scene settings, and voice recording as separately replaceable assets.
-- Export a deterministic video or shareable project only through a parent-gated action.
+- Export the deterministic local project bundle directly without an adult check.
+- Parent-gate outward sharing or publishing, including any future video-sharing flow.
 - Do not make a child's project publicly discoverable by default.
 
 ### FR-8: Correction-derived improvement

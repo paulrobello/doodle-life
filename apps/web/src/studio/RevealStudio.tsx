@@ -83,6 +83,7 @@ export function RevealStudio(props: RevealStudioProps) {
   const [voicePlaybackTimeMs, setVoicePlaybackTimeMs] = useState(0);
   const [voicePlaybackError, setVoicePlaybackError] = useState<string | null>(null);
   const mainVoiceAudioRef = useRef<HTMLAudioElement | null>(null);
+  const correctionPanelRef = useRef<HTMLDivElement | null>(null);
   const voiceRef = useRef(props.voice);
   const onVoiceChangeRef = useRef(props.onVoiceChange);
   voiceRef.current = props.voice;
@@ -145,6 +146,22 @@ export function RevealStudio(props: RevealStudioProps) {
       window.scrollTo({ top: 0, left: 0 });
     }
   }, [showVoiceWorkspace]);
+
+  useEffect(() => {
+    if (!props.showCorrections) {
+      return;
+    }
+    const frameId = requestAnimationFrame(() => {
+      const panel = correctionPanelRef.current;
+      if (panel === null) {
+        return;
+      }
+      const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      panel.scrollIntoView({ behavior: reducedMotion ? "auto" : "smooth", block: "start" });
+      panel.focus({ preventScroll: true });
+    });
+    return () => cancelAnimationFrame(frameId);
+  }, [props.showCorrections]);
 
   const toggleMainVoicePlayback = async (): Promise<void> => {
     const current = voiceRef.current;
@@ -274,6 +291,7 @@ export function RevealStudio(props: RevealStudioProps) {
             className="secondary-action"
             type="button"
             aria-expanded={props.showCorrections}
+            aria-controls="fix-character-area"
             onClick={props.onToggleCorrections}
           >
             {props.showCorrections ? "Close fixes" : "Fix character"}
@@ -358,7 +376,7 @@ export function RevealStudio(props: RevealStudioProps) {
             <div>
               <p className="eyebrow">Keep the magic</p>
               <h2>Save or take it with you</h2>
-              <p>Saving uses this browser. Export creates a grown-up-gated local project file.</p>
+              <p>Saving uses this browser. Export downloads a local project file directly.</p>
             </div>
             <div className="project-actions__buttons">
               <button type="button" onClick={props.onSave}>
@@ -387,13 +405,20 @@ export function RevealStudio(props: RevealStudioProps) {
       </div>
 
       {props.showCorrections ? (
-        <CorrectionPanel
-          artwork={props.artwork}
-          automaticJoints={correctionJointsFromRig(props.rig, props.artwork)}
-          automaticFaceRegions={props.rig.faceControlRegions}
-          value={props.corrections}
-          onChange={props.onCorrectionsChange}
-        />
+        <div
+          ref={correctionPanelRef}
+          id="fix-character-area"
+          className="fix-character-anchor"
+          tabIndex={-1}
+        >
+          <CorrectionPanel
+            artwork={props.artwork}
+            automaticJoints={correctionJointsFromRig(props.rig, props.artwork)}
+            automaticFaceRegions={props.rig.faceControlRegions}
+            value={props.corrections}
+            onChange={props.onCorrectionsChange}
+          />
+        </div>
       ) : null}
 
       {props.savedProjects.length === 0 ? null : (

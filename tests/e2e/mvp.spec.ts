@@ -1097,13 +1097,9 @@ async function downloadedBytes(download: Download): Promise<Buffer> {
   return Buffer.concat(chunks);
 }
 
-async function authorizeExport(page: Page): Promise<Download> {
-  await page.getByRole("button", { name: "Export project" }).click();
-  const dialog = page.getByRole("dialog", { name: "Grown-up check" });
-  await expect(dialog).toBeVisible();
-  await dialog.getByRole("textbox", { name: "What is 7 + 5?" }).fill("12");
+async function exportProject(page: Page): Promise<Download> {
   const download = page.waitForEvent("download");
-  await dialog.getByRole("button", { name: "Continue as grown-up" }).click();
+  await page.getByRole("button", { name: "Export project" }).click();
   return download;
 }
 
@@ -1137,6 +1133,36 @@ test("reveals the deterministic source-only fixture before optional corrections"
     await expect(tab).toHaveAttribute("aria-selected", "true");
     await expect(page.getByRole("heading", { name: panelHeading })).toBeVisible();
   }
+});
+
+test("scrolls the Fix character editor into view on every device", async ({ page }, testInfo) => {
+  await openFixture(page);
+  await page.getByRole("button", { name: "Fix character", exact: true }).click();
+
+  const editor = page.getByRole("region", { name: "Fix character" });
+  const anchor = page.locator("#fix-character-area");
+  await expect(editor).toBeVisible();
+  await expect(page.getByRole("button", { name: "Close fixes", exact: true })).toHaveAttribute(
+    "aria-controls",
+    "fix-character-area",
+  );
+  await expect
+    .poll(async () => {
+      const bounds = await anchor.boundingBox();
+      const viewport = page.viewportSize();
+      return (
+        bounds !== null && viewport !== null && bounds.y >= 0 && bounds.y < viewport.height / 3
+      );
+    })
+    .toBe(true);
+  const bounds = await anchor.boundingBox();
+  const viewport = page.viewportSize();
+  if (bounds === null || viewport === null) {
+    throw new Error("The Fix character area must have measurable responsive bounds.");
+  }
+  expect(bounds.y).toBeLessThan(viewport.height / 3);
+  expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(100);
+  await page.screenshot({ path: testInfo.outputPath("fix-character-scrolled.png") });
 });
 
 test("colors face corrections on desktop, tablet, and phone", async ({ page }, testInfo) => {
@@ -2047,9 +2073,9 @@ test("records the real microphone stream and drives local voice performance", as
   await expect(page.getByText(/Voice is never training data/)).toBeVisible();
 
   await page.locator(".voice-controls").getByRole("button", { name: "Remove voice" }).click();
-  const dialog = page.getByRole("dialog", { name: "Grown-up check" });
-  await dialog.getByRole("textbox", { name: "What is 7 + 5?" }).fill("12");
-  await dialog.getByRole("button", { name: "Continue as grown-up" }).click();
+  const dialog = page.getByRole("dialog", { name: "Confirm action" });
+  await expect(dialog).not.toContainText(/grown-up|7 \+ 5/u);
+  await dialog.getByRole("button", { name: "Continue" }).click();
   await expect(page.getByText("The voice recording was deleted from this project.")).toBeVisible();
   await expect(page.getByText("Microphone is off")).toBeVisible();
   await page.getByRole("button", { name: "Continue", exact: true }).click();
@@ -2242,39 +2268,18 @@ test(
   },
 );
 
-test("guardian gate blocks export until the correct answer and exports stable bytes", async ({
-  page,
-}, testInfo) => {
+test("exports stable local project bytes without an adult check", async ({ page }, testInfo) => {
   requireDesktop(testInfo);
   await openFixture(page);
 
-  let observedDownloads = 0;
-  page.on("download", () => {
-    observedDownloads += 1;
-  });
-  await page.getByRole("button", { name: "Export project" }).click();
-  const dialog = page.getByRole("dialog", { name: "Grown-up check" });
-  await expect(dialog).toBeVisible();
-  await expect.poll(() => observedDownloads).toBe(0);
-
-  const answer = dialog.getByRole("textbox", { name: "What is 7 + 5?" });
-  await answer.fill("11");
-  await dialog.getByRole("button", { name: "Continue as grown-up" }).click();
-  await expect(dialog.getByRole("alert")).toContainText("doesn't match yet");
-  await expect(dialog).toBeVisible();
-  await expect.poll(() => observedDownloads).toBe(0);
-
-  await answer.fill("12");
-  const firstDownloadEvent = page.waitForEvent("download");
-  await dialog.getByRole("button", { name: "Continue as grown-up" }).click();
-  const firstDownload = await firstDownloadEvent;
+  const firstDownload = await exportProject(page);
   await expect(page.getByText("Exported a deterministic, local-only project file.")).toBeVisible();
-  const secondDownload = await authorizeExport(page);
+  await expect(page.getByRole("dialog", { name: "Grown-up check" })).toHaveCount(0);
+  const secondDownload = await exportProject(page);
 
   expect(firstDownload.suggestedFilename()).toBe("fixture-friend.doodle.json");
   expect(secondDownload.suggestedFilename()).toBe(firstDownload.suggestedFilename());
   expect(await downloadedBytes(secondDownload)).toEqual(await downloadedBytes(firstDownload));
-  expect(observedDownloads).toBe(2);
 });
 
 test(

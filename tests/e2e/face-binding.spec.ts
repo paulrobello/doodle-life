@@ -200,6 +200,11 @@ async function readFaceGeometry(page: Page): Promise<FaceGeometry> {
   });
 }
 
+async function readPresentedFaceGeometry(page: Page): Promise<FaceGeometry> {
+  await expect.poll(async () => (await readFaceGeometry(page)).head.count).toBeGreaterThan(100);
+  return readFaceGeometry(page);
+}
+
 function expectFaceInsideHead(geometry: FaceGeometry): void {
   expect(geometry.head.count).toBeGreaterThan(100);
   for (const feature of [geometry.leftEye, geometry.rightEye, geometry.mouth]) {
@@ -385,14 +390,14 @@ test("keeps corrected face pixels aligned through Bow, Surprise, and save/reload
   await paintLeftEyeCorrection(page);
 
   await page.getByRole("button", { name: "Bow" }).click();
-  const bow = await readFaceGeometry(page);
+  const bow = await readPresentedFaceGeometry(page);
   expectFaceInsideHead(bow);
   await page
     .locator(".puppet-stage-frame")
     .screenshot({ path: testInfo.outputPath("affine-bow.png") });
 
   await page.getByRole("button", { name: "Surprise" }).click();
-  const surprise = await readFaceGeometry(page);
+  const surprise = await readPresentedFaceGeometry(page);
   expectFaceInsideHead(surprise);
   await page
     .locator(".puppet-stage-frame")

@@ -13,8 +13,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   analyzeArtworkLocally,
   type CanonicalArtwork,
-  decodeArtworkBlob,
   type DrawingDocument,
+  decodeArtworkBlob,
   type LocalArtworkAnalysis,
   measureCharacterMask,
   pixelsToPngBlob,
@@ -405,7 +405,7 @@ export function useDoodleProject() {
   }, []);
 
   const requestExport = useCallback((): void => {
-    runProtected("export", async () => {
+    void (async () => {
       const record = await buildRecord(false);
       const bytes = await serializeProjectBundle(record);
       const blob = new Blob([new Uint8Array(bytes).buffer], {
@@ -413,8 +413,10 @@ export function useDoodleProject() {
       });
       downloadBlob(blob, `${safeFileName(record.name)}.doodle.json`);
       setNotice("Exported a deterministic, local-only project file.");
+    })().catch((reason: unknown) => {
+      setError(reason instanceof Error ? reason.message : "The project could not be exported.");
     });
-  }, [buildRecord, runProtected]);
+  }, [buildRecord]);
 
   const requestDeleteVoice = useCallback((): void => {
     const activeProjectId = project?.id;

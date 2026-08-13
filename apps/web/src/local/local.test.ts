@@ -233,7 +233,7 @@ describe("guardian gating and privacy diagnostics", () => {
         storage: "indexeddb",
       },
       voice: { amplitudeAnalysis: "browser-local", trainingUse: false },
-      export: { destination: "local-download", guardianGateRequired: true },
+      export: { destination: "local-download", guardianGateRequired: false },
       cloudProcessing: false,
       cloudSaving: false,
       publicSharing: false,

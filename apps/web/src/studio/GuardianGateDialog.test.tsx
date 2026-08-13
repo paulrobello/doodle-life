@@ -32,40 +32,27 @@ describe("GuardianGateDialog", () => {
     expect(container.textContent).toBe("");
   });
 
-  it("blocks a wrong answer and exposes an accessible error", async () => {
-    const onAuthorize = vi.fn<(next: GuardianGateState) => void>();
-    const { container } = await renderDialog({
-      gate: requestGuardianAction("export", "export-1"),
-      onAuthorize,
-      onCancel: vi.fn(),
-      actionLabels: { export: "Saving a movie" },
-    });
-
-    expect(container.querySelector('[role="dialog"]')?.getAttribute("aria-modal")).toBe("true");
-    expect(container.textContent).toContain("Saving a movie");
-    await enterAnswerAndSubmit(container, "11");
-
-    expect(onAuthorize).not.toHaveBeenCalled();
-    expect(container.querySelector('[role="alert"]')?.textContent).toContain("doesn't match yet");
-    expect(container.querySelector("input")?.getAttribute("aria-invalid")).toBe("true");
-  });
-
-  it("returns one-shot authorization state for the correct answer", async () => {
+  it("confirms without an arithmetic or adult challenge", async () => {
     vi.spyOn(Date, "now").mockReturnValue(123_000);
     const onAuthorize = vi.fn<(next: GuardianGateState) => void>();
     const { container } = await renderDialog({
-      gate: requestGuardianAction("share", "share-1"),
+      gate: requestGuardianAction("delete-project", "delete-project-1"),
       onAuthorize,
       onCancel: vi.fn(),
+      actionLabels: { "delete-project": "Deleting this saved project" },
     });
 
-    await enterAnswerAndSubmit(container, " 12 ");
+    expect(container.querySelector('[role="dialog"]')?.getAttribute("aria-modal")).toBe("true");
+    expect(container.textContent).toContain("Deleting this saved project");
+    expect(container.textContent).not.toMatch(/grown-up|7 \+ 5/u);
+    expect(container.querySelector("input")).toBeNull();
+    await act(async () => getButton(container, "Continue").click());
 
     expect(onAuthorize).toHaveBeenCalledOnce();
     expect(onAuthorize).toHaveBeenCalledWith({
       status: "authorized",
-      action: "share",
-      requestId: "share-1",
+      action: "delete-project",
+      requestId: "delete-project-1",
       expiresAt: 183_000,
     });
   });
@@ -98,26 +85,6 @@ async function renderDialog(props: GuardianGateDialogProps): Promise<{
   mountedRoots.push({ root, container });
   await act(async () => root.render(<GuardianGateDialog {...props} />));
   return { root, container };
-}
-
-async function enterAnswerAndSubmit(container: HTMLDivElement, answer: string): Promise<void> {
-  const input = container.querySelector("input");
-  const form = container.querySelector("form");
-  if (!(input instanceof HTMLInputElement) || !(form instanceof HTMLFormElement)) {
-    throw new Error("Expected the guardian answer form to render.");
-  }
-
-  await act(async () => {
-    const valueSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
-    if (valueSetter === undefined) {
-      throw new Error("HTMLInputElement value setter is unavailable.");
-    }
-    valueSetter.call(input, answer);
-    input.dispatchEvent(new Event("input", { bubbles: true }));
-  });
-  await act(async () => {
-    form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
-  });
 }
 
 function getButton(container: HTMLDivElement, label: string): HTMLButtonElement {

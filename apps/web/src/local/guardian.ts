@@ -92,7 +92,7 @@ export interface LocalPrivacyDiagnostics {
   readonly export: {
     readonly format?: "image/png" | "video/webm";
     readonly destination: "local-download";
-    readonly guardianGateRequired: true;
+    readonly guardianGateRequired: false;
   };
   readonly cloudProcessing: false;
   readonly cloudSaving: false;
@@ -122,7 +122,7 @@ export function createLocalPrivacyDiagnostics(
     export: {
       format: input.exportFormat,
       destination: "local-download",
-      guardianGateRequired: true,
+      guardianGateRequired: false,
     },
     cloudProcessing: false,
     cloudSaving: false,
