@@ -90,13 +90,13 @@ const FACE_LABELS: Readonly<Record<FaceRegionName, string>> = {
 const FACE_COLORS: Readonly<Record<FaceRegionName, string>> = {
   leftEye: "#4f9cdb",
   rightEye: "#57ad77",
-  mouth: "#e66f9c",
+  mouth: "#7c3aed",
 };
 
 const FACE_COLOR_CHANNELS: Readonly<Record<FaceRegionName, readonly [number, number, number]>> = {
   leftEye: [79, 156, 219],
   rightEye: [87, 173, 119],
-  mouth: [230, 111, 156],
+  mouth: [124, 58, 237],
 };
 
 const FACE_REGION_NAMES: Readonly<Record<FaceControlRegion["name"], FaceRegionName>> = {

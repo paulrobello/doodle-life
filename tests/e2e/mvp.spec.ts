@@ -1044,7 +1044,7 @@ test("colors face corrections on desktop, tablet, and phone", async ({ page }) =
   );
   await expect(mouthButton.locator(".dl-face-color")).toHaveCSS(
     "background-color",
-    "rgb(230, 111, 156)",
+    "rgb(124, 58, 237)",
   );
 
   const paintFeature = async (
@@ -1424,7 +1424,7 @@ test("keeps filled-face automatic classifications off the head outline and hair"
   await faceEditor.screenshot({ path: testInfo.outputPath("automatic-filled-face-map.png") });
 });
 
-test("keeps the automatic mouth off a fused head, neck, and arm stroke", async ({
+test("keeps the automatic mouth off a fused body stroke and shows it in purple", async ({
   page,
 }, testInfo) => {
   requireDesktop(testInfo);
@@ -1440,7 +1440,14 @@ test("keeps the automatic mouth off a fused head, neck, and arm stroke", async (
 
   const faceEditor = page.getByRole("region", { name: "Fix character" });
   await expect(faceEditor.locator(".dl-face-map-summary")).toContainText("3 of 3 found");
-  await faceEditor.getByRole("button", { name: "Mouth", exact: true }).click();
+  const mouthRegion = faceEditor.getByRole("button", { name: "Mouth", exact: true });
+  await expect(mouthRegion).toHaveAttribute("data-face-source", "automatic");
+  expect(Number(await mouthRegion.getAttribute("data-face-pixel-count"))).toBeGreaterThan(0);
+  await expect(mouthRegion.locator(".dl-face-color")).toHaveCSS(
+    "background-color",
+    "rgb(124, 58, 237)",
+  );
+  await mouthRegion.click();
   const canvas = faceEditor.getByRole("img", {
     name: "Automatic face map and brush for mouth",
   });
@@ -1466,15 +1473,17 @@ test("keeps the automatic mouth off a fused head, neck, and arm stroke", async (
     };
   });
 
-  expect(sampled.mouth).not.toEqual([240, 100, 85]);
-  expect(sampled.leftEye).not.toEqual([43, 138, 198]);
-  expect(sampled.rightEye).not.toEqual([65, 150, 100]);
+  expect(sampled.mouth).toEqual([161, 71, 188]);
+  expect(sampled.leftEye).toEqual([67, 150, 212]);
+  expect(sampled.rightEye).toEqual([80, 166, 113]);
   expect(sampled.head).toEqual([45, 30, 60]);
   expect(sampled.hair).toEqual([247, 181, 54]);
   expect(sampled.neck).toEqual([45, 30, 60]);
   expect(sampled.leftArm).toEqual([45, 30, 60]);
   expect(sampled.rightArm).toEqual([45, 30, 60]);
-  await faceEditor.screenshot({ path: testInfo.outputPath("automatic-fused-face-map.png") });
+  await faceEditor.screenshot({
+    path: testInfo.outputPath("automatic-fused-face-map-purple-mouth.png"),
+  });
 });
 
 test("places automatic asymmetric arm joints on the source strokes", async ({ page }, testInfo) => {

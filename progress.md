@@ -109,3 +109,12 @@ Original prompt: it got worse, how is this passing your tests? another reference
 - The focused puppet suite passes 21/21. The exact asymmetrical-hand flow passes in headed desktop Chrome, and both headed and headless captures were inspected with the full hand straight, the fork intact, and the gold wrist marker attached.
 - The required web-game client produced a clean headed renderer capture with no console-error artifact.
 - `make checkall` passes with exit code 0: format, lint, type-check, 127 unit tests, production build, and 111 browser paths with 54 intentional device skips. The gate used isolated port 4222 because the supervised main dev server owns canonical port 4221.
+
+## Purple automatic mouth map
+
+- Confirmed the automatic mouth was detected, but the old pink tint blended into the coral source mouth and made the result look unclassified.
+- Changed only the Mouth Face-edit color to purple (`#7c3aed`); left-eye blue and right-eye green remain unchanged, and the tint still renders on a derived correction canvas without mutating source artwork.
+- Strengthened the fused-mouth browser regression to require automatic provenance, a positive source-pixel count, the purple swatch, the exact purple-over-coral pixel value, unchanged eye tint values, and unchanged head, hair, neck, and arm pixels.
+- The responsive Face color contract passes on desktop, tablet, and phone. The exact fused-mouth flow passes in headed Chrome, and its screenshot was inspected with `3 of 3 found`, `Mouth Auto`, and a clearly purple mouth overlay.
+- The required web-game client produced a clean headed renderer frame with no console-error artifact.
+- `make checkall` passes with exit code 0: format, lint, type-check, 127 unit tests, production build, and 111 browser paths with 54 intentional device skips. The gate used isolated port 4222 because the supervised main dev server owns canonical port 4221.
