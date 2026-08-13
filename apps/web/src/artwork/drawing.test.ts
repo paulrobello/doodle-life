@@ -6,6 +6,7 @@ import {
   clearDrawing,
   createDrawingState,
   endStroke,
+  floodFillPixels,
   redoDrawing,
   setBrushColor,
   setBrushSize,
@@ -79,6 +80,33 @@ describe("drawing history", () => {
     expect(state.document.strokes).toHaveLength(1);
   });
 
+  it("stores Box and Circle as two-point shape actions", () => {
+    let state = setDrawingTool(createDrawingState(100, 80), "box");
+    state = beginStroke(state, 1, { x: 10, y: 12 });
+    state = appendStrokePoint(state, 1, { x: 20, y: 22 });
+    state = appendStrokePoint(state, 1, { x: 40, y: 42 });
+    state = endStroke(state, 1);
+
+    expect(state.document.strokes[0]).toMatchObject({
+      tool: "box",
+      points: [
+        { x: 10, y: 12 },
+        { x: 40, y: 42 },
+      ],
+    });
+
+    state = setDrawingTool(state, "circle");
+    state = beginStroke(state, 2, { x: 15, y: 18 });
+    state = appendStrokePoint(state, 2, { x: 55, y: 58 });
+    state = endStroke(state, 2);
+    expect(state.document.strokes[1]).toMatchObject({ tool: "circle" });
+
+    state = undoDrawing(state);
+    expect(state.document.strokes).toHaveLength(1);
+    state = redoDrawing(state);
+    expect(state.document.strokes).toHaveLength(2);
+  });
+
   it("cancels an active stroke before undoing committed history", () => {
     let state = beginStroke(createDrawingState(100, 80), 1, { x: 5, y: 5 });
 
@@ -88,3 +116,55 @@ describe("drawing history", () => {
     expect(state.document.strokes).toHaveLength(0);
   });
 });
+
+describe("bounded fill", () => {
+  it("fills only a four-way contiguous transparent region", () => {
+    const width = 5;
+    const height = 5;
+    const pixels = new Uint8ClampedArray(width * height * 4);
+    const navy = [39, 32, 56, 255] as const;
+    const coral = [239, 106, 82, 255] as const;
+    for (let coordinate = 0; coordinate < width; coordinate += 1) {
+      setPixel(pixels, width, coordinate, 0, navy);
+      setPixel(pixels, width, coordinate, 4, navy);
+      setPixel(pixels, width, 0, coordinate, navy);
+      setPixel(pixels, width, 4, coordinate, navy);
+    }
+
+    expect(floodFillPixels(pixels, width, height, 2, 2, coral)).toBe(true);
+    expect(readPixel(pixels, width, 2, 2)).toEqual(coral);
+    expect(readPixel(pixels, width, 1, 3)).toEqual(coral);
+    expect(readPixel(pixels, width, 0, 2)).toEqual(navy);
+  });
+
+  it("does not cross a diagonal-only connection or rewrite a matching region", () => {
+    const pixels = new Uint8ClampedArray(2 * 2 * 4);
+    const navy = [39, 32, 56, 255] as const;
+    const coral = [239, 106, 82, 255] as const;
+    setPixel(pixels, 2, 1, 0, navy);
+    setPixel(pixels, 2, 0, 1, navy);
+
+    expect(floodFillPixels(pixels, 2, 2, 0, 0, coral)).toBe(true);
+    expect(readPixel(pixels, 2, 1, 1)).toEqual([0, 0, 0, 0]);
+    expect(floodFillPixels(pixels, 2, 2, 0, 0, coral)).toBe(false);
+  });
+});
+
+function setPixel(
+  pixels: Uint8ClampedArray,
+  width: number,
+  x: number,
+  y: number,
+  color: readonly [number, number, number, number],
+): void {
+  pixels.set(color, (y * width + x) * 4);
+}
+
+function readPixel(
+  pixels: Uint8ClampedArray,
+  width: number,
+  x: number,
+  y: number,
+): readonly number[] {
+  return Array.from(pixels.slice((y * width + x) * 4, (y * width + x + 1) * 4));
+}

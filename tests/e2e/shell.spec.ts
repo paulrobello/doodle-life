@@ -1,4 +1,7 @@
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Locator, type Page, test } from "@playwright/test";
+
+const DRAWING_WIDTH = 640;
+const DRAWING_HEIGHT = 800;
 
 interface ThemeState {
   readonly backgroundColor: string;
@@ -17,6 +20,19 @@ async function readThemeState(page: Page): Promise<ThemeState> {
       prefersDark: window.matchMedia("(prefers-color-scheme: dark)").matches,
     };
   });
+}
+
+async function readDrawingPixel(canvas: Locator, x: number, y: number): Promise<readonly number[]> {
+  return canvas.evaluate(
+    (element, point) => {
+      const context = (element as HTMLCanvasElement).getContext("2d");
+      if (context === null) {
+        throw new Error("The drawing surface must expose a 2D context.");
+      }
+      return Array.from(context.getImageData(point.x, point.y, 1, 1).data);
+    },
+    { x, y },
+  );
 }
 
 test.beforeEach(async ({ context }) => {
@@ -275,4 +291,120 @@ test("keeps the page stationary when a drawing stroke starts", async ({ page }, 
 
   expect(await page.evaluate(() => window.scrollY)).toBe(initialScrollY);
   await expect(page.getByRole("button", { name: "Animate my drawing" })).toBeEnabled();
+});
+
+test("draws outlined shapes and keeps bounded Fill in one-step history", async ({
+  page,
+}, testInfo) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: /draw it here/i }).click();
+
+  const canvas = page.getByRole("img", { name: "Transparent drawing canvas" });
+  await expect(canvas).toBeVisible();
+  await canvas.scrollIntoViewIfNeeded();
+
+  const dragOnCanvas = async (
+    start: { readonly x: number; readonly y: number },
+    end: { readonly x: number; readonly y: number },
+  ): Promise<void> => {
+    await canvas.scrollIntoViewIfNeeded();
+    const bounds = await canvas.boundingBox();
+    if (bounds === null) {
+      throw new Error("The drawing canvas needs visible bounds.");
+    }
+    const clientPoint = (point: { readonly x: number; readonly y: number }) => ({
+      x: bounds.x + (point.x / DRAWING_WIDTH) * bounds.width,
+      y: bounds.y + (point.y / DRAWING_HEIGHT) * bounds.height,
+    });
+    const from = clientPoint(start);
+    const to = clientPoint(end);
+    let finishDrag: () => Promise<void>;
+    if (testInfo.project.name === "desktop-chrome") {
+      await page.mouse.move(from.x, from.y);
+      await page.mouse.down();
+      await page.mouse.move(to.x, to.y, { steps: 6 });
+      finishDrag = async () => page.mouse.up();
+    } else {
+      const session = await page.context().newCDPSession(page);
+      await session.send("Input.dispatchTouchEvent", {
+        type: "touchStart",
+        touchPoints: [{ x: from.x, y: from.y }],
+      });
+      for (let step = 1; step <= 6; step += 1) {
+        await session.send("Input.dispatchTouchEvent", {
+          type: "touchMove",
+          touchPoints: [
+            {
+              x: from.x + ((to.x - from.x) * step) / 6,
+              y: from.y + ((to.y - from.y) * step) / 6,
+            },
+          ],
+        });
+      }
+      finishDrag = async () => {
+        await session.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+        await session.detach();
+      };
+    }
+    await expect
+      .poll(() => readDrawingPixel(canvas, Math.round((start.x + end.x) / 2), start.y))
+      .not.toEqual([0, 0, 0, 0]);
+    await finishDrag();
+  };
+
+  await page.getByRole("button", { name: "Box", exact: true }).click();
+  await page.getByRole("button", { name: "Use #ef6a52 ink" }).click();
+  await expect(canvas).toHaveAttribute("data-drawing-tool", "box");
+  await dragOnCanvas({ x: 80, y: 80 }, { x: 280, y: 280 });
+  await expect.poll(() => readDrawingPixel(canvas, 180, 80)).toEqual([239, 106, 82, 255]);
+  expect(await readDrawingPixel(canvas, 180, 180)).toEqual([0, 0, 0, 0]);
+
+  await page.getByRole("button", { name: "Circle", exact: true }).click();
+  await page.getByRole("button", { name: "Use #f4b942 ink" }).click();
+  await expect(canvas).toHaveAttribute("data-drawing-tool", "circle");
+  await dragOnCanvas({ x: 340, y: 80 }, { x: 540, y: 280 });
+  await expect.poll(() => readDrawingPixel(canvas, 440, 80)).toEqual([244, 185, 66, 255]);
+  expect(await readDrawingPixel(canvas, 440, 180)).toEqual([0, 0, 0, 0]);
+
+  await page.getByRole("button", { name: "Fill", exact: true }).click();
+  await page.getByRole("button", { name: "Use #2d7fb8 ink" }).click();
+  await expect(canvas).toHaveAttribute("data-drawing-tool", "fill");
+  await canvas.scrollIntoViewIfNeeded();
+  const fillBounds = await canvas.boundingBox();
+  if (fillBounds === null) {
+    throw new Error("The drawing canvas needs visible bounds.");
+  }
+  const fillX = fillBounds.x + (180 / DRAWING_WIDTH) * fillBounds.width;
+  const fillY = fillBounds.y + (180 / DRAWING_HEIGHT) * fillBounds.height;
+  const scrollY = await page.evaluate(() => window.scrollY);
+  if (testInfo.project.name === "desktop-chrome") {
+    await page.mouse.click(fillX, fillY);
+  } else {
+    await page.touchscreen.tap(fillX, fillY);
+  }
+
+  expect(await page.evaluate(() => window.scrollY)).toBe(scrollY);
+  await expect.poll(() => readDrawingPixel(canvas, 180, 180)).toEqual([45, 127, 184, 255]);
+  expect(await readDrawingPixel(canvas, 40, 40)).toEqual([0, 0, 0, 0]);
+  expect(await readDrawingPixel(canvas, 440, 180)).toEqual([0, 0, 0, 0]);
+
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect.poll(() => readDrawingPixel(canvas, 180, 180)).toEqual([0, 0, 0, 0]);
+  expect(await readDrawingPixel(canvas, 180, 80)).toEqual([239, 106, 82, 255]);
+
+  await page.getByRole("button", { name: "Redo", exact: true }).click();
+  await expect.poll(() => readDrawingPixel(canvas, 180, 180)).toEqual([45, 127, 184, 255]);
+  await expect(page.getByRole("button", { name: "Animate my drawing" })).toBeEnabled();
+
+  if (testInfo.project.name === "desktop-chrome") {
+    await page.screenshot({ path: testInfo.outputPath("drawing-tools.png"), fullPage: true });
+  }
+
+  await page.getByRole("button", { name: "Animate my drawing" }).click();
+  const confirmation = page.getByRole("region", { name: "Confirm your character" });
+  await expect(confirmation).toBeVisible();
+  await expect(confirmation.getByRole("button", { name: "Frame", exact: true })).toHaveAttribute(
+    "aria-current",
+    "step",
+  );
 });

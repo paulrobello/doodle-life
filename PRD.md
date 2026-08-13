@@ -156,7 +156,7 @@ Corrections must preserve both the automatic prediction and the accepted result 
 
 ### FR-1: Artwork input
 
-- Provide a touch- and pointer-friendly drawing canvas with color, brush size, eraser, undo, and clear controls.
+- Provide a touch- and pointer-friendly drawing canvas with color, brush size, brush, eraser, outlined box and circle, bounded fill, undo, and clear controls.
 - Preserve the original drawing layer at its native resolution.
 - Accept PNG, JPEG, and WebP uploads.
 - Correct image orientation and strip metadata before persistent storage or sharing.

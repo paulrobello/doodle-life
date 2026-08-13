@@ -1,4 +1,6 @@
-export type DrawingTool = "brush" | "eraser";
+export type DrawingTool = "brush" | "eraser" | "box" | "circle" | "fill";
+
+export type DrawingColor = readonly [red: number, green: number, blue: number, alpha: number];
 
 export interface DrawingPoint {
   readonly x: number;
@@ -120,11 +122,19 @@ export function appendStrokePoint(
     return state;
   }
 
+  const first = state.activeStroke.points[0] ?? normalized;
+  const points =
+    state.activeStroke.tool === "box" || state.activeStroke.tool === "circle"
+      ? [first, normalized]
+      : state.activeStroke.tool === "fill"
+        ? state.activeStroke.points
+        : [...state.activeStroke.points, normalized];
+
   return {
     ...state,
     activeStroke: {
       ...state.activeStroke,
-      points: [...state.activeStroke.points, normalized],
+      points,
     },
   };
 }
@@ -230,12 +240,45 @@ function renderStroke(context: CanvasRenderingContext2D, stroke: DrawingStroke):
     return;
   }
 
+  if (stroke.tool === "fill") {
+    renderFill(context, first, stroke.color);
+    return;
+  }
+
   context.globalCompositeOperation = stroke.tool === "eraser" ? "destination-out" : "source-over";
   context.strokeStyle = stroke.color;
   context.fillStyle = stroke.color;
   context.lineCap = "round";
   context.lineJoin = "round";
   context.lineWidth = stroke.size;
+
+  const last = stroke.points.at(-1) ?? first;
+  if (stroke.tool === "box") {
+    context.strokeRect(
+      Math.min(first.x, last.x),
+      Math.min(first.y, last.y),
+      Math.abs(last.x - first.x),
+      Math.abs(last.y - first.y),
+    );
+    return;
+  }
+
+  if (stroke.tool === "circle") {
+    const radiusX = Math.abs(last.x - first.x) / 2;
+    const radiusY = Math.abs(last.y - first.y) / 2;
+    context.beginPath();
+    context.ellipse(
+      (first.x + last.x) / 2,
+      (first.y + last.y) / 2,
+      radiusX,
+      radiusY,
+      0,
+      0,
+      Math.PI * 2,
+    );
+    context.stroke();
+    return;
+  }
 
   if (stroke.points.length === 1) {
     context.beginPath();
@@ -250,6 +293,154 @@ function renderStroke(context: CanvasRenderingContext2D, stroke: DrawingStroke):
     context.lineTo(point.x, point.y);
   }
   context.stroke();
+}
+
+function renderFill(context: CanvasRenderingContext2D, point: DrawingPoint, color: string): void {
+  const { width, height } = context.canvas;
+  const image = context.getImageData(0, 0, width, height);
+  const startX = Math.min(width - 1, Math.max(0, Math.floor(point.x)));
+  const startY = Math.min(height - 1, Math.max(0, Math.floor(point.y)));
+  if (floodFillPixels(image.data, width, height, startX, startY, resolveColor(context, color))) {
+    context.putImageData(image, 0, 0);
+  }
+}
+
+export function floodFillPixels(
+  pixels: Uint8ClampedArray,
+  width: number,
+  height: number,
+  startX: number,
+  startY: number,
+  replacement: DrawingColor,
+): boolean {
+  assertDimension(width, "width");
+  assertDimension(height, "height");
+  if (pixels.length !== width * height * 4) {
+    throw new RangeError("Drawing pixel data must match its dimensions.");
+  }
+  if (
+    !Number.isInteger(startX) ||
+    !Number.isInteger(startY) ||
+    startX < 0 ||
+    startX >= width ||
+    startY < 0 ||
+    startY >= height
+  ) {
+    throw new RangeError("Fill point must be inside the drawing.");
+  }
+
+  const startPixel = startY * width + startX;
+  const startOffset = startPixel * 4;
+  const target: DrawingColor = [
+    pixels[startOffset] ?? 0,
+    pixels[startOffset + 1] ?? 0,
+    pixels[startOffset + 2] ?? 0,
+    pixels[startOffset + 3] ?? 0,
+  ];
+  if (colorsMatch(target, replacement)) {
+    return false;
+  }
+
+  const pending = new Int32Array(width * height);
+  let readIndex = 0;
+  let writeIndex = 0;
+  pending[writeIndex] = startPixel;
+  writeIndex += 1;
+  writeColor(pixels, startOffset, replacement);
+
+  while (readIndex < writeIndex) {
+    const pixel = pending[readIndex];
+    readIndex += 1;
+    if (pixel === undefined) {
+      continue;
+    }
+
+    const x = pixel % width;
+    const y = Math.floor(pixel / width);
+    if (x > 0) {
+      writeIndex = queueTargetPixel(pixels, pending, writeIndex, pixel - 1, target, replacement);
+    }
+    if (x + 1 < width) {
+      writeIndex = queueTargetPixel(pixels, pending, writeIndex, pixel + 1, target, replacement);
+    }
+    if (y > 0) {
+      writeIndex = queueTargetPixel(
+        pixels,
+        pending,
+        writeIndex,
+        pixel - width,
+        target,
+        replacement,
+      );
+    }
+    if (y + 1 < height) {
+      writeIndex = queueTargetPixel(
+        pixels,
+        pending,
+        writeIndex,
+        pixel + width,
+        target,
+        replacement,
+      );
+    }
+  }
+
+  return true;
+}
+
+function queueTargetPixel(
+  pixels: Uint8ClampedArray,
+  pending: Int32Array,
+  writeIndex: number,
+  pixel: number,
+  target: DrawingColor,
+  replacement: DrawingColor,
+): number {
+  const offset = pixel * 4;
+  if (!pixelMatches(pixels, offset, target)) {
+    return writeIndex;
+  }
+
+  writeColor(pixels, offset, replacement);
+  pending[writeIndex] = pixel;
+  return writeIndex + 1;
+}
+
+function pixelMatches(pixels: Uint8ClampedArray, offset: number, color: DrawingColor): boolean {
+  return (
+    pixels[offset] === color[0] &&
+    pixels[offset + 1] === color[1] &&
+    pixels[offset + 2] === color[2] &&
+    pixels[offset + 3] === color[3]
+  );
+}
+
+function colorsMatch(left: DrawingColor, right: DrawingColor): boolean {
+  return (
+    left[0] === right[0] && left[1] === right[1] && left[2] === right[2] && left[3] === right[3]
+  );
+}
+
+function writeColor(pixels: Uint8ClampedArray, offset: number, color: DrawingColor): void {
+  pixels[offset] = color[0];
+  pixels[offset + 1] = color[1];
+  pixels[offset + 2] = color[2];
+  pixels[offset + 3] = color[3];
+}
+
+function resolveColor(context: CanvasRenderingContext2D, color: string): DrawingColor {
+  const scratch = context.canvas.ownerDocument.createElement("canvas");
+  scratch.width = 1;
+  scratch.height = 1;
+  const scratchContext = scratch.getContext("2d");
+  if (scratchContext === null) {
+    throw new Error("Drawing fill requires a 2D canvas context.");
+  }
+
+  scratchContext.fillStyle = color;
+  scratchContext.fillRect(0, 0, 1, 1);
+  const pixel = scratchContext.getImageData(0, 0, 1, 1).data;
+  return [pixel[0] ?? 0, pixel[1] ?? 0, pixel[2] ?? 0, pixel[3] ?? 255];
 }
 
 function normalizePoint(

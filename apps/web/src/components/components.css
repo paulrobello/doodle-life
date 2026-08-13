@@ -152,7 +152,7 @@
 
 .dl-tool-button {
   display: grid;
-  min-height: 86px;
+  min-height: 74px;
   place-items: center;
   padding: 9px 6px;
   color: var(--dl-ink);
@@ -344,6 +344,10 @@
     linear-gradient(-45deg, var(--dl-artwork-checker) 25%, transparent 25%) 0 0 / 16px 16px,
     color-mix(in srgb, var(--dl-artwork-paper) 72%, transparent);
   border: 2px dashed var(--dl-line-soft);
+}
+
+.dl-drawing-canvas[data-drawing-tool="fill"] {
+  cursor: cell;
 }
 
 .dl-drawing-footer {

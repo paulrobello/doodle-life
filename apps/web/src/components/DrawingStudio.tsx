@@ -25,6 +25,18 @@ export const DRAWING_CANVAS_WIDTH = 640;
 export const DRAWING_CANVAS_HEIGHT = 800;
 
 const BRUSH_COLORS = ["#272038", "#ef6a52", "#f4b942", "#5eb6a2", "#2d7fb8"] as const;
+const DRAWING_TOOLS: ReadonlyArray<{
+  readonly tool: DrawingTool;
+  readonly label: string;
+  readonly icon: string;
+  readonly shortcut: string;
+}> = [
+  { tool: "brush", label: "Brush", icon: "✎", shortcut: "B" },
+  { tool: "eraser", label: "Eraser", icon: "◇", shortcut: "E" },
+  { tool: "box", label: "Box", icon: "□", shortcut: "R" },
+  { tool: "circle", label: "Circle", icon: "○", shortcut: "O" },
+  { tool: "fill", label: "Fill", icon: "▨", shortcut: "F" },
+];
 
 export interface DrawingStudioProps {
   readonly onAnimate: (artwork: CanonicalArtwork) => void | Promise<void>;
@@ -73,7 +85,7 @@ function drawingPointFromEvent(event: PointerEvent<HTMLCanvasElement>): DrawingP
 }
 
 function toolLabel(tool: DrawingTool): string {
-  return tool === "brush" ? "Brush" : "Eraser";
+  return DRAWING_TOOLS.find((option) => option.tool === tool)?.label ?? tool;
 }
 
 export function DrawingStudio({
@@ -106,7 +118,10 @@ export function DrawingStudio({
   };
 
   const finishPointer = (event: PointerEvent<HTMLCanvasElement>): void => {
-    setDrawing((current) => endStroke(current, event.pointerId));
+    const point = drawingPointFromEvent(event);
+    setDrawing((current) =>
+      endStroke(appendStrokePoint(current, event.pointerId, point), event.pointerId),
+    );
     if (event.currentTarget.hasPointerCapture(event.pointerId)) {
       event.currentTarget.releasePointerCapture(event.pointerId);
     }
@@ -134,6 +149,18 @@ export function DrawingStudio({
       case "e":
         event.preventDefault();
         setTool("eraser");
+        break;
+      case "r":
+        event.preventDefault();
+        setTool("box");
+        break;
+      case "o":
+        event.preventDefault();
+        setTool("circle");
+        break;
+      case "f":
+        event.preventDefault();
+        setTool("fill");
         break;
       case "[":
         event.preventDefault();
@@ -184,17 +211,18 @@ export function DrawingStudio({
           <fieldset className="dl-tool-group">
             <legend>Tool</legend>
             <div className="dl-segmented-tools">
-              {(["brush", "eraser"] as const).map((tool) => (
+              {DRAWING_TOOLS.map(({ tool, label, icon, shortcut }) => (
                 <button
                   className="dl-tool-button"
                   type="button"
                   key={tool}
+                  aria-label={label}
                   aria-pressed={drawing.tool === tool}
                   onClick={() => setTool(tool)}
                 >
-                  <span aria-hidden="true">{tool === "brush" ? "✎" : "◇"}</span>
-                  {toolLabel(tool)}
-                  <kbd>{tool === "brush" ? "B" : "E"}</kbd>
+                  <span aria-hidden="true">{icon}</span>
+                  {label}
+                  <kbd>{shortcut}</kbd>
                 </button>
               ))}
             </div>
@@ -212,8 +240,10 @@ export function DrawingStudio({
                   aria-pressed={drawing.brushColor.toLowerCase() === color}
                   style={{ "--chip-color": color } as React.CSSProperties}
                   onClick={() => {
-                    setDrawing((current) => setBrushColor(current, color));
-                    setTool("brush");
+                    setDrawing((current) => {
+                      const colored = setBrushColor(current, color);
+                      return current.tool === "eraser" ? setDrawingTool(colored, "brush") : colored;
+                    });
                   }}
                 />
               ))}
@@ -224,8 +254,10 @@ export function DrawingStudio({
                   value={drawing.brushColor}
                   onChange={(event) => {
                     const color = event.currentTarget.value;
-                    setDrawing((current) => setBrushColor(current, color));
-                    setTool("brush");
+                    setDrawing((current) => {
+                      const colored = setBrushColor(current, color);
+                      return current.tool === "eraser" ? setDrawingTool(colored, "brush") : colored;
+                    });
                   }}
                 />
                 <span aria-hidden="true">+</span>
@@ -254,6 +286,7 @@ export function DrawingStudio({
             <legend className="sr-only">Drawing history</legend>
             <button
               type="button"
+              aria-label="Undo"
               disabled={drawing.undoStack.length === 0}
               onClick={() => setDrawing((current) => undoDrawing(current))}
             >
@@ -261,6 +294,7 @@ export function DrawingStudio({
             </button>
             <button
               type="button"
+              aria-label="Redo"
               disabled={drawing.redoStack.length === 0}
               onClick={() => setDrawing((current) => redoDrawing(current))}
             >
@@ -268,6 +302,7 @@ export function DrawingStudio({
             </button>
             <button
               type="button"
+              aria-label="Clear"
               disabled={!hasDrawing}
               onClick={() => {
                 setDrawing((current) => clearDrawing(current));
@@ -278,7 +313,9 @@ export function DrawingStudio({
             </button>
           </fieldset>
 
-          <p className="dl-shortcuts">Shortcuts: B brush · E erase · ⌘Z undo · [ ] size</p>
+          <p className="dl-shortcuts">
+            Shortcuts: B brush · E erase · R box · O circle · F fill · ⌘Z undo · [ ] size
+          </p>
         </aside>
 
         <div className="dl-paper-wrap">
@@ -288,6 +325,7 @@ export function DrawingStudio({
           <canvas
             ref={canvasRef}
             className="dl-drawing-canvas"
+            data-drawing-tool={drawing.tool}
             width={DRAWING_CANVAS_WIDTH}
             height={DRAWING_CANVAS_HEIGHT}
             tabIndex={0}
@@ -319,8 +357,8 @@ export function DrawingStudio({
             }}
           />
           <p id="drawing-canvas-help" className="sr-only">
-            Draw with a finger, stylus, or mouse. Press B for brush, E for eraser, and Command or
-            Control Z to undo.
+            Draw with a finger, stylus, or mouse. Choose Brush, Eraser, Box, Circle, or Fill. Press
+            Command or Control Z to undo.
           </p>
         </div>
       </div>

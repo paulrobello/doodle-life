@@ -73,6 +73,12 @@ describe("DrawingStudio", () => {
     expect(markup).toContain(`height="${DRAWING_CANVAS_HEIGHT}"`);
     expect(markup).toContain("Brush");
     expect(markup).toContain("Eraser");
+    expect(markup).toContain("Box");
+    expect(markup).toContain("Circle");
+    expect(markup).toContain("Fill");
+    expect(markup).toContain("R box");
+    expect(markup).toContain("O circle");
+    expect(markup).toContain("F fill");
     expect(markup).toContain("Undo");
     expect(markup).toContain("Redo");
     expect(markup).toContain("Clear");

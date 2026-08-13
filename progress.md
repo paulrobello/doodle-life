@@ -138,3 +138,12 @@ Original prompt: it got worse, how is this passing your tests? another reference
 - The exact expression, rhythmic Talk, fused-mouth, and antialiased-mouth regressions pass in headed desktop Chrome. The focused voice workspace still fits desktop, tablet, and phone in light and dark mode, and the Happy, Frown, rhythmic Talk, refreshed studio, and refreshed voice-workspace captures were inspected directly.
 - The required headed web-game client selected Frown on the deterministic fixture, produced a renderer capture, and reported no console-error artifact.
 - `make checkall` passes with exit code 0: format, lint, type-check, 132 unit tests, production build, and 117 browser paths with 58 intentional device skips. The gate used isolated port 4222 because the supervised main dev server owns canonical port 4221.
+
+## Box, Circle, and Fill drawing tools
+
+- Added outlined Box and Circle tools that preview during a pointer drag and retain only their start and latest endpoint in the replayable drawing document.
+- Added a four-way bounded Fill tool that deterministically replays over prior source marks, preserves transparent pixels outside the selected region, and participates in the existing one-step undo, redo, and clear history.
+- Ink selection keeps Box, Circle, or Fill active; keyboard shortcuts are R for Box, O for Circle, and F for Fill alongside the existing brush and eraser shortcuts.
+- Unit coverage verifies compact shape actions, shape undo/redo, closed-region fill, no diagonal leakage, and no-op fills. Headed Chrome verifies live drag previews, exact outline/fill pixels, touch input, unchanged scroll position, undo/redo, and handoff of the edited RGBA canvas into Frame confirmation on desktop, tablet, and phone.
+- The required headed web-game client produced a drawing-canvas capture with no console-error artifact, and the exact desktop drawing-tools capture was inspected directly.
+- `make checkall` passes with exit code 0: format, lint, type-check, 135 unit tests, production build, and 120 browser paths with 58 intentional device skips. The gate used isolated port 4222 because the supervised main dev server owns canonical port 4221.
