@@ -31,7 +31,10 @@ import {
   createStageDiagnostics,
   deformMouthPlane,
   groupRigTriangles,
+  resolveBodyVoiceTransform,
   resolveBodyGroupDepth,
+  resolveEyeSpriteScaleY,
+  resolveFacePose,
   resolveSkeletonJointPositions,
   type StageBackdropTransform,
   type StageDiagnostics,
@@ -103,68 +106,6 @@ interface Runtime {
   validatedClip: MotionClip;
   clipCompatible: boolean;
   lastDiagnosticAt: number;
-}
-
-interface FacePose {
-  readonly x: number;
-  readonly y: number;
-  readonly rotation: number;
-  readonly scale: number;
-}
-
-function resolveFacePose(
-  rig: RigArtifact,
-  region: FaceControlRegion,
-  vertexPositions: readonly number[],
-  anchorX: number,
-  anchorY: number,
-): FacePose {
-  const indices = region.vertexIndices.filter(
-    (index) =>
-      Number.isInteger(index) &&
-      index >= 0 &&
-      index * 2 + 1 < rig.mesh.restPositions.length &&
-      index * 2 + 1 < vertexPositions.length,
-  );
-  if (indices.length === 0) {
-    return { x: anchorX, y: anchorY, rotation: 0, scale: 1 };
-  }
-
-  const restCenterX =
-    indices.reduce((sum, index) => sum + (rig.mesh.restPositions[index * 2] ?? 0), 0) /
-    indices.length;
-  const restCenterY =
-    indices.reduce((sum, index) => sum + (rig.mesh.restPositions[index * 2 + 1] ?? 0), 0) /
-    indices.length;
-  const currentCenterX =
-    indices.reduce((sum, index) => sum + (vertexPositions[index * 2] ?? 0), 0) / indices.length;
-  const currentCenterY =
-    indices.reduce((sum, index) => sum + (vertexPositions[index * 2 + 1] ?? 0), 0) / indices.length;
-
-  let dot = 0;
-  let cross = 0;
-  let restMagnitude = 0;
-  for (const index of indices) {
-    const restX = (rig.mesh.restPositions[index * 2] ?? restCenterX) - restCenterX;
-    const restY = (rig.mesh.restPositions[index * 2 + 1] ?? restCenterY) - restCenterY;
-    const currentX = (vertexPositions[index * 2] ?? currentCenterX) - currentCenterX;
-    const currentY = (vertexPositions[index * 2 + 1] ?? currentCenterY) - currentCenterY;
-    dot += restX * currentX + restY * currentY;
-    cross += restX * currentY - restY * currentX;
-    restMagnitude += restX * restX + restY * restY;
-  }
-  const rotation = restMagnitude > 1e-6 ? Math.atan2(cross, dot) : 0;
-  const scale = restMagnitude > 1e-6 ? Math.hypot(dot, cross) / restMagnitude : 1;
-  const offsetX = anchorX - restCenterX;
-  const offsetY = anchorY - restCenterY;
-  const cosine = Math.cos(rotation);
-  const sine = Math.sin(rotation);
-  return {
-    x: currentCenterX + scale * (offsetX * cosine - offsetY * sine),
-    y: currentCenterY + scale * (offsetX * sine + offsetY * cosine),
-    rotation,
-    scale,
-  };
 }
 
 function drawStageShape(graphics: Graphics, shape: StageShape): void {
@@ -417,7 +358,7 @@ export function PuppetStage(props: PuppetStageProps) {
         const currentTimeMs = latest.deterministicTimeMs ?? playback.timeMs;
         const sample = sampleMotionClip(latest.clip, currentTimeMs);
         const voiceLevel = Math.max(0, Math.min(1, latest.voiceLevel ?? 0));
-        const voice = applyVoiceDeformation(latest.rig, sample.vertexPositions, voiceLevel);
+        const voice = applyVoiceDeformation(latest.rig, voiceLevel);
         const blinkTimeMs =
           latest.deterministicTimeMs ?? Math.max(0, now - runtime.blinkStartedAtMs);
         if (runtime.blinkSourceHash !== latest.rig.sourceHash) {
@@ -426,7 +367,6 @@ export function PuppetStage(props: PuppetStageProps) {
         }
         const blink = applyBlinkDeformation(
           latest.rig,
-          sample.vertexPositions,
           sampleBlinkLevel(runtime.blinkCycle, blinkTimeMs),
         );
         for (const [group, mesh] of runtime.meshes) {
@@ -444,7 +384,10 @@ export function PuppetStage(props: PuppetStageProps) {
           faceSprite.sprite.position.set(pose.x, pose.y);
           faceSprite.sprite.rotation = pose.rotation;
           if (faceSprite.mouthPlane === undefined) {
-            faceSprite.sprite.scale.set(pose.scale, pose.scale * (1 - blink.level * 0.92));
+            faceSprite.sprite.scale.set(
+              pose.scale,
+              resolveEyeSpriteScaleY(pose.scale, blink.level),
+            );
           } else {
             faceSprite.sprite.scale.set(pose.scale);
             const positionBuffer =
@@ -474,18 +417,18 @@ export function PuppetStage(props: PuppetStageProps) {
           (STAGE_SIZE * 0.68) / sourceWidth,
           (STAGE_SIZE * 0.68) / sourceHeight,
         );
-        const bodyVoiceLevel = voice.mode === "body" ? voiceLevel : 0;
+        const bodyVoiceTransform = resolveBodyVoiceTransform(voice.mode, voiceLevel);
         runtime.puppet.scale.set(
-          baseScale * latest.transform.scale * (1 + bodyVoiceLevel * 0.018),
-          baseScale * latest.transform.scale * (1 - bodyVoiceLevel * 0.028),
+          baseScale * latest.transform.scale * bodyVoiceTransform.scaleX,
+          baseScale * latest.transform.scale * bodyVoiceTransform.scaleY,
         );
         runtime.puppet.rotation = (latest.transform.rotationDegrees * Math.PI) / 180;
         runtime.puppet.position.set(
           STAGE_SIZE / 2 + latest.transform.x + sample.rootTranslation[0] * baseScale,
           STAGE_SIZE / 2 +
             latest.transform.y +
-            sample.rootTranslation[1] * baseScale -
-            bodyVoiceLevel * 7,
+            sample.rootTranslation[1] * baseScale +
+            bodyVoiceTransform.yOffset,
         );
         if (runtime.backdrop?.sprite !== null && runtime.backdrop?.sprite !== undefined) {
           const backdrop = runtime.backdrop.sprite;

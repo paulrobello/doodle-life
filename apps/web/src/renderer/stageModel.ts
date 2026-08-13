@@ -1,4 +1,9 @@
-import { assertMotionCompatible, type MotionClip, type RigArtifact } from "@doodle-life/rig-format";
+import {
+  assertMotionCompatible,
+  type FaceControlRegion,
+  type MotionClip,
+  type RigArtifact,
+} from "@doodle-life/rig-format";
 
 export type ArmLayerMode = "automatic" | "behind" | "front";
 export type MouthExpression = "neutral" | "happy" | "frown";
@@ -53,14 +58,25 @@ export interface PlaybackClockSample {
 }
 
 export interface VoiceDeformation {
-  readonly vertexPositions: readonly number[];
   readonly mode: "body" | "mouth" | "none";
 }
 
 export interface BlinkDeformation {
-  readonly vertexPositions: readonly number[];
   readonly mode: "eyes" | "none";
   readonly level: number;
+}
+
+export interface FacePose {
+  readonly x: number;
+  readonly y: number;
+  readonly rotation: number;
+  readonly scale: number;
+}
+
+export interface BodyVoiceTransform {
+  readonly scaleX: number;
+  readonly scaleY: number;
+  readonly yOffset: number;
 }
 
 export interface BlinkCycle {
@@ -103,6 +119,80 @@ export const BLINK_TIMING = {
   openingMs: 130,
   blinksPerCycle: 8,
 } as const;
+
+export const BLINK_CLOSE_FACTOR = 0.92;
+
+export function resolveEyeSpriteScaleY(scale: number, blinkLevel: number): number {
+  const level = Math.max(0, Math.min(1, blinkLevel));
+  return scale * (1 - level * BLINK_CLOSE_FACTOR);
+}
+
+export function resolveBodyVoiceTransform(
+  mode: VoiceDeformation["mode"],
+  voiceLevel: number,
+): BodyVoiceTransform {
+  const level = mode === "body" ? Math.max(0, Math.min(1, voiceLevel)) : 0;
+  return {
+    scaleX: 1 + level * 0.018,
+    scaleY: 1 - level * 0.028,
+    yOffset: level === 0 ? 0 : -level * 7,
+  };
+}
+
+export function resolveFacePose(
+  rig: RigArtifact,
+  region: FaceControlRegion,
+  vertexPositions: readonly number[],
+  anchorX: number,
+  anchorY: number,
+): FacePose {
+  const indices = region.vertexIndices.filter(
+    (index) =>
+      Number.isInteger(index) &&
+      index >= 0 &&
+      index * 2 + 1 < rig.mesh.restPositions.length &&
+      index * 2 + 1 < vertexPositions.length,
+  );
+  if (indices.length === 0) {
+    return { x: anchorX, y: anchorY, rotation: 0, scale: 1 };
+  }
+
+  const restCenterX =
+    indices.reduce((sum, index) => sum + (rig.mesh.restPositions[index * 2] ?? 0), 0) /
+    indices.length;
+  const restCenterY =
+    indices.reduce((sum, index) => sum + (rig.mesh.restPositions[index * 2 + 1] ?? 0), 0) /
+    indices.length;
+  const currentCenterX =
+    indices.reduce((sum, index) => sum + (vertexPositions[index * 2] ?? 0), 0) / indices.length;
+  const currentCenterY =
+    indices.reduce((sum, index) => sum + (vertexPositions[index * 2 + 1] ?? 0), 0) / indices.length;
+
+  let dot = 0;
+  let cross = 0;
+  let restMagnitude = 0;
+  for (const index of indices) {
+    const restX = (rig.mesh.restPositions[index * 2] ?? restCenterX) - restCenterX;
+    const restY = (rig.mesh.restPositions[index * 2 + 1] ?? restCenterY) - restCenterY;
+    const currentX = (vertexPositions[index * 2] ?? currentCenterX) - currentCenterX;
+    const currentY = (vertexPositions[index * 2 + 1] ?? currentCenterY) - currentCenterY;
+    dot += restX * currentX + restY * currentY;
+    cross += restX * currentY - restY * currentX;
+    restMagnitude += restX * restX + restY * restY;
+  }
+  const rotation = restMagnitude > 1e-6 ? Math.atan2(cross, dot) : 0;
+  const scale = restMagnitude > 1e-6 ? Math.hypot(dot, cross) / restMagnitude : 1;
+  const offsetX = anchorX - restCenterX;
+  const offsetY = anchorY - restCenterY;
+  const cosine = Math.cos(rotation);
+  const sine = Math.sin(rotation);
+  return {
+    x: currentCenterX + scale * (offsetX * cosine - offsetY * sine),
+    y: currentCenterY + scale * (offsetX * sine + offsetY * cosine),
+    rotation,
+    scale,
+  };
+}
 
 export interface SkeletonJointBinding {
   readonly jointIndex: number;
@@ -163,37 +253,25 @@ export function samplePlaybackClock(
   };
 }
 
-export function applyVoiceDeformation(
-  rig: RigArtifact,
-  vertexPositions: readonly number[],
-  voiceLevel: number,
-): VoiceDeformation {
+export function applyVoiceDeformation(rig: RigArtifact, voiceLevel: number): VoiceDeformation {
   const level = Math.max(0, Math.min(1, voiceLevel));
   if (level === 0) {
-    return { vertexPositions, mode: "none" };
+    return { mode: "none" };
   }
 
   const mouth = rig.faceControlRegions?.find((region) => region.name === "mouth");
   if (mouth === undefined || mouth.vertexIndices.length === 0) {
-    return { vertexPositions, mode: "body" };
+    return { mode: "body" };
   }
 
   const validIndices = mouth.vertexIndices.filter(
-    (index) => Number.isInteger(index) && index >= 0 && index * 2 + 1 < vertexPositions.length,
+    (index) =>
+      Number.isInteger(index) && index >= 0 && index * 2 + 1 < rig.mesh.restPositions.length,
   );
   if (validIndices.length === 0) {
-    return { vertexPositions, mode: "body" };
+    return { mode: "body" };
   }
-  const centerY =
-    validIndices.reduce((sum, index) => sum + (vertexPositions[index * 2 + 1] ?? 0), 0) /
-    validIndices.length;
-  const verticalScale = 1 + level * 0.14;
-  const deformed = [...vertexPositions];
-  for (const index of validIndices) {
-    const yOffset = (vertexPositions[index * 2 + 1] ?? centerY) - centerY;
-    deformed[index * 2 + 1] = centerY + yOffset * verticalScale;
-  }
-  return { vertexPositions: deformed, mode: "mouth" };
+  return { mode: "mouth" };
 }
 
 function blinkDurationMs(): number {
@@ -261,14 +339,10 @@ export function sampleBlinkLevel(cycle: BlinkCycle, timeMs: number): number {
   return 0;
 }
 
-export function applyBlinkDeformation(
-  rig: RigArtifact,
-  vertexPositions: readonly number[],
-  blinkLevel: number,
-): BlinkDeformation {
+export function applyBlinkDeformation(rig: RigArtifact, blinkLevel: number): BlinkDeformation {
   const level = Math.max(0, Math.min(1, blinkLevel));
   if (level === 0) {
-    return { vertexPositions, mode: "none", level: 0 };
+    return { mode: "none", level: 0 };
   }
 
   const eyeRegions =
@@ -278,35 +352,16 @@ export function applyBlinkDeformation(
   const mouthIndices = new Set(
     rig.faceControlRegions?.find((region) => region.name === "mouth")?.vertexIndices ?? [],
   );
-  const deformed = [...vertexPositions];
-  const claimedIndices = new Set<number>();
-  let hasBlinkMovement = false;
-  for (const region of eyeRegions) {
-    const validIndices = region.vertexIndices.filter(
+  const hasBlinkRegion = eyeRegions.some((region) =>
+    region.vertexIndices.some(
       (index) =>
         Number.isInteger(index) &&
         index >= 0 &&
-        index * 2 + 1 < vertexPositions.length &&
-        !mouthIndices.has(index) &&
-        !claimedIndices.has(index),
-    );
-    if (validIndices.length === 0) {
-      continue;
-    }
-    const eyeCenterY =
-      (Math.min(...validIndices.map((index) => vertexPositions[index * 2 + 1] ?? 0)) +
-        Math.max(...validIndices.map((index) => vertexPositions[index * 2 + 1] ?? 0))) /
-      2;
-    for (const index of validIndices) {
-      claimedIndices.add(index);
-      const sourceY = vertexPositions[index * 2 + 1] ?? eyeCenterY;
-      deformed[index * 2 + 1] = sourceY + (eyeCenterY - sourceY) * level * 0.92;
-      hasBlinkMovement = true;
-    }
-  }
-  return hasBlinkMovement
-    ? { vertexPositions: deformed, mode: "eyes", level }
-    : { vertexPositions, mode: "none", level: 0 };
+        index * 2 + 1 < rig.mesh.restPositions.length &&
+        !mouthIndices.has(index),
+    ),
+  );
+  return hasBlinkRegion ? { mode: "eyes", level } : { mode: "none", level: 0 };
 }
 
 function barycentricWeights(

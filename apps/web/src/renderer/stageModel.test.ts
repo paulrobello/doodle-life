@@ -8,6 +8,7 @@ import {
   applyBlinkDeformation,
   applyVoiceDeformation,
   assertStageMotionCompatible,
+  BLINK_CLOSE_FACTOR,
   BLINK_TIMING,
   bindSkeletonToMesh,
   createBlinkCycle,
@@ -15,7 +16,10 @@ import {
   createStageDiagnostics,
   deformMouthPlane,
   groupRigTriangles,
+  resolveBodyVoiceTransform,
   resolveBodyGroupDepth,
+  resolveEyeSpriteScaleY,
+  resolveFacePose,
   resolveSkeletonJointPositions,
   sampleBlinkLevel,
   samplePlaybackClock,
@@ -77,32 +81,25 @@ describe("renderer stage model", () => {
     expect(sample.timeMs).toBe(0);
   });
 
-  it("deforms only existing mouth vertices and uses body fallback when no mouth exists", () => {
-    const source = HAND_AUTHORED_FIXTURE_RIG.mesh.restPositions;
-    const mouth = new Set(
-      HAND_AUTHORED_FIXTURE_RIG.faceControlRegions?.find((region) => region.name === "mouth")
-        ?.vertexIndices ?? [],
-    );
-    const mouthResult = applyVoiceDeformation(HAND_AUTHORED_FIXTURE_RIG, source, 1);
-
-    expect(mouthResult.mode).toBe("mouth");
-    for (let vertexIndex = 0; vertexIndex < source.length / 2; vertexIndex += 1) {
-      const sourcePair = source.slice(vertexIndex * 2, vertexIndex * 2 + 2);
-      const resultPair = mouthResult.vertexPositions.slice(vertexIndex * 2, vertexIndex * 2 + 2);
-      if (mouth.has(vertexIndex)) {
-        expect(resultPair[0]).toBe(sourcePair[0]);
-      } else {
-        expect(resultPair).toEqual(sourcePair);
-      }
-    }
-    expect(mouthResult.vertexPositions).not.toEqual(source);
-
+  it("selects the live mouth and body voice transformations", () => {
+    const mouthResult = applyVoiceDeformation(HAND_AUTHORED_FIXTURE_RIG, 1);
     const bodyResult = applyVoiceDeformation(
       { ...HAND_AUTHORED_FIXTURE_RIG, faceControlRegions: undefined },
-      source,
       1,
     );
-    expect(bodyResult).toEqual({ vertexPositions: source, mode: "body" });
+
+    expect(mouthResult).toEqual({ mode: "mouth" });
+    expect(resolveBodyVoiceTransform(mouthResult.mode, 1)).toEqual({
+      scaleX: 1,
+      scaleY: 1,
+      yOffset: 0,
+    });
+    expect(bodyResult).toEqual({ mode: "body" });
+    expect(resolveBodyVoiceTransform(bodyResult.mode, 1)).toEqual({
+      scaleX: 1.018,
+      scaleY: 0.972,
+      yOffset: -7,
+    });
   });
 
   it("opens and curves a mouth plane without moving its horizontal coordinates", () => {
@@ -150,7 +147,7 @@ describe("renderer stage model", () => {
     expect(sampleBlinkLevel(first, first.durationMs + peakMs)).toBe(1);
   });
 
-  it("closes configured eyes symmetrically around their center without moving the mouth", () => {
+  it("positions and closes configured eye sprites without changing source vertices", () => {
     const source = HAND_AUTHORED_FIXTURE_RIG.mesh.restPositions;
     const rigWithOneEye = {
       ...HAND_AUTHORED_FIXTURE_RIG,
@@ -159,21 +156,28 @@ describe("renderer stage model", () => {
         { name: "mouth", vertexIndices: [2] },
       ],
     } as const;
-    const blink = applyBlinkDeformation(rigWithOneEye, source, 1);
+    const blink = applyBlinkDeformation(rigWithOneEye, 1);
+    const transformed = source.map((coordinate, index) =>
+      index % 2 === 0 ? coordinate * 2 + 5 : coordinate * 2 - 3,
+    );
+    const pose = resolveFacePose(
+      rigWithOneEye,
+      rigWithOneEye.faceControlRegions[0],
+      transformed,
+      10,
+      15,
+    );
 
     expect(blink.mode).toBe("eyes");
     expect(blink.level).toBe(1);
-    expect(blink.vertexPositions[0]).toBe(source[0]);
-    expect(blink.vertexPositions[4]).toBe(source[4]);
-    expect(blink.vertexPositions[1]).toBeGreaterThan(source[1] ?? 0);
-    expect(blink.vertexPositions[7]).toBeLessThan(source[7] ?? 0);
-    expect(((blink.vertexPositions[1] ?? 0) + (blink.vertexPositions[7] ?? 0)) / 2).toBe(
-      ((source[1] ?? 0) + (source[7] ?? 0)) / 2,
+    expect(pose).toEqual({ x: 25, y: 27, rotation: 0, scale: 2 });
+    expect(resolveEyeSpriteScaleY(pose.scale, blink.level)).toBeCloseTo(
+      pose.scale * (1 - BLINK_CLOSE_FACTOR),
     );
-    expect(blink.vertexPositions.slice(4, 6)).toEqual(source.slice(4, 6));
+    expect(source).toEqual(HAND_AUTHORED_FIXTURE_RIG.mesh.restPositions);
 
-    const mouthOnly = applyBlinkDeformation(HAND_AUTHORED_FIXTURE_RIG, source, 1);
-    expect(mouthOnly).toEqual({ vertexPositions: source, mode: "none", level: 0 });
+    const mouthOnly = applyBlinkDeformation(HAND_AUTHORED_FIXTURE_RIG, 1);
+    expect(mouthOnly).toEqual({ mode: "none", level: 0 });
   });
 
   it("binds skeleton joints to the animated mesh without changing source vertices", () => {
