@@ -504,6 +504,89 @@ async function browserGeneratedAsymmetricHollowPng(page: Page): Promise<Buffer> 
   return Buffer.from(bytes);
 }
 
+async function browserGeneratedReportedAsymmetricHollowPng(page: Page): Promise<Buffer> {
+  const bytes = await page.evaluate(async () => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 270;
+    canvas.height = 356;
+    const context = canvas.getContext("2d");
+    if (context === null) {
+      throw new Error("A 2D canvas is required to make the reported asymmetric fixture.");
+    }
+    context.fillStyle = "#fffaf0";
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    context.strokeStyle = "#272038";
+    context.lineWidth = 7;
+    context.lineCap = "round";
+    context.lineJoin = "round";
+    context.beginPath();
+    context.arc(123, 91, 30, 0, Math.PI * 2);
+    context.moveTo(123, 121);
+    context.lineTo(120, 135);
+    context.moveTo(103, 140);
+    context.lineTo(88, 180);
+    context.lineTo(82, 223);
+    context.lineTo(90, 242);
+    context.lineTo(102, 249);
+    context.lineTo(113, 247);
+    context.lineTo(134, 220);
+    context.lineTo(136, 184);
+    context.lineTo(139, 145);
+    context.moveTo(103, 140);
+    context.lineTo(74, 139);
+    context.lineTo(39, 138);
+    context.moveTo(39, 123);
+    context.lineTo(39, 153);
+    context.moveTo(139, 145);
+    context.lineTo(174, 145);
+    context.lineTo(222, 140);
+    context.moveTo(222, 122);
+    context.lineTo(222, 159);
+    context.moveTo(90, 242);
+    context.lineTo(78, 273);
+    context.lineTo(63, 321);
+    context.lineTo(31, 306);
+    context.moveTo(113, 247);
+    context.lineTo(120, 281);
+    context.lineTo(120, 331);
+    context.lineTo(158, 331);
+    context.stroke();
+
+    context.strokeStyle = "#f7b536";
+    context.lineWidth = 8;
+    context.beginPath();
+    context.moveTo(96, 72);
+    context.lineTo(104, 39);
+    context.lineTo(114, 64);
+    context.lineTo(123, 32);
+    context.lineTo(133, 63);
+    context.lineTo(146, 42);
+    context.lineTo(150, 75);
+    context.stroke();
+
+    context.fillStyle = "#2b8ac6";
+    context.beginPath();
+    context.arc(113, 90, 3, 0, Math.PI * 2);
+    context.arc(133, 90, 3, 0, Math.PI * 2);
+    context.fill();
+    context.strokeStyle = "#f06455";
+    context.lineWidth = 6;
+    context.beginPath();
+    context.moveTo(113, 104);
+    context.lineTo(133, 104);
+    context.stroke();
+
+    const blob = await new Promise<Blob>((resolve, reject) => {
+      canvas.toBlob((value) => {
+        if (value === null) reject(new Error("PNG encoding failed."));
+        else resolve(value);
+      }, "image/png");
+    });
+    return Array.from(new Uint8Array(await blob.arrayBuffer()));
+  });
+  return Buffer.from(bytes);
+}
+
 async function browserGeneratedFilledFacePng(page: Page): Promise<Buffer> {
   const bytes = await page.evaluate(async () => {
     const canvas = document.createElement("canvas");
@@ -725,6 +808,24 @@ async function openAutomaticAsymmetricHollowJoints(page: Page): Promise<Locator>
     name: "automatic-asymmetric-hollow.png",
     mimeType: "image/png",
     buffer: await browserGeneratedAsymmetricHollowPng(page),
+  });
+  const confirmation = page.getByRole("region", { name: "Confirm your character" });
+  await confirmation.getByRole("button", { name: "Continue to outline" }).click();
+  await confirmation.getByRole("button", { name: "Continue to joints" }).click();
+  await expect(confirmation.getByRole("button", { name: "Joints" })).toHaveAttribute(
+    "aria-current",
+    "step",
+  );
+  await expect(confirmation.locator(".dl-correction-summary strong")).toHaveText("0");
+  return confirmation.locator(".dl-correction-preview");
+}
+
+async function openAutomaticReportedAsymmetricHollowJoints(page: Page): Promise<Locator> {
+  await page.goto("/?deterministic=1");
+  await page.getByLabel(/upload a photo/i).setInputFiles({
+    name: "automatic-reported-asymmetric-hollow.png",
+    mimeType: "image/png",
+    buffer: await browserGeneratedReportedAsymmetricHollowPng(page),
   });
   const confirmation = page.getByRole("region", { name: "Confirm your character" });
   await confirmation.getByRole("button", { name: "Continue to outline" }).click();
@@ -1284,6 +1385,48 @@ test("places automatic asymmetric arm joints on the source strokes", async ({ pa
     });
     expect(touchesSourceStroke, `${jointName} should touch its source stroke`).toBe(true);
   }
+});
+
+test("matches the corrected asymmetric body attachment reference", async ({ page }, testInfo) => {
+  requireDesktop(testInfo);
+  const preview = await openAutomaticReportedAsymmetricHollowJoints(page);
+  const expected = new Map<string, readonly [number, number]>([
+    ["torso", [120, 135]],
+    ["left shoulder", [103, 140]],
+    ["right shoulder", [139, 145]],
+    ["pelvis", [102, 240]],
+    ["left hip", [90, 242]],
+    ["right hip", [113, 247]],
+  ]);
+  const actual = new Map<string, readonly [number, number]>();
+  for (const [jointName, target] of expected) {
+    const position = await preview
+      .getByRole("button", { name: `Move ${jointName} joint` })
+      .evaluate((element) => {
+        const circle = element as SVGCircleElement;
+        return [Number(circle.getAttribute("cx")), Number(circle.getAttribute("cy"))] as const;
+      });
+    actual.set(jointName, position);
+    expect(
+      Math.hypot(position[0] - target[0], position[1] - target[1]),
+      `${jointName} should stay within 10 px of the corrected reference`,
+    ).toBeLessThanOrEqual(10);
+  }
+  const torso = actual.get("torso") ?? [0, 0];
+  const leftShoulder = actual.get("left shoulder") ?? [0, 0];
+  const rightShoulder = actual.get("right shoulder") ?? [0, 0];
+  const pelvis = actual.get("pelvis") ?? [0, 0];
+  const leftHip = actual.get("left hip") ?? [0, 0];
+  const rightHip = actual.get("right hip") ?? [0, 0];
+  expect(Math.abs(torso[0] - (leftShoulder[0] + rightShoulder[0]) / 2)).toBeLessThanOrEqual(4);
+  expect(Math.abs(pelvis[0] - (leftHip[0] + rightHip[0]) / 2)).toBeLessThanOrEqual(4);
+
+  await page.evaluate(() => document.fonts.ready);
+  await preview.screenshot({ path: testInfo.outputPath("reported-asymmetric-joints.png") });
+  await page.getByRole("button", { name: "Bring my character to life" }).click();
+  const stage = page.locator(".puppet-stage-frame");
+  await expect(stage).toHaveAttribute("data-rig-provenance", "automatic-analysis");
+  await expect(page.getByText("Automatic result accepted with no corrections.")).toBeVisible();
 });
 
 test("places the automatic outstretched skeleton at anatomical branch points", async ({

@@ -81,3 +81,12 @@ Original prompt: it got worse, how is this passing your tests? another reference
 - The exact cross-hand upload passed headed desktop Chrome; direct inspection of enlarged deterministic Wave frames confirmed that the hand changes angle while the gold wrist marker remains attached.
 - The required live web-game client produced a clean renderer frame with no console-error artifact.
 - `make checkall` passes: format, lint, type-check, 125 unit tests, production build, and 55 browser paths with 50 intentional device skips. The gate used isolated port 4222 because the supervised main dev server owns canonical port 4221.
+
+## Asymmetric joint attachment refinement
+
+- Reproduced the latest auto-versus-corrected comparison with a sloped hollow torso, unequal arm attachments, and independently offset leg splits.
+- Shoulder candidates now follow the nearby torso side below the arm before choosing the body-to-arm branch; hip anchors extrapolate each stable leg stroke back to its own body split.
+- Sloped-side inference is enabled only when the lower torso proves that the character has separated sides. Thin-stick rigs retain their prior joint coordinates and Wave visual baselines.
+- Added source-coordinate assertions for both shoulder and hip splits, midpoint checks for torso and pelvis centers, and a browser fixture that requires every key joint to remain within 10 px of the corrected reference.
+- The exact fixture passes in headed Chrome with `automatic-analysis` provenance and zero manual corrections; the rendered Joints overlay was inspected directly.
+- `make checkall` passes with exit code 0: format, lint, type-check, 126 unit tests, production build, and 56 browser paths with 52 intentional device/screenshot skips. The gate used isolated port 4222 because the supervised main dev server owns canonical port 4221.

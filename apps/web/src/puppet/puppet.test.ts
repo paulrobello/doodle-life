@@ -207,6 +207,38 @@ describe("automatic puppet rig", () => {
     expect(rightShoulder[0] - leftShoulder[0]).toBeGreaterThan(16);
   });
 
+  it("anchors a sloped hollow torso at each arm and leg attachment", async () => {
+    const artwork = await createReportedAsymmetricHollowFigureArtwork(270, 356);
+    const rig = await createAutomaticRig(artwork, analyzeArtworkLocally(artwork));
+    const expected = new Map<string, readonly [number, number]>([
+      ["torso", [120, 135]],
+      ["left-shoulder", [103, 140]],
+      ["right-shoulder", [139, 145]],
+      ["pelvis", [102, 240]],
+      ["left-hip", [90, 242]],
+      ["right-hip", [113, 247]],
+    ]);
+
+    for (const [jointName, target] of expected) {
+      const actual = jointPosition(rig, jointName);
+      expect
+        .soft(
+          Math.hypot(actual[0] - target[0], actual[1] - target[1]),
+          `${jointName} was ${actual.join(",")}; expected the corrected attachment ${target.join(",")}`,
+        )
+        .toBeLessThanOrEqual(6);
+    }
+
+    const torso = jointPosition(rig, "torso");
+    const leftShoulder = jointPosition(rig, "left-shoulder");
+    const rightShoulder = jointPosition(rig, "right-shoulder");
+    const pelvis = jointPosition(rig, "pelvis");
+    const leftHip = jointPosition(rig, "left-hip");
+    const rightHip = jointPosition(rig, "right-hip");
+    expect(Math.abs(torso[0] - (leftShoulder[0] + rightShoulder[0]) / 2)).toBeLessThan(3);
+    expect(Math.abs(pelvis[0] - (leftHip[0] + rightHip[0]) / 2)).toBeLessThan(3);
+  });
+
   it("anchors an outstretched reference pose to its anatomical branch points", async () => {
     const artwork = await createOutstretchedReferenceFigureArtwork(220, 360);
     const rig = await createAutomaticRig(artwork, analyzeArtworkLocally(artwork));
@@ -658,6 +690,43 @@ async function createAsymmetricHollowFigureArtwork(
   drawThickSegment(data, width, height, 74, 143, 82, 194, 3, color);
   drawThickSegment(data, width, height, 48, 194, 34, 194, 3, color);
   drawThickSegment(data, width, height, 82, 194, 97, 194, 3, color);
+  return createCanonicalArtwork({ width, height, data });
+}
+
+async function createReportedAsymmetricHollowFigureArtwork(
+  width: number,
+  height: number,
+): Promise<CanonicalArtwork> {
+  const data = new Uint8ClampedArray(width * height * 4);
+  const color = [45, 30, 60, 255] as const;
+  drawRing(data, width, height, 123, 91, 30, 4, color);
+  drawThickSegment(data, width, height, 99, 59, 106, 35, 4, color);
+  drawThickSegment(data, width, height, 106, 35, 114, 62, 4, color);
+  drawThickSegment(data, width, height, 114, 62, 124, 32, 4, color);
+  drawThickSegment(data, width, height, 124, 32, 132, 61, 4, color);
+  drawThickSegment(data, width, height, 132, 61, 145, 42, 4, color);
+  drawThickSegment(data, width, height, 145, 42, 148, 72, 4, color);
+  drawThickSegment(data, width, height, 123, 121, 120, 135, 3, color);
+  drawThickSegment(data, width, height, 103, 140, 88, 180, 3, color);
+  drawThickSegment(data, width, height, 88, 180, 82, 223, 3, color);
+  drawThickSegment(data, width, height, 82, 223, 90, 242, 3, color);
+  drawThickSegment(data, width, height, 139, 145, 136, 184, 3, color);
+  drawThickSegment(data, width, height, 136, 184, 134, 220, 3, color);
+  drawThickSegment(data, width, height, 134, 220, 113, 247, 3, color);
+  drawThickSegment(data, width, height, 90, 242, 102, 249, 3, color);
+  drawThickSegment(data, width, height, 102, 249, 113, 247, 3, color);
+  drawThickSegment(data, width, height, 103, 140, 74, 139, 3, color);
+  drawThickSegment(data, width, height, 74, 139, 39, 138, 3, color);
+  drawThickSegment(data, width, height, 39, 123, 39, 153, 3, color);
+  drawThickSegment(data, width, height, 139, 145, 174, 145, 3, color);
+  drawThickSegment(data, width, height, 174, 145, 222, 140, 3, color);
+  drawThickSegment(data, width, height, 222, 122, 222, 159, 3, color);
+  drawThickSegment(data, width, height, 90, 242, 78, 273, 3, color);
+  drawThickSegment(data, width, height, 78, 273, 63, 321, 3, color);
+  drawThickSegment(data, width, height, 63, 321, 31, 306, 3, color);
+  drawThickSegment(data, width, height, 113, 247, 120, 281, 3, color);
+  drawThickSegment(data, width, height, 120, 281, 120, 331, 3, color);
+  drawThickSegment(data, width, height, 120, 331, 158, 331, 3, color);
   return createCanonicalArtwork({ width, height, data });
 }
 

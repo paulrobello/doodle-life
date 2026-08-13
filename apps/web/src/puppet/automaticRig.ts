@@ -180,8 +180,20 @@ function inferJointPoints(
   }
   const points = JOINT_POINTS.map((point) => ({ ...point }));
   let torsoCenterX = bounds.x + (bounds.width - 1) / 2;
-  const shoulderSpan = findTorsoSpan(analysis.visualMask, sourceWidth, bounds, 0.41, 0.5);
+  const hipSpan = findTorsoSpan(analysis.visualMask, sourceWidth, bounds, 0.66, 0.74, true);
+  const hasSeparatedHips =
+    hipSpan !== null && hipSpan.right - hipSpan.left >= Math.max(8, bounds.width * 0.04);
+  const shoulderSpan = findTorsoSpan(
+    analysis.visualMask,
+    sourceWidth,
+    bounds,
+    0.41,
+    0.5,
+    hasSeparatedHips,
+  );
   if (shoulderSpan !== null) {
+    const refineBodySplits =
+      shoulderSpan.right - shoulderSpan.left >= Math.max(8, bounds.width * 0.04);
     torsoCenterX = (shoulderSpan.left + shoulderSpan.right) / 2;
     points[3] = { ...points[3], x: normalizedX(shoulderSpan.left, bounds) };
     points[6] = { ...points[6], x: normalizedX(shoulderSpan.right, bounds) };
@@ -191,6 +203,7 @@ function inferJointPoints(
       bounds,
       shoulderSpan.left,
       "left",
+      refineBodySplits,
     );
     if (leftArm !== null) {
       points[3] = normalizedPoint(leftArm.shoulder, bounds);
@@ -203,6 +216,7 @@ function inferJointPoints(
       bounds,
       shoulderSpan.right,
       "right",
+      refineBodySplits,
     );
     if (rightArm !== null) {
       points[6] = normalizedPoint(rightArm.shoulder, bounds);
@@ -212,6 +226,15 @@ function inferJointPoints(
     const detectedShoulders = [leftArm?.shoulder, rightArm?.shoulder].filter(
       (shoulder): shoulder is PixelPoint => shoulder !== undefined,
     );
+    const leftDetectedShoulder = detectedShoulders[0];
+    const rightDetectedShoulder = detectedShoulders[1];
+    if (
+      leftDetectedShoulder !== undefined &&
+      rightDetectedShoulder !== undefined &&
+      refineBodySplits
+    ) {
+      torsoCenterX = (leftDetectedShoulder.x + rightDetectedShoulder.x) / 2;
+    }
     const shoulderCenterY =
       detectedShoulders.length === 0
         ? bounds.y + points[1].y * (bounds.height - 1)
@@ -222,18 +245,32 @@ function inferJointPoints(
       shoulderCenterY - (bounds.height - 1) * 0.04;
     points[1] = normalizedPoint({ x: torsoCenterX, y: torsoY }, bounds);
   }
-  const hipSpan = findTorsoSpan(analysis.visualMask, sourceWidth, bounds, 0.66, 0.74);
   if (hipSpan !== null) {
+    const refineBodySplits = hipSpan.right - hipSpan.left >= Math.max(8, bounds.width * 0.04);
     const hipY =
       findLowerBodyJunctionY(analysis.visualMask, sourceWidth, bounds, hipSpan) ??
       bounds.y + points[9].y * (bounds.height - 1);
     const centerX = (hipSpan.left + hipSpan.right) / 2;
     const leftHipX =
-      findLowerLimbAttachmentX(analysis.visualMask, sourceWidth, bounds, hipY, centerX, "left") ??
-      hipSpan.left;
+      findLowerLimbAttachmentX(
+        analysis.visualMask,
+        sourceWidth,
+        bounds,
+        hipY,
+        centerX,
+        "left",
+        refineBodySplits,
+      ) ?? hipSpan.left;
     const rightHipX =
-      findLowerLimbAttachmentX(analysis.visualMask, sourceWidth, bounds, hipY, centerX, "right") ??
-      hipSpan.right;
+      findLowerLimbAttachmentX(
+        analysis.visualMask,
+        sourceWidth,
+        bounds,
+        hipY,
+        centerX,
+        "right",
+        refineBodySplits,
+      ) ?? hipSpan.right;
     points[9] = { ...points[9], x: normalizedX(leftHipX, bounds) };
     points[12] = { ...points[12], x: normalizedX(rightHipX, bounds) };
     points[9] = { ...points[9], y: normalizedY(hipY, bounds) };
@@ -285,6 +322,7 @@ function findLowerLimbAttachmentX(
   hipY: number,
   centerX: number,
   side: "left" | "right",
+  refineBodySplit: boolean,
 ): number | null {
   const minimumX = side === "left" ? bounds.x : Math.ceil(centerX);
   const maximumX = side === "left" ? Math.floor(centerX) : bounds.x + bounds.width - 1;
@@ -293,18 +331,25 @@ function findLowerLimbAttachmentX(
     Math.round(hipY + Math.max(6, (bounds.height - 1) * 0.06)),
   );
   const maximumRunWidth = Math.max(5, bounds.width * 0.11);
-  const candidates: number[] = [];
+  const candidates: PixelPoint[] = [];
 
   for (let y = Math.round(hipY) + 1; y <= maximumY; y += 1) {
     const candidate = foregroundRuns(mask, sourceWidth, y, minimumX, maximumX)
       .filter((run) => run.right - run.left + 1 <= maximumRunWidth)
-      .map((run) => (run.left + run.right) / 2)
-      .sort((left, right) => Math.abs(left - centerX) - Math.abs(right - centerX))[0];
+      .map((run) => ({ x: (run.left + run.right) / 2, y }))
+      .sort((left, right) => Math.abs(left.x - centerX) - Math.abs(right.x - centerX))[0];
     if (candidate !== undefined) {
       candidates.push(candidate);
     }
   }
-  return candidates.length === 0 ? null : median(candidates);
+  if (candidates.length === 0) {
+    return null;
+  }
+  if (!refineBodySplit) {
+    return median(candidates.map((candidate) => candidate.x));
+  }
+  const stableLegPoints = candidates.slice(Math.floor(candidates.length / 2));
+  return extrapolateXAtY(stableLegPoints, hipY);
 }
 
 function findLowerBodyJunctionY(
@@ -472,58 +517,107 @@ function findUpperLimbAttachment(
   bounds: NonNullable<LocalArtworkAnalysis["bounds"]>,
   shoulderX: number,
   side: "left" | "right",
+  refineBodySplit: boolean,
 ): UpperLimbTrace | null {
   const minimumY = Math.round(bounds.y + 0.3 * (bounds.height - 1));
   const maximumY = Math.round(bounds.y + 0.62 * (bounds.height - 1));
   const searchRadius = Math.max(3, Math.round(bounds.width * 0.07));
-  const minimumX = side === "left" ? Math.round(shoulderX) - searchRadius : Math.round(shoulderX);
-  const maximumX = side === "left" ? Math.round(shoulderX) : Math.round(shoulderX) + searchRadius;
-  const candidates: UpperLimbTrace[] = [];
+  const minimumX = refineBodySplit
+    ? Math.max(bounds.x, Math.round(shoulderX) - searchRadius)
+    : side === "left"
+      ? Math.round(shoulderX) - searchRadius
+      : Math.round(shoulderX);
+  const maximumX = refineBodySplit
+    ? Math.min(bounds.x + bounds.width - 1, Math.round(shoulderX) + searchRadius)
+    : side === "left"
+      ? Math.round(shoulderX)
+      : Math.round(shoulderX) + searchRadius;
+  const candidates: { trace: UpperLimbTrace; supportError: number }[] = [];
 
   for (let x = minimumX; x <= maximumX; x += 1) {
     for (let y = minimumY; y <= maximumY; y += 1) {
       if (!hasForegroundNear(mask, sourceWidth, x, y, 1)) {
         continue;
       }
-      if (!hasDownwardTorsoSupport(mask, sourceWidth, bounds, x, y)) {
+      const supportError = refineBodySplit
+        ? downwardTorsoSupportError(mask, sourceWidth, bounds, x, y)
+        : hasVerticalDownwardTorsoSupport(mask, sourceWidth, bounds, x, y)
+          ? 0
+          : null;
+      if (supportError === null) {
         continue;
       }
       const trace = traceUpperLimb(mask, sourceWidth, bounds, x, y, side);
       if (trace !== null) {
-        candidates.push(trace);
+        candidates.push({ trace, supportError });
       }
     }
   }
   if (candidates.length === 0) {
     return null;
   }
-  const reach = (trace: UpperLimbTrace): number => Math.abs(trace.hand.x - trace.shoulder.x);
-  const maximumReach = Math.max(...candidates.map(reach));
-  const longest = candidates.filter(
-    (candidate) => maximumReach - reach(candidate) <= Math.max(2, bounds.width * 0.01),
+  if (!refineBodySplit) {
+    const traces = candidates.map((candidate) => candidate.trace);
+    const reach = (trace: UpperLimbTrace): number => Math.abs(trace.hand.x - trace.shoulder.x);
+    const maximumReach = Math.max(...traces.map(reach));
+    const longest = traces.filter(
+      (candidate) => maximumReach - reach(candidate) <= Math.max(2, bounds.width * 0.01),
+    );
+    const armLineError = (candidate: UpperLimbTrace): number => {
+      const horizontalSpan = candidate.hand.x - candidate.elbow.x;
+      if (Math.abs(horizontalSpan) < 1) {
+        return Number.POSITIVE_INFINITY;
+      }
+      const projectedShoulderY =
+        candidate.elbow.y +
+        ((candidate.shoulder.x - candidate.elbow.x) * (candidate.hand.y - candidate.elbow.y)) /
+          horizontalSpan;
+      return Math.abs(candidate.shoulder.y - projectedShoulderY);
+    };
+    const minimumLineError = Math.min(...longest.map(armLineError));
+    return (
+      longest
+        .filter((candidate) => armLineError(candidate) <= minimumLineError + 1)
+        .sort(
+          (left, right) =>
+            Math.abs(left.shoulder.x - shoulderX) - Math.abs(right.shoulder.x - shoulderX),
+        )[0] ?? null
+    );
+  }
+  const terminalX =
+    side === "left"
+      ? Math.min(...candidates.map((candidate) => candidate.trace.hand.x))
+      : Math.max(...candidates.map((candidate) => candidate.trace.hand.x));
+  const terminalTolerance = Math.max(4, bounds.width * 0.03);
+  const terminalCandidates = candidates.filter(
+    (candidate) => Math.abs(candidate.trace.hand.x - terminalX) <= terminalTolerance,
   );
-  const armLineError = (candidate: UpperLimbTrace): number => {
-    const horizontalSpan = candidate.hand.x - candidate.elbow.x;
-    if (Math.abs(horizontalSpan) < 1) {
-      return Number.POSITIVE_INFINITY;
-    }
-    const projectedShoulderY =
-      candidate.elbow.y +
-      ((candidate.shoulder.x - candidate.elbow.x) * (candidate.hand.y - candidate.elbow.y)) /
-        horizontalSpan;
-    return Math.abs(candidate.shoulder.y - projectedShoulderY);
-  };
-  const minimumLineError = Math.min(...longest.map(armLineError));
-  const branch = longest
-    .filter((candidate) => armLineError(candidate) <= minimumLineError + 1)
+  const minimumSupportError = Math.min(
+    ...terminalCandidates.map((candidate) => candidate.supportError),
+  );
+  const branch = terminalCandidates
+    .filter((candidate) => candidate.supportError <= minimumSupportError + 1)
     .sort(
       (left, right) =>
-        Math.abs(left.shoulder.x - shoulderX) - Math.abs(right.shoulder.x - shoulderX),
+        (side === "left"
+          ? right.trace.shoulder.x - left.trace.shoulder.x
+          : left.trace.shoulder.x - right.trace.shoulder.x) ||
+        Math.abs(left.trace.shoulder.x - shoulderX) - Math.abs(right.trace.shoulder.x - shoulderX),
     )[0];
-  return branch ?? null;
+  return branch?.trace ?? null;
 }
 
 function hasDownwardTorsoSupport(
+  mask: Uint8ClampedArray,
+  sourceWidth: number,
+  bounds: NonNullable<LocalArtworkAnalysis["bounds"]>,
+  x: number,
+  y: number,
+): boolean {
+  return downwardTorsoSupportError(mask, sourceWidth, bounds, x, y) !== null;
+}
+
+function hasVerticalDownwardTorsoSupport(
   mask: Uint8ClampedArray,
   sourceWidth: number,
   bounds: NonNullable<LocalArtworkAnalysis["bounds"]>,
@@ -539,6 +633,53 @@ function hasDownwardTorsoSupport(
     }
   }
   return foregroundRows >= Math.ceil((maximumY - y) * 0.65);
+}
+
+function downwardTorsoSupportError(
+  mask: Uint8ClampedArray,
+  sourceWidth: number,
+  bounds: NonNullable<LocalArtworkAnalysis["bounds"]>,
+  x: number,
+  y: number,
+): number | null {
+  const supportRows = Math.max(8, Math.round((bounds.height - 1) * 0.08));
+  const maximumY = Math.min(bounds.y + bounds.height - 1, y + supportRows);
+  const maximumStep = Math.max(2, bounds.width * 0.025);
+  let previousX = x;
+  const supportPoints: PixelPoint[] = [];
+  for (let supportY = y + 1; supportY <= maximumY; supportY += 1) {
+    const candidate = foregroundRuns(
+      mask,
+      sourceWidth,
+      supportY,
+      Math.max(bounds.x, Math.floor(previousX - maximumStep)),
+      Math.min(bounds.x + bounds.width - 1, Math.ceil(previousX + maximumStep)),
+    )
+      .map((run) => (run.left + run.right) / 2)
+      .sort((left, right) => Math.abs(left - previousX) - Math.abs(right - previousX))[0];
+    if (candidate !== undefined) {
+      supportPoints.push({ x: candidate, y: supportY });
+      previousX = candidate;
+    }
+  }
+  if (supportPoints.length < Math.ceil((maximumY - y) * 0.65)) {
+    return null;
+  }
+  const junctionOffset = Math.max(6, Math.round((bounds.height - 1) * 0.035));
+  const stablePoint =
+    supportPoints.find((point) => point.y >= y + junctionOffset) ?? supportPoints.at(-1);
+  return stablePoint === undefined ? null : Math.abs(stablePoint.x - x);
+}
+
+function extrapolateXAtY(points: readonly PixelPoint[], targetY: number): number {
+  if (points.length < 2) {
+    return points[0]?.x ?? 0;
+  }
+  const meanY = points.reduce((sum, point) => sum + point.y, 0) / points.length;
+  const meanX = points.reduce((sum, point) => sum + point.x, 0) / points.length;
+  const covariance = points.reduce((sum, point) => sum + (point.y - meanY) * (point.x - meanX), 0);
+  const variance = points.reduce((sum, point) => sum + (point.y - meanY) ** 2, 0);
+  return variance < 1e-8 ? meanX : meanX + (covariance / variance) * (targetY - meanY);
 }
 
 function findTorsoJointY(
@@ -585,6 +726,7 @@ function findTorsoSpan(
   bounds: NonNullable<LocalArtworkAnalysis["bounds"]>,
   minimumNormalizedY: number,
   maximumNormalizedY: number,
+  allowSlopedPair: boolean,
 ): HorizontalSpan | null {
   const minimumY = Math.round(bounds.y + minimumNormalizedY * (bounds.height - 1));
   const maximumY = Math.round(bounds.y + maximumNormalizedY * (bounds.height - 1));
@@ -604,7 +746,7 @@ function findTorsoSpan(
   );
   const supportedRuns = persistentRuns.filter((run) => {
     for (let x = run.left; x <= run.right; x += 1) {
-      if (hasDownwardTorsoSupport(mask, sourceWidth, bounds, x, maximumY)) {
+      if (hasVerticalDownwardTorsoSupport(mask, sourceWidth, bounds, x, maximumY)) {
         return true;
       }
     }
@@ -613,6 +755,23 @@ function findTorsoSpan(
   const persistentPair = closestOutlinePair(supportedRuns, centerX, bounds.width);
   if (persistentPair !== null) {
     return persistentPair;
+  }
+  if (allowSlopedPair) {
+    const dynamicSupportedRuns = persistentRuns.filter((run) => {
+      for (let x = run.left; x <= run.right; x += 1) {
+        if (hasDownwardTorsoSupport(mask, sourceWidth, bounds, x, maximumY)) {
+          return true;
+        }
+      }
+      return false;
+    });
+    const dynamicPair = closestOutlinePair(dynamicSupportedRuns, centerX, bounds.width);
+    if (
+      dynamicPair !== null &&
+      dynamicPair.right - dynamicPair.left >= Math.max(8, bounds.width * 0.04)
+    ) {
+      return dynamicPair;
+    }
   }
   const thinPersistentRun = [...supportedRuns]
     .filter((run) => (run.right - run.left + 1) / bounds.width <= 0.13)
