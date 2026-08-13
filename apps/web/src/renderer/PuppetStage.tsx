@@ -7,6 +7,7 @@ import {
 import {
   Application,
   Assets,
+  type Buffer,
   Container,
   Graphics,
   MeshPlane,
@@ -27,6 +28,7 @@ import {
   assertStageMotionCompatible,
   bindSkeletonToMesh,
   createBlinkCycle,
+  createBodyGroupDepthLookup,
   createPlaybackClock,
   createStageDiagnostics,
   deformMouthPlane,
@@ -35,7 +37,7 @@ import {
   resolveBodyGroupDepth,
   resolveEyeSpriteScaleY,
   resolveFacePose,
-  resolveSkeletonJointPositions,
+  resolveSkeletonDebugJointPositions,
   type StageBackdropTransform,
   type StageDiagnostics,
   type StageLayerOverrides,
@@ -44,6 +46,7 @@ import {
   type MouthExpression,
   sampleBlinkLevel,
   samplePlaybackClock,
+  uploadSampledVertexPositions,
 } from "./stageModel";
 
 const STAGE_SIZE = 720;
@@ -76,10 +79,15 @@ interface BackdropAsset {
   releasePromise: Promise<void> | null;
 }
 
+interface RuntimeMesh {
+  readonly mesh: MeshSimple;
+  readonly positionBuffer: Buffer;
+}
+
 interface Runtime {
   readonly app: Application;
   readonly puppet: Container;
-  readonly meshes: ReadonlyMap<string, MeshSimple>;
+  readonly meshes: ReadonlyMap<string, RuntimeMesh>;
   readonly faceSprites: readonly {
     readonly name: "left-eye" | "mouth" | "right-eye";
     readonly region: FaceControlRegion;
@@ -104,6 +112,8 @@ interface Runtime {
   blinkSourceHash: string;
   blinkCycle: ReturnType<typeof createBlinkCycle>;
   validatedClip: MotionClip;
+  depthByBodyGroup: ReturnType<typeof createBodyGroupDepthLookup>;
+  readonly sampledVertexPositions: Float32Array;
   clipCompatible: boolean;
   lastDiagnosticAt: number;
 }
@@ -218,7 +228,7 @@ export function PuppetStage(props: PuppetStageProps) {
       );
       const texture = Texture.from(faceCanvases.base, true);
       const puppet = new Container({ sortableChildren: true });
-      const meshes = new Map<string, MeshSimple>();
+      const meshes = new Map<string, RuntimeMesh>();
       for (const group of groupRigTriangles(props.rig)) {
         const mesh = new MeshSimple({
           texture,
@@ -228,8 +238,11 @@ export function PuppetStage(props: PuppetStageProps) {
           topology: "triangle-list",
         });
         mesh.label = group.name;
-        mesh.autoUpdate = true;
-        meshes.set(group.name, mesh);
+        mesh.autoUpdate = false;
+        meshes.set(group.name, {
+          mesh,
+          positionBuffer: mesh.geometry.getBuffer("aPosition"),
+        });
         puppet.addChild(mesh);
       }
       const faceTextures: Texture[] = [];
@@ -318,6 +331,8 @@ export function PuppetStage(props: PuppetStageProps) {
         blinkSourceHash: props.rig.sourceHash,
         blinkCycle: createBlinkCycle(props.rig.sourceHash),
         validatedClip: initialClip,
+        depthByBodyGroup: createBodyGroupDepthLookup(initialClip),
+        sampledVertexPositions: new Float32Array(props.rig.mesh.restPositions.length),
         clipCompatible: true,
         lastDiagnosticAt: -Infinity,
       };
@@ -336,6 +351,7 @@ export function PuppetStage(props: PuppetStageProps) {
           try {
             assertStageMotionCompatible(latest.rig, latest.clip);
             runtime.clipCompatible = true;
+            runtime.depthByBodyGroup = createBodyGroupDepthLookup(latest.clip);
             runtime.puppet.label = `puppet-${latest.clip.id}`;
             setRendererName(`PixiJS 8 / ${runtime.app.renderer.name}`);
           } catch (error) {
@@ -356,7 +372,7 @@ export function PuppetStage(props: PuppetStageProps) {
         );
         runtime.playbackClock = playback.clock;
         const currentTimeMs = latest.deterministicTimeMs ?? playback.timeMs;
-        const sample = sampleMotionClip(latest.clip, currentTimeMs);
+        const sample = sampleMotionClip(latest.clip, currentTimeMs, runtime.sampledVertexPositions);
         const voiceLevel = Math.max(0, Math.min(1, latest.voiceLevel ?? 0));
         const voice = applyVoiceDeformation(latest.rig, voiceLevel);
         const blinkTimeMs =
@@ -369,9 +385,13 @@ export function PuppetStage(props: PuppetStageProps) {
           latest.rig,
           sampleBlinkLevel(runtime.blinkCycle, blinkTimeMs),
         );
-        for (const [group, mesh] of runtime.meshes) {
-          mesh.vertices = new Float32Array(sample.vertexPositions);
-          mesh.zIndex = resolveBodyGroupDepth(latest.clip, group, latest.layerOverrides);
+        for (const [group, { mesh, positionBuffer }] of runtime.meshes) {
+          uploadSampledVertexPositions(positionBuffer, sample.vertexPositions);
+          mesh.zIndex = resolveBodyGroupDepth(
+            runtime.depthByBodyGroup,
+            group,
+            latest.layerOverrides,
+          );
         }
         for (const faceSprite of runtime.faceSprites) {
           const pose = resolveFacePose(
@@ -404,13 +424,18 @@ export function PuppetStage(props: PuppetStageProps) {
             positionBuffer.update();
           }
           faceSprite.sprite.zIndex =
-            resolveBodyGroupDepth(latest.clip, "head", latest.layerOverrides) + 0.5;
+            resolveBodyGroupDepth(runtime.depthByBodyGroup, "head", latest.layerOverrides) + 0.5;
         }
+        const showSkeletonDebug = latest.showSkeletonDebug ?? false;
         drawSkeletonDebug(
           runtime.skeletonDebug,
           latest.rig,
-          resolveSkeletonJointPositions(skeletonBindings, sample.vertexPositions),
-          latest.showSkeletonDebug ?? false,
+          resolveSkeletonDebugJointPositions(
+            showSkeletonDebug,
+            skeletonBindings,
+            sample.vertexPositions,
+          ) ?? [],
+          showSkeletonDebug,
         );
 
         const baseScale = Math.min(

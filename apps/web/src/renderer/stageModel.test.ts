@@ -3,7 +3,7 @@ import {
   HAND_AUTHORED_FIXTURE_RIG,
   HAND_AUTHORED_WAVE_CLIP,
 } from "@doodle-life/rig-format/fixture";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   applyBlinkDeformation,
   applyVoiceDeformation,
@@ -12,6 +12,7 @@ import {
   BLINK_TIMING,
   bindSkeletonToMesh,
   createBlinkCycle,
+  createBodyGroupDepthLookup,
   createPlaybackClock,
   createStageDiagnostics,
   deformMouthPlane,
@@ -20,9 +21,11 @@ import {
   resolveBodyGroupDepth,
   resolveEyeSpriteScaleY,
   resolveFacePose,
+  resolveSkeletonDebugJointPositions,
   resolveSkeletonJointPositions,
   sampleBlinkLevel,
   samplePlaybackClock,
+  uploadSampledVertexPositions,
 } from "./stageModel";
 
 describe("renderer stage model", () => {
@@ -36,9 +39,39 @@ describe("renderer stage model", () => {
 
   it("applies explicit arm layering without changing automatic groups", () => {
     const overrides = { leftArm: "behind", rightArm: "front" } as const;
-    expect(resolveBodyGroupDepth(HAND_AUTHORED_WAVE_CLIP, "left-arm", overrides)).toBe(-1000);
-    expect(resolveBodyGroupDepth(HAND_AUTHORED_WAVE_CLIP, "right-arm", overrides)).toBe(1000);
-    expect(resolveBodyGroupDepth(HAND_AUTHORED_WAVE_CLIP, "torso", overrides)).toBe(0);
+    const depths = createBodyGroupDepthLookup(HAND_AUTHORED_WAVE_CLIP);
+    expect(resolveBodyGroupDepth(depths, "left-arm", overrides)).toBe(-1000);
+    expect(resolveBodyGroupDepth(depths, "right-arm", overrides)).toBe(1000);
+    expect(resolveBodyGroupDepth(depths, "torso", overrides)).toBe(0);
+  });
+
+  it("precomputes clip depths before repeated body-group lookups", () => {
+    let depthReads = 0;
+    const bodyGroupDepth = HAND_AUTHORED_WAVE_CLIP.bodyGroupDepth.map(
+      (entry) =>
+        new Proxy(entry, {
+          get(target, property, receiver) {
+            depthReads += 1;
+            return Reflect.get(target, property, receiver);
+          },
+        }),
+    );
+    const depths = createBodyGroupDepthLookup({ ...HAND_AUTHORED_WAVE_CLIP, bodyGroupDepth });
+    const readsAfterPrecompute = depthReads;
+    const expectedDepth = HAND_AUTHORED_WAVE_CLIP.bodyGroupDepth.find(
+      (entry) => entry.bodyGroup === "right-arm",
+    )?.depth;
+
+    for (let index = 0; index < 100; index += 1) {
+      expect(
+        resolveBodyGroupDepth(depths, "right-arm", {
+          leftArm: "automatic",
+          rightArm: "automatic",
+        }),
+      ).toBe(expectedDepth);
+    }
+    expect(readsAfterPrecompute).toBeGreaterThan(0);
+    expect(depthReads).toBe(readsAfterPrecompute);
   });
 
   it("diagnoses the source-only render contract", () => {
@@ -208,6 +241,53 @@ describe("renderer stage model", () => {
         HAND_AUTHORED_FIXTURE_RIG.mesh.restPositions,
       ),
     ).toThrow(/missing mesh vertex 99/);
+  });
+
+  it("does not resolve skeleton joints while the debug overlay is off", () => {
+    const invalidBindings = [
+      { jointIndex: 0, vertexIndices: [99, 99, 99], weights: [1, 0, 0] },
+    ] as const;
+
+    expect(
+      resolveSkeletonDebugJointPositions(
+        false,
+        invalidBindings,
+        HAND_AUTHORED_FIXTURE_RIG.mesh.restPositions,
+      ),
+    ).toBeUndefined();
+    expect(() =>
+      resolveSkeletonDebugJointPositions(
+        true,
+        invalidBindings,
+        HAND_AUTHORED_FIXTURE_RIG.mesh.restPositions,
+      ),
+    ).toThrow(/missing mesh vertex 99/);
+  });
+
+  it("reuses one motion sample and each body-group position buffer across frames", () => {
+    const sampledPositions = new Float32Array(HAND_AUTHORED_WAVE_CLIP.vertexCount * 2);
+    const storages = [
+      new Float32Array(sampledPositions.length),
+      new Float32Array(sampledPositions.length),
+    ];
+    const buffers = storages.map((data) => ({ data, update: vi.fn() }));
+
+    const first = sampleMotionClip(HAND_AUTHORED_WAVE_CLIP, 250, sampledPositions);
+    buffers.forEach((buffer) => {
+      uploadSampledVertexPositions(buffer, first.vertexPositions);
+    });
+    const repeated = sampleMotionClip(HAND_AUTHORED_WAVE_CLIP, 500, sampledPositions);
+    buffers.forEach((buffer) => {
+      uploadSampledVertexPositions(buffer, repeated.vertexPositions);
+    });
+
+    expect(first.vertexPositions).toBe(sampledPositions);
+    expect(repeated.vertexPositions).toBe(sampledPositions);
+    for (const [index, buffer] of buffers.entries()) {
+      expect(buffer.data).toBe(storages[index]);
+      expect(Array.from(buffer.data)).toEqual(Array.from(sampledPositions));
+      expect(buffer.update).toHaveBeenCalledTimes(2);
+    }
   });
 
   it("rejects a motion clip bound to another immutable source", () => {

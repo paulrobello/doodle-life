@@ -142,7 +142,7 @@ export function resolveBodyVoiceTransform(
 export function resolveFacePose(
   rig: RigArtifact,
   region: FaceControlRegion,
-  vertexPositions: readonly number[],
+  vertexPositions: ArrayLike<number>,
   anchorX: number,
   anchorY: number,
 ): FacePose {
@@ -449,7 +449,7 @@ export function bindSkeletonToMesh(rig: RigArtifact): readonly SkeletonJointBind
 
 export function resolveSkeletonJointPositions(
   bindings: readonly SkeletonJointBinding[],
-  vertexPositions: readonly number[],
+  vertexPositions: ArrayLike<number>,
 ): readonly number[] {
   return bindings.flatMap((binding) => {
     const [a, b, c] = binding.vertexIndices;
@@ -467,6 +467,14 @@ export function resolveSkeletonJointPositions(
       (coordinates[1] ?? 0) * wa + (coordinates[3] ?? 0) * wb + (coordinates[5] ?? 0) * wc,
     ];
   });
+}
+
+export function resolveSkeletonDebugJointPositions(
+  visible: boolean,
+  bindings: readonly SkeletonJointBinding[],
+  vertexPositions: ArrayLike<number>,
+): readonly number[] | undefined {
+  return visible ? resolveSkeletonJointPositions(bindings, vertexPositions) : undefined;
 }
 
 export function groupRigTriangles(rig: RigArtifact): readonly TriangleGroup[] {
@@ -494,8 +502,14 @@ export function groupRigTriangles(rig: RigArtifact): readonly TriangleGroup[] {
   return Array.from(grouped, ([name, indices]) => ({ name, indices: new Uint32Array(indices) }));
 }
 
+export type BodyGroupDepthLookup = ReadonlyMap<string, number>;
+
+export function createBodyGroupDepthLookup(clip: MotionClip): BodyGroupDepthLookup {
+  return new Map(clip.bodyGroupDepth.map((entry) => [entry.bodyGroup, entry.depth]));
+}
+
 export function resolveBodyGroupDepth(
-  clip: MotionClip,
+  depthByBodyGroup: BodyGroupDepthLookup,
   group: string,
   overrides: StageLayerOverrides,
 ): number {
@@ -505,7 +519,22 @@ export function resolveBodyGroupDepth(
   if (group === "right-arm" && overrides.rightArm !== "automatic") {
     return overrides.rightArm === "front" ? 1_000 : -1_000;
   }
-  return clip.bodyGroupDepth.find((entry) => entry.bodyGroup === group)?.depth ?? 0;
+  return depthByBodyGroup.get(group) ?? 0;
+}
+
+export interface WritableVertexPositionBuffer {
+  readonly data: {
+    set(values: ArrayLike<number>): void;
+  };
+  update(): void;
+}
+
+export function uploadSampledVertexPositions(
+  buffer: WritableVertexPositionBuffer,
+  vertexPositions: ArrayLike<number>,
+): void {
+  buffer.data.set(vertexPositions);
+  buffer.update();
 }
 
 export function createStageDiagnostics(

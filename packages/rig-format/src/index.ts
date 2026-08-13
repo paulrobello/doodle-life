@@ -112,9 +112,9 @@ export interface MotionClip {
   readonly bodyGroupDepth: readonly BodyGroupDepth[];
 }
 
-export interface MotionSample {
+export interface MotionSample<Positions extends ArrayLike<number> = readonly number[]> {
   readonly sourceTimeMs: number;
-  readonly vertexPositions: readonly number[];
+  readonly vertexPositions: Positions;
   readonly rootTranslation: readonly [number, number];
   readonly activeFootJoints: readonly string[];
   readonly projection: MotionProjection;
@@ -868,12 +868,30 @@ function interpolateNumber(left: number, right: number, progress: number): numbe
   return left + (right - left) * progress;
 }
 
-export function sampleMotionClip(clip: MotionClip, elapsedMs: number): MotionSample {
+export function sampleMotionClip(clip: MotionClip, elapsedMs: number): MotionSample;
+export function sampleMotionClip(
+  clip: MotionClip,
+  elapsedMs: number,
+  vertexPositions: Float32Array,
+): MotionSample<Float32Array>;
+export function sampleMotionClip(
+  clip: MotionClip,
+  elapsedMs: number,
+  vertexPositions?: Float32Array,
+): MotionSample<ArrayLike<number>> {
   const sourceTimeMs = normalizeMotionTime(clip, elapsedMs);
-  let upperIndex = clip.frames.findIndex((frame) => frame.timeMs >= sourceTimeMs);
-  if (upperIndex < 0) {
-    upperIndex = clip.frames.length - 1;
+  let lowerSearchIndex = 0;
+  let upperSearchIndex = clip.frames.length - 1;
+  while (lowerSearchIndex < upperSearchIndex) {
+    const middleIndex = lowerSearchIndex + Math.floor((upperSearchIndex - lowerSearchIndex) / 2);
+    const middleFrame = clip.frames[middleIndex];
+    if (middleFrame !== undefined && middleFrame.timeMs < sourceTimeMs) {
+      lowerSearchIndex = middleIndex + 1;
+    } else {
+      upperSearchIndex = middleIndex;
+    }
   }
+  const upperIndex = lowerSearchIndex;
   const lowerIndex = Math.max(0, upperIndex - 1);
   const lowerFrame = clip.frames[lowerIndex];
   const upperFrame = clip.frames[upperIndex];
@@ -885,15 +903,26 @@ export function sampleMotionClip(clip: MotionClip, elapsedMs: number): MotionSam
 
   const spanMs = upperFrame.timeMs - lowerFrame.timeMs;
   const progress = spanMs === 0 ? 0 : (sourceTimeMs - lowerFrame.timeMs) / spanMs;
-  const vertexPositions = lowerFrame.vertexPositions.map((coordinate, index) => {
+  if (
+    vertexPositions !== undefined &&
+    (!(vertexPositions instanceof Float32Array) ||
+      vertexPositions.length !== lowerFrame.vertexPositions.length)
+  ) {
+    throw new TypeError(
+      `vertexPositions must be a Float32Array with ${lowerFrame.vertexPositions.length} entries`,
+    );
+  }
+  const sampledVertexPositions =
+    vertexPositions ?? new Array<number>(lowerFrame.vertexPositions.length);
+  for (const [index, coordinate] of lowerFrame.vertexPositions.entries()) {
     const upperCoordinate = upperFrame.vertexPositions[index];
     if (upperCoordinate === undefined) {
       throw new ContractValidationError("Motion clip", [
         { path: `$.frames[${upperIndex}].vertexPositions[${index}]`, message: "is missing" },
       ]);
     }
-    return interpolateNumber(coordinate, upperCoordinate, progress);
-  });
+    sampledVertexPositions[index] = interpolateNumber(coordinate, upperCoordinate, progress);
+  }
   const rootTranslation: [number, number] = [
     interpolateNumber(lowerFrame.rootTranslation[0], upperFrame.rootTranslation[0], progress),
     interpolateNumber(lowerFrame.rootTranslation[1], upperFrame.rootTranslation[1], progress),
@@ -904,7 +933,7 @@ export function sampleMotionClip(clip: MotionClip, elapsedMs: number): MotionSam
 
   return {
     sourceTimeMs,
-    vertexPositions,
+    vertexPositions: sampledVertexPositions,
     rootTranslation,
     activeFootJoints,
     projection: clip.projection,

@@ -227,6 +227,56 @@ describe("deterministic motion sampling", () => {
     expect(first.activeFootJoints).toEqual(["left-foot", "right-foot"]);
   });
 
+  it("samples equivalently into a validated caller-owned Float32Array", () => {
+    const expected = sampleMotionClip(HAND_AUTHORED_WAVE_CLIP, 250);
+    const output = new Float32Array(HAND_AUTHORED_WAVE_CLIP.vertexCount * 2);
+    const first = sampleMotionClip(HAND_AUTHORED_WAVE_CLIP, 250, output);
+
+    expect(first.vertexPositions).toBe(output);
+    expect(Array.from(first.vertexPositions)).toEqual(expected.vertexPositions);
+    const repeated = sampleMotionClip(HAND_AUTHORED_WAVE_CLIP, 750, output);
+    expect(repeated.vertexPositions).toBe(output);
+    expect(() =>
+      sampleMotionClip(HAND_AUTHORED_WAVE_CLIP, 250, new Float32Array(output.length - 1)),
+    ).toThrow(new RegExp(`Float32Array with ${output.length} entries`, "u"));
+    expect(() =>
+      sampleMotionClip(
+        HAND_AUTHORED_WAVE_CLIP,
+        250,
+        new Float64Array(output.length) as unknown as Float32Array,
+      ),
+    ).toThrow(new RegExp(`Float32Array with ${output.length} entries`, "u"));
+  });
+
+  it("finds the interpolation frames with logarithmic array access", () => {
+    let frameReads = 0;
+    const frames = new Proxy(
+      Array.from({ length: 1_025 }, (_, timeMs) => ({
+        timeMs,
+        vertexPositions: [timeMs, timeMs * 2],
+        rootTranslation: [0, 0] as const,
+      })),
+      {
+        get(target, property, receiver) {
+          if (typeof property === "string" && /^\d+$/u.test(property)) {
+            frameReads += 1;
+          }
+          return Reflect.get(target, property, receiver);
+        },
+      },
+    );
+    const clip = {
+      ...HAND_AUTHORED_WAVE_CLIP,
+      vertexCount: 1,
+      durationMs: 1_024,
+      loop: false,
+      frames,
+    };
+
+    expect(sampleMotionClip(clip, 600.5).vertexPositions).toEqual([600.5, 1_201]);
+    expect(frameReads).toBeLessThan(20);
+  });
+
   it("normalizes looped time, including negative elapsed time", () => {
     expect(normalizeMotionTime(HAND_AUTHORED_WAVE_CLIP, 1250)).toBe(250);
     expect(normalizeMotionTime(HAND_AUTHORED_WAVE_CLIP, -250)).toBe(750);
