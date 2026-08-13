@@ -1,5 +1,7 @@
 import { type CSSProperties, useId } from "react";
 
+import type { MouthExpression } from "../renderer/stageModel";
+
 export type SceneShape = "none" | "star" | "sun";
 
 export interface SceneTransform {
@@ -20,6 +22,7 @@ export interface SceneSettings {
   readonly characterTransform: CharacterTransform;
   readonly caption: string;
   readonly shape: SceneShape;
+  readonly mouthExpression: MouthExpression;
 }
 
 export const DEFAULT_SCENE_SETTINGS: SceneSettings = Object.freeze({
@@ -28,6 +31,7 @@ export const DEFAULT_SCENE_SETTINGS: SceneSettings = Object.freeze({
   characterTransform: Object.freeze({ x: 0, y: 0, scale: 1, rotationDegrees: 0 }),
   caption: "",
   shape: "none",
+  mouthExpression: "neutral",
 });
 
 export interface StudioMotionOption {
@@ -49,6 +53,7 @@ export interface StudioControlsProps {
   readonly scene: SceneSettings;
   readonly onSceneChange: (scene: SceneSettings) => void;
   readonly onBackdropFile: (file: File) => void;
+  readonly mouthAvailable?: boolean;
 }
 
 const TOUCH_TARGET_STYLE = { minHeight: 44, minWidth: 44 } satisfies CSSProperties;
@@ -73,6 +78,46 @@ const SHAPES = [
   { id: "sun", name: "Sun" },
   { id: "star", name: "Star" },
 ] as const satisfies readonly { readonly id: SceneShape; readonly name: string }[];
+
+const MOUTH_EXPRESSIONS = [
+  { id: "neutral", name: "Neutral" },
+  { id: "happy", name: "Happy" },
+  { id: "frown", name: "Frown" },
+] as const satisfies readonly { readonly id: MouthExpression; readonly name: string }[];
+
+interface MouthExpressionControlsProps {
+  readonly expression: MouthExpression;
+  readonly disabled?: boolean;
+  readonly onExpressionChange: (expression: MouthExpression) => void;
+}
+
+export function MouthExpressionControls({
+  expression,
+  disabled = false,
+  onExpressionChange,
+}: MouthExpressionControlsProps) {
+  return (
+    <fieldset className="mouth-expression-controls">
+      <legend>Mouth expression</legend>
+      {MOUTH_EXPRESSIONS.map((option) => (
+        <button
+          key={option.id}
+          type="button"
+          data-mouth-expression={option.id}
+          aria-pressed={expression === option.id}
+          disabled={disabled}
+          style={TOUCH_TARGET_STYLE}
+          onClick={() => onExpressionChange(option.id)}
+        >
+          {option.name}
+        </button>
+      ))}
+      {disabled ? (
+        <small>Detect or paint a mouth in Fix character to use expressions.</small>
+      ) : null}
+    </fieldset>
+  );
+}
 
 interface RangeControlProps {
   readonly label: string;
@@ -154,7 +199,12 @@ export function MotionControls({
   );
 }
 
-export function StudioControls({ scene, onSceneChange, onBackdropFile }: StudioControlsProps) {
+export function StudioControls({
+  scene,
+  onSceneChange,
+  onBackdropFile,
+  mouthAvailable = true,
+}: StudioControlsProps) {
   const customColorId = useId();
   const backdropFileId = useId();
   const captionId = useId();
@@ -236,6 +286,7 @@ export function StudioControls({ scene, onSceneChange, onBackdropFile }: StudioC
               characterTransform: scene.characterTransform,
               caption: scene.caption,
               shape: scene.shape,
+              mouthExpression: scene.mouthExpression,
             })
           }
         >
@@ -307,6 +358,12 @@ export function StudioControls({ scene, onSceneChange, onBackdropFile }: StudioC
           onChange={(rotationDegrees) => updateCharacterTransform({ rotationDegrees })}
         />
       </fieldset>
+
+      <MouthExpressionControls
+        expression={scene.mouthExpression}
+        disabled={!mouthAvailable}
+        onExpressionChange={(mouthExpression) => onSceneChange({ ...scene, mouthExpression })}
+      />
 
       <label htmlFor={captionId}>
         Caption

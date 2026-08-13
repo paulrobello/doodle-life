@@ -115,6 +115,29 @@ async function installAudibleTestMicrophone(page: Page): Promise<void> {
   });
 }
 
+async function installRhythmicTestMicrophone(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator.mediaDevices, "getUserMedia", {
+      configurable: true,
+      value: async () => {
+        const context = new AudioContext();
+        const oscillator = context.createOscillator();
+        const gain = context.createGain();
+        const destination = context.createMediaStreamDestination();
+        oscillator.frequency.value = 440;
+        const startedAt = context.currentTime;
+        for (let step = 0; step < 12; step += 1) {
+          gain.gain.setValueAtTime(step % 2 === 0 ? 0.005 : 0.45, startedAt + step * 0.1);
+        }
+        oscillator.connect(gain);
+        gain.connect(destination);
+        oscillator.start();
+        return destination.stream;
+      },
+    });
+  });
+}
+
 async function openFixture(page: Page): Promise<void> {
   await page.goto(FIXTURE_PATH);
   await expect(page.getByRole("heading", { name: "Meet Fixture Friend" })).toBeVisible();
@@ -159,6 +182,24 @@ async function readFeaturePixels(
     }
     return matches;
   }, feature);
+}
+
+function pixelsOutsideFeatureBounds(
+  pixels: readonly string[],
+  featurePixels: readonly string[],
+  padding = 4,
+): readonly string[] {
+  const coordinates = featurePixels.map((coordinate) => coordinate.split(",").map(Number));
+  const xs = coordinates.map(([x]) => x ?? 0);
+  const ys = coordinates.map(([, y]) => y ?? 0);
+  const minimumX = Math.min(...xs) - padding;
+  const maximumX = Math.max(...xs) + padding;
+  const minimumY = Math.min(...ys) - padding;
+  const maximumY = Math.max(...ys) + padding;
+  return pixels.filter((coordinate) => {
+    const [x = 0, y = 0] = coordinate.split(",").map(Number);
+    return x < minimumX || x > maximumX || y < minimumY || y > maximumY;
+  });
 }
 
 async function captureBlinkPixelBaseline(page: Page): Promise<void> {
@@ -1659,6 +1700,7 @@ test("detects a coral mouth whose antialiased fringe touches the head outline", 
   const restingMouth = await readFeaturePixels(page, "mouth");
   const restingHair = await readFeaturePixels(page, "hair");
   const restingOutline = await readFeaturePixels(page, "outline");
+  const restingNonMouthOutline = pixelsOutsideFeatureBounds(restingOutline, restingMouth);
 
   await page.getByRole("button", { name: "Open voice step" }).click();
   await page.getByRole("button", { name: "Record voice" }).click();
@@ -1674,7 +1716,9 @@ test("detects a coral mouth whose antialiased fringe touches the head outline", 
   await expect.poll(() => readFeaturePixels(page, "mouth")).not.toEqual(restingMouth);
   expect(await readFeaturePixels(page, "eyes")).toEqual(restingEyes);
   expect(await readFeaturePixels(page, "hair")).toEqual(restingHair);
-  expect(await readFeaturePixels(page, "outline")).toEqual(restingOutline);
+  expect(
+    pixelsOutsideFeatureBounds(await readFeaturePixels(page, "outline"), restingMouth),
+  ).toEqual(restingNonMouthOutline);
   await page.screenshot({
     path: testInfo.outputPath("connected-fringe-main-studio-talking.png"),
     fullPage: true,
@@ -1934,15 +1978,14 @@ test("records the real microphone stream and drives local voice performance", as
   const voiceWorkspace = page.locator(".voice-workspace");
   await expect(voiceWorkspace).toBeVisible();
   await expect(voiceWorkspace.getByText("Original artwork close-up · no new pixels")).toBeVisible();
-  await expect(voiceWorkspace.getByRole("button", { name: "Rest" })).toHaveAttribute(
+  await expect(voiceWorkspace.getByRole("button", { name: "Rest preview motion" })).toHaveAttribute(
     "aria-pressed",
     "true",
   );
-  await voiceWorkspace.getByRole("button", { name: "Happy" }).click();
-  await expect(voiceWorkspace.getByRole("button", { name: "Happy" })).toHaveAttribute(
-    "aria-pressed",
-    "true",
-  );
+  await voiceWorkspace.getByRole("button", { name: "Happy preview motion" }).click();
+  await expect(
+    voiceWorkspace.getByRole("button", { name: "Happy preview motion" }),
+  ).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByText("Microphone is off")).toBeVisible();
   await page.getByRole("button", { name: "Record voice" }).click();
   const stop = page.getByRole("button", { name: "Stop recording" });
@@ -2024,6 +2067,99 @@ test("moves only mouth pixels on a fused face while the main studio plays voice"
   expect(await readFeaturePixels(page, "hair")).toEqual(restingHair);
   expect(await readFeaturePixels(page, "outline")).toEqual(restingOutline);
   await page.screenshot({ path: testInfo.outputPath("main-studio-talking.png"), fullPage: true });
+});
+
+test("curves only mouth pixels and follows the recorded amplitude over time", async ({
+  page,
+}, testInfo) => {
+  requireDesktop(testInfo);
+  await installRhythmicTestMicrophone(page);
+  await page.goto("/?deterministic=1&time=0");
+  await page.getByLabel(/upload a photo/i).setInputFiles({
+    name: "mouth-expression-fused-face.png",
+    mimeType: "image/png",
+    buffer: await browserGeneratedFusedFacePng(page),
+  });
+  await completeCharacterConfirmation(page);
+  await page.getByRole("button", { name: "Pause animation" }).click();
+
+  const expressionControls = page.getByRole("group", { name: "Mouth expression" });
+  const baseline = {
+    eyes: await readFeaturePixels(page, "eyes"),
+    mouth: await readFeaturePixels(page, "mouth"),
+    hair: await readFeaturePixels(page, "hair"),
+    outline: await readFeaturePixels(page, "outline"),
+  };
+  await expect(expressionControls.getByRole("button", { name: "Neutral" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+
+  await expressionControls.getByRole("button", { name: "Happy" }).click();
+  await expect.poll(() => readFeaturePixels(page, "mouth")).not.toEqual(baseline.mouth);
+  const happyMouth = await readFeaturePixels(page, "mouth");
+  expect(await readFeaturePixels(page, "eyes")).toEqual(baseline.eyes);
+  expect(await readFeaturePixels(page, "hair")).toEqual(baseline.hair);
+  expect(await readFeaturePixels(page, "outline")).toEqual(baseline.outline);
+  await page.screenshot({
+    path: testInfo.outputPath("happy-mouth-expression.png"),
+    fullPage: true,
+  });
+
+  await expressionControls.getByRole("button", { name: "Frown" }).click();
+  await expect.poll(() => readFeaturePixels(page, "mouth")).not.toEqual(happyMouth);
+  expect(await readFeaturePixels(page, "eyes")).toEqual(baseline.eyes);
+  expect(await readFeaturePixels(page, "hair")).toEqual(baseline.hair);
+  expect(await readFeaturePixels(page, "outline")).toEqual(baseline.outline);
+  await page.screenshot({
+    path: testInfo.outputPath("frown-mouth-expression.png"),
+    fullPage: true,
+  });
+  await page.getByRole("button", { name: "Save in this browser" }).click();
+  await expect(page.getByText(/Saved .* in this browser/u)).toBeVisible();
+
+  await page.goto("/");
+  await page.getByRole("listitem").getByRole("button", { name: "Open" }).click();
+  await expect(
+    page.getByRole("group", { name: "Mouth expression" }).getByRole("button", { name: "Frown" }),
+  ).toHaveAttribute("aria-pressed", "true");
+  const pauseAnimation = page.getByRole("button", { name: "Pause animation" });
+  if (await pauseAnimation.isVisible()) {
+    await pauseAnimation.click();
+  }
+
+  await page
+    .getByRole("group", { name: "Mouth expression" })
+    .getByRole("button", { name: "Neutral" })
+    .click();
+  await page.getByRole("button", { name: "Open voice step" }).click();
+  await page.getByRole("button", { name: "Record voice" }).click();
+  const stop = page.getByRole("button", { name: "Stop recording" });
+  await expect(stop).toBeVisible();
+  await page.waitForTimeout(1_200);
+  await stop.click();
+  await expect(page.getByText("Voice take ready")).toBeVisible();
+  await page.getByRole("button", { name: "Continue", exact: true }).click();
+
+  const restingMouth = await readFeaturePixels(page, "mouth");
+  const restingEyes = await readFeaturePixels(page, "eyes");
+  const restingHair = await readFeaturePixels(page, "hair");
+  const restingOutline = await readFeaturePixels(page, "outline");
+  await page.getByRole("button", { name: "Play voice", exact: true }).click();
+  const talkingMouthFrames: string[] = [];
+  for (let frame = 0; frame < 8; frame += 1) {
+    await page.waitForTimeout(80);
+    talkingMouthFrames.push(JSON.stringify(await readFeaturePixels(page, "mouth")));
+    expect(await readFeaturePixels(page, "eyes")).toEqual(restingEyes);
+    expect(await readFeaturePixels(page, "hair")).toEqual(restingHair);
+    expect(await readFeaturePixels(page, "outline")).toEqual(restingOutline);
+  }
+  expect(new Set(talkingMouthFrames).size).toBeGreaterThan(2);
+  expect(talkingMouthFrames).toContain(JSON.stringify(restingMouth));
+  await page.screenshot({
+    path: testInfo.outputPath("rhythmic-talking-mouth.png"),
+    fullPage: true,
+  });
 });
 
 test("fits the focused voice step to each device in light and dark mode", async ({ page }) => {

@@ -192,7 +192,8 @@ Corrections must preserve both the automatic prediction and the accepted result 
 - Open microphone permission only from an explicit **Record voice** action.
 - Provide a waveform from the real local amplitude envelope, duration, playback or pause, **Record again**, parent-gated **Remove voice**, and **Continue** controls.
 - Offer labeled Rest and Happy preview modes without manufacturing a facial expression: Rest holds the motion clip while voice deformation plays, and Happy keeps the selected motion playing.
-- Derive an audio-amplitude envelope locally.
+- Derive an audio-amplitude envelope locally and sample it at the current playback time with deterministic interpolation and silence gating, so the mouth follows the recorded rhythm instead of holding one peak value.
+- Offer Neutral, Happy, and Frown mouth expressions when a mouth region is detected. Curve only the existing detected mouth pixels through geometry, keep the choice separate from the Rest and Happy body-preview modes, and persist it with the local scene.
 - Animate only existing face or body regions using deterministic geometric deformation.
 - When at least one eye region is configured, blink those existing eye pixels at source-seeded intervals while the character is visible, including while its body motion is paused. Keep deterministic-time playback reproducible, leave mouth-only or unconfigured faces unchanged, and never add eyelids or other marks.
 - If no mouth is present, use head and body movement rather than adding one.

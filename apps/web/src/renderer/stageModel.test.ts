@@ -13,6 +13,7 @@ import {
   createBlinkCycle,
   createPlaybackClock,
   createStageDiagnostics,
+  deformMouthPlane,
   groupRigTriangles,
   resolveBodyGroupDepth,
   resolveSkeletonJointPositions,
@@ -102,6 +103,27 @@ describe("renderer stage model", () => {
       1,
     );
     expect(bodyResult).toEqual({ vertexPositions: source, mode: "body" });
+  });
+
+  it("opens and curves a mouth plane without moving its horizontal coordinates", () => {
+    const rest = new Float32Array([0, 0, 5, 0, 10, 0, 0, 4, 5, 4, 10, 4]);
+    const neutral = deformMouthPlane(rest, 10, 4, "neutral", 0);
+    const talking = deformMouthPlane(rest, 10, 4, "neutral", 1);
+    const happy = deformMouthPlane(rest, 10, 4, "happy", 0);
+    const frown = deformMouthPlane(rest, 10, 4, "frown", 0);
+
+    expect(neutral).toEqual(rest);
+    expect(talking[1]).toBeLessThan(rest[1] ?? 0);
+    expect(talking[7]).toBeGreaterThan(rest[7] ?? 0);
+    expect(happy[3]).toBeGreaterThan(happy[1] ?? 0);
+    expect(happy[3]).toBeGreaterThan(happy[5] ?? 0);
+    expect(frown[3]).toBeLessThan(frown[1] ?? 0);
+    expect(frown[3]).toBeLessThan(frown[5] ?? 0);
+    for (let index = 0; index < rest.length; index += 2) {
+      expect(talking[index]).toBe(rest[index]);
+      expect(happy[index]).toBe(rest[index]);
+      expect(frown[index]).toBe(rest[index]);
+    }
   });
 
   it("repeats varied source-seeded blink intervals deterministically", () => {

@@ -93,6 +93,10 @@ function parseSettings(value: unknown): Omit<SceneSettings, "backdropUrl"> {
   if (settings.shape !== "none" && settings.shape !== "sun" && settings.shape !== "star") {
     throw new Error("Project scene shape must be none, sun, or star.");
   }
+  const mouthExpression = settings.mouthExpression ?? "neutral";
+  if (mouthExpression !== "neutral" && mouthExpression !== "happy" && mouthExpression !== "frown") {
+    throw new Error("Project mouth expression must be neutral, happy, or frown.");
+  }
   if (
     settings.backdropName !== undefined &&
     (typeof settings.backdropName !== "string" || settings.backdropName.length > 120)
@@ -115,6 +119,7 @@ function parseSettings(value: unknown): Omit<SceneSettings, "backdropUrl"> {
     },
     caption: settings.caption,
     shape: settings.shape,
+    mouthExpression,
   };
 }
 

@@ -1503,6 +1503,53 @@ h1 em {
   gap: 10px;
 }
 
+.voice-mouth-expressions .mouth-expression-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 0;
+  margin: 0;
+  border: 0;
+}
+
+.voice-mouth-expressions .mouth-expression-controls legend {
+  width: 100%;
+  padding: 0;
+  margin-bottom: 2px;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.voice-mouth-expressions .mouth-expression-controls button {
+  min-height: 48px;
+  flex: 1 1 92px;
+  padding: 9px 12px;
+  color: var(--ink);
+  font-weight: 800;
+  background: var(--control);
+  border: 2px solid var(--line-soft);
+  border-radius: 12px 15px 11px 14px;
+  cursor: pointer;
+}
+
+.voice-mouth-expressions .mouth-expression-controls button[aria-pressed="true"] {
+  border-color: var(--tomato);
+  box-shadow: 3px 3px 0 var(--tomato);
+}
+
+.voice-mouth-expressions .mouth-expression-controls button:disabled {
+  cursor: not-allowed;
+  opacity: 0.4;
+}
+
+.voice-mouth-expressions .mouth-expression-controls small {
+  width: 100%;
+  color: var(--pencil);
+}
+
 .voice-expression {
   display: grid;
   min-height: 108px;

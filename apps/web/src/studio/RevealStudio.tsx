@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 
 import { type CanonicalArtwork, type LocalArtworkAnalysis, writePixelsToCanvas } from "../artwork";
 import { CorrectionPanel, type CorrectionState, isCorrectionStateDirty } from "../components";
-import { setVoicePlayback, type VoiceSessionState } from "../local/voice";
+import { sampleAmplitudeEnvelope, setVoicePlayback, type VoiceSessionState } from "../local/voice";
 import { PuppetStage } from "../renderer/PuppetStage";
 import { createSourceOnlyCanvas } from "../renderer/sourceCanvas";
 import type { StageDiagnostics } from "../renderer/stageModel";
@@ -80,6 +80,7 @@ export function RevealStudio(props: RevealStudioProps) {
   const [showSkeletonDebug, setShowSkeletonDebug] = useState(false);
   const [showVoiceWorkspace, setShowVoiceWorkspace] = useState(false);
   const [voiceExpression, setVoiceExpression] = useState<VoiceExpression>("rest");
+  const [voicePlaybackTimeMs, setVoicePlaybackTimeMs] = useState(0);
   const [voicePlaybackError, setVoicePlaybackError] = useState<string | null>(null);
   const mainVoiceAudioRef = useRef<HTMLAudioElement | null>(null);
   const voiceRef = useRef(props.voice);
@@ -101,6 +102,7 @@ export function RevealStudio(props: RevealStudioProps) {
     const sourceUrl = URL.createObjectURL(recordingBlob);
     const audio = new Audio(sourceUrl);
     audio.onended = () => {
+      setVoicePlaybackTimeMs(0);
       const current = voiceRef.current;
       if (current.status === "ready") {
         onVoiceChangeRef.current(setVoicePlayback(current, "stopped"));
@@ -117,6 +119,26 @@ export function RevealStudio(props: RevealStudioProps) {
       URL.revokeObjectURL(sourceUrl);
     };
   }, [recordingBlob]);
+
+  useEffect(() => {
+    if (
+      showVoiceWorkspace ||
+      props.voice.status !== "ready" ||
+      props.voice.playback !== "playing"
+    ) {
+      return;
+    }
+    let frameId = 0;
+    const updatePlaybackTime = (): void => {
+      const audio = mainVoiceAudioRef.current;
+      if (audio !== null) {
+        setVoicePlaybackTimeMs(audio.currentTime * 1_000);
+      }
+      frameId = requestAnimationFrame(updatePlaybackTime);
+    };
+    frameId = requestAnimationFrame(updatePlaybackTime);
+    return () => cancelAnimationFrame(frameId);
+  }, [props.voice, showVoiceWorkspace]);
 
   useEffect(() => {
     if (showVoiceWorkspace) {
@@ -152,6 +174,7 @@ export function RevealStudio(props: RevealStudioProps) {
   const openVoiceWorkspace = (): void => {
     const current = voiceRef.current;
     mainVoiceAudioRef.current?.pause();
+    setVoicePlaybackTimeMs(0);
     if (current.status === "ready" && current.playback !== "stopped") {
       props.onVoiceChange(setVoicePlayback(current, "stopped"));
     }
@@ -179,8 +202,10 @@ export function RevealStudio(props: RevealStudioProps) {
   }
   const voiceLevel =
     props.voice.status === "ready" && props.voice.playback === "playing"
-      ? props.voice.recording.envelope.peak
+      ? sampleAmplitudeEnvelope(props.voice.recording.envelope, voicePlaybackTimeMs)
       : 0;
+  const mouthAvailable =
+    props.rig.faceControlRegions?.some((region) => region.name === "mouth") ?? false;
   const focusedVoiceTransform = voicePreviewTransform(props.rig, props.scene.characterTransform);
 
   if (showVoiceWorkspace) {
@@ -201,6 +226,7 @@ export function RevealStudio(props: RevealStudioProps) {
               transform={focusedVoiceTransform}
               layerOverrides={props.corrections.armLayering}
               voiceLevel={voiceLevel}
+              mouthExpression={props.scene.mouthExpression}
               onCanvasReady={props.onCanvasReady}
               onDiagnostics={props.onDiagnostics}
             />
@@ -217,6 +243,12 @@ export function RevealStudio(props: RevealStudioProps) {
             onDeleteRequest={props.onDeleteVoiceRequest}
             onContinue={() => setShowVoiceWorkspace(false)}
             onExpressionChange={setVoiceExpression}
+            mouthExpression={props.scene.mouthExpression}
+            mouthAvailable={mouthAvailable}
+            onMouthExpressionChange={(mouthExpression) =>
+              props.onSceneChange({ ...props.scene, mouthExpression })
+            }
+            onPlaybackTimeChange={setVoicePlaybackTimeMs}
             notice={props.notice?.toLowerCase().includes("voice") ? props.notice : undefined}
           />
         </aside>
@@ -265,6 +297,7 @@ export function RevealStudio(props: RevealStudioProps) {
             transform={props.scene.characterTransform}
             layerOverrides={props.corrections.armLayering}
             voiceLevel={voiceLevel}
+            mouthExpression={props.scene.mouthExpression}
             showSkeletonDebug={showSkeletonDebug}
             showRendererBadge={false}
             onCanvasReady={props.onCanvasReady}
@@ -346,6 +379,7 @@ export function RevealStudio(props: RevealStudioProps) {
         <div className="controls-column">
           <StudioControls
             scene={props.scene}
+            mouthAvailable={mouthAvailable}
             onSceneChange={props.onSceneChange}
             onBackdropFile={props.onBackdropFile}
           />

@@ -16,6 +16,34 @@ export interface AmplitudeAnalysisOptions {
   readonly precision?: number;
 }
 
+export function sampleAmplitudeEnvelope(
+  envelope: AmplitudeEnvelope,
+  playbackTimeMs: number,
+): number {
+  if (
+    envelope.values.length === 0 ||
+    envelope.peak <= 0 ||
+    !Number.isFinite(playbackTimeMs) ||
+    playbackTimeMs < 0
+  ) {
+    return 0;
+  }
+  const windowDurationMs = Math.max(1, envelope.windowDurationMs);
+  const windowPosition = playbackTimeMs / windowDurationMs;
+  const startIndex = Math.floor(windowPosition);
+  if (startIndex >= envelope.values.length) {
+    return 0;
+  }
+  const endIndex = Math.min(startIndex + 1, envelope.values.length - 1);
+  const progress = windowPosition - startIndex;
+  const start = envelope.values[startIndex] ?? 0;
+  const end = envelope.values[endIndex] ?? start;
+  const interpolated = start + (end - start) * progress;
+  const noiseFloor = envelope.peak * 0.06;
+  const speechRange = Math.max(0.02, envelope.peak * 0.72);
+  return Math.max(0, Math.min(1, (interpolated - noiseFloor) / speechRange));
+}
+
 export type AudioBlobDecoder = (blob: Blob) => Promise<DecodedPcm>;
 
 const DEFAULT_WINDOW_DURATION_MS = 50;

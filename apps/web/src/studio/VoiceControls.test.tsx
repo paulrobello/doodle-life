@@ -128,6 +128,9 @@ function ControlledVoice({
       onDeleteRequest={onDeleteRequest}
       onContinue={onContinue}
       onExpressionChange={onExpressionChange}
+      mouthExpression="neutral"
+      mouthAvailable={true}
+      onMouthExpressionChange={() => undefined}
     />
   );
 }
@@ -190,6 +193,8 @@ describe("VoiceControls", () => {
     );
 
     expect(view.querySelector("h2")?.textContent).toBe("Make them talk");
+    expect(view.textContent).toContain("Preview motion");
+    expect(view.textContent).toContain("Mouth expression");
     expect(button(view, "Rest").getAttribute("aria-pressed")).toBe("true");
     expect(button(view, "Happy").getAttribute("aria-pressed")).toBe("false");
 

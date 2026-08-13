@@ -1,6 +1,7 @@
 import { assertMotionCompatible, type MotionClip, type RigArtifact } from "@doodle-life/rig-format";
 
 export type ArmLayerMode = "automatic" | "behind" | "front";
+export type MouthExpression = "neutral" | "happy" | "frown";
 
 export interface StageLayerOverrides {
   readonly leftArm: ArmLayerMode;
@@ -65,6 +66,33 @@ export interface BlinkDeformation {
 export interface BlinkCycle {
   readonly startsMs: readonly number[];
   readonly durationMs: number;
+}
+
+export function deformMouthPlane(
+  restPositions: Float32Array,
+  width: number,
+  height: number,
+  expression: MouthExpression,
+  voiceLevel: number,
+): Float32Array {
+  const deformed = new Float32Array(restPositions);
+  const centerX = width / 2;
+  const centerY = height / 2;
+  const halfWidth = Math.max(1, width / 2);
+  const level = Math.max(0, Math.min(1, voiceLevel));
+  const openScale = 1 + level * 0.65;
+  const expressionDirection = expression === "happy" ? 1 : expression === "frown" ? -1 : 0;
+  const curveMagnitude = Math.max(1.5, Math.min(10, height * 0.45 + width * 0.06));
+
+  for (let index = 0; index < deformed.length; index += 2) {
+    const x = restPositions[index] ?? centerX;
+    const y = restPositions[index + 1] ?? centerY;
+    const normalizedX = Math.max(-1, Math.min(1, (x - centerX) / halfWidth));
+    const curve = expressionDirection * (1 - normalizedX * normalizedX) * curveMagnitude;
+    deformed[index] = x;
+    deformed[index + 1] = centerY + (y - centerY) * openScale + curve;
+  }
+  return deformed;
 }
 
 export const BLINK_TIMING = {

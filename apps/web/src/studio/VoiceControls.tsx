@@ -13,6 +13,8 @@ import {
   type VoiceRecording,
   type VoiceSessionState,
 } from "../local/voice";
+import type { MouthExpression } from "../renderer/stageModel";
+import { MouthExpressionControls } from "./StudioControls";
 
 export type VoiceControlStatus =
   | "idle"
@@ -53,6 +55,10 @@ export interface VoiceControlsProps {
   readonly onDeleteRequest: (recording: VoiceRecording) => void;
   readonly onContinue: () => void;
   readonly onExpressionChange: (expression: VoiceExpression) => void;
+  readonly mouthExpression: MouthExpression;
+  readonly mouthAvailable: boolean;
+  readonly onMouthExpressionChange: (expression: MouthExpression) => void;
+  readonly onPlaybackTimeChange?: (playbackTimeMs: number) => void;
   readonly notice?: string;
   readonly dependencies?: VoiceControlDependencies;
   readonly className?: string;
@@ -164,6 +170,10 @@ export function VoiceControls({
   onDeleteRequest,
   onContinue,
   onExpressionChange,
+  mouthExpression,
+  mouthAvailable,
+  onMouthExpressionChange,
+  onPlaybackTimeChange,
   notice,
   dependencies = BROWSER_DEPENDENCIES,
   className = "",
@@ -202,6 +212,7 @@ export function VoiceControls({
     const sourceUrl = dependencies.createObjectUrl(recordingBlob);
     const audio = dependencies.createAudio(sourceUrl);
     audio.onended = () => {
+      onPlaybackTimeChange?.(0);
       const next = setVoicePlayback(valueRef.current, "stopped");
       valueRef.current = next;
       onChangeRef.current(next);
@@ -216,7 +227,27 @@ export function VoiceControls({
       }
       dependencies.revokeObjectUrl(sourceUrl);
     };
-  }, [dependencies, recordingBlob]);
+  }, [dependencies, onPlaybackTimeChange, recordingBlob]);
+
+  useEffect(() => {
+    if (
+      onPlaybackTimeChange === undefined ||
+      value.status !== "ready" ||
+      value.playback !== "playing"
+    ) {
+      return;
+    }
+    let frameId = 0;
+    const updatePlaybackTime = (): void => {
+      const audio = audioRef.current;
+      if (audio !== null) {
+        onPlaybackTimeChange(audio.currentTime * 1_000);
+      }
+      frameId = requestAnimationFrame(updatePlaybackTime);
+    };
+    frameId = requestAnimationFrame(updatePlaybackTime);
+    return () => cancelAnimationFrame(frameId);
+  }, [onPlaybackTimeChange, value]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -234,6 +265,7 @@ export function VoiceControls({
     }
 
     audioRef.current?.pause();
+    onPlaybackTimeChange?.(0);
     const recordingState = beginVoiceRecording(valueRef.current);
     emit(recordingState);
     setErrorMessage(null);
@@ -312,6 +344,7 @@ export function VoiceControls({
 
     if (current.playback === "stopped") {
       audio.currentTime = 0;
+      onPlaybackTimeChange?.(0);
     }
     try {
       await audio.play();
@@ -339,6 +372,7 @@ export function VoiceControls({
     const current = valueRef.current;
     if (current.status === "ready" && current.playback !== "stopped") {
       audioRef.current?.pause();
+      onPlaybackTimeChange?.(0);
       emit(setVoicePlayback(current, "stopped"));
     }
     onContinue();
@@ -366,11 +400,12 @@ export function VoiceControls({
       </header>
 
       <fieldset className="voice-expressions">
-        <legend>Expression</legend>
+        <legend>Preview motion</legend>
         <div className="voice-expressions__choices">
           <button
             className="voice-expression"
             type="button"
+            aria-label="Rest preview motion"
             aria-pressed={expression === "rest"}
             onClick={() => chooseExpression("rest")}
           >
@@ -383,6 +418,7 @@ export function VoiceControls({
           <button
             className="voice-expression"
             type="button"
+            aria-label="Happy preview motion"
             aria-pressed={expression === "happy"}
             onClick={() => chooseExpression("happy")}
           >
@@ -394,6 +430,14 @@ export function VoiceControls({
           </button>
         </div>
       </fieldset>
+
+      <div className="voice-mouth-expressions">
+        <MouthExpressionControls
+          expression={mouthExpression}
+          disabled={!mouthAvailable}
+          onExpressionChange={onMouthExpressionChange}
+        />
+      </div>
 
       <p className="voice-controls__prompt">
         Use your real voice. Your character moves with the sound.

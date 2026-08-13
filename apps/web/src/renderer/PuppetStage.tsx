@@ -9,6 +9,7 @@ import {
   Assets,
   Container,
   Graphics,
+  MeshPlane,
   MeshSimple,
   Sprite,
   Text,
@@ -28,6 +29,7 @@ import {
   createBlinkCycle,
   createPlaybackClock,
   createStageDiagnostics,
+  deformMouthPlane,
   groupRigTriangles,
   resolveBodyGroupDepth,
   resolveSkeletonJointPositions,
@@ -36,6 +38,7 @@ import {
   type StageLayerOverrides,
   type StageSceneTransform,
   type StageShape,
+  type MouthExpression,
   sampleBlinkLevel,
   samplePlaybackClock,
 } from "./stageModel";
@@ -56,6 +59,7 @@ export interface PuppetStageProps {
   readonly transform: StageSceneTransform;
   readonly layerOverrides: StageLayerOverrides;
   readonly voiceLevel?: number;
+  readonly mouthExpression: MouthExpression;
   readonly showSkeletonDebug?: boolean;
   readonly showRendererBadge?: boolean;
   readonly onCanvasReady?: (canvas: HTMLCanvasElement | null) => void;
@@ -76,9 +80,15 @@ interface Runtime {
   readonly faceSprites: readonly {
     readonly name: "left-eye" | "mouth" | "right-eye";
     readonly region: FaceControlRegion;
-    readonly sprite: Sprite;
+    readonly sprite: Sprite | MeshPlane;
     readonly anchorX: number;
     readonly anchorY: number;
+    readonly mouthPlane?: {
+      readonly mesh: MeshPlane;
+      readonly restPositions: Float32Array;
+      readonly width: number;
+      readonly height: number;
+    };
   }[];
   readonly caption: Text;
   readonly shape: Graphics;
@@ -292,14 +302,32 @@ export function PuppetStage(props: PuppetStageProps) {
         }
         const faceTexture = Texture.from(layer.canvas, true);
         faceTextures.push(faceTexture);
-        const sprite = new Sprite(faceTexture);
-        sprite.anchor.set(0.5);
+        const sprite =
+          layer.name === "mouth"
+            ? new MeshPlane({ texture: faceTexture, verticesX: 9, verticesY: 2 })
+            : new Sprite(faceTexture);
+        const mouthPlane =
+          sprite instanceof MeshPlane
+            ? {
+                mesh: sprite,
+                restPositions: new Float32Array(
+                  sprite.geometry.getAttribute("aPosition").buffer.data,
+                ),
+                width: layer.canvas.width,
+                height: layer.canvas.height,
+              }
+            : undefined;
+        if (sprite instanceof Sprite) {
+          sprite.anchor.set(0.5);
+        } else {
+          sprite.pivot.set(layer.canvas.width / 2, layer.canvas.height / 2);
+        }
         sprite.label = `face-${layer.name}`;
         const anchorX = layer.bounds.x + layer.bounds.width / 2;
         const anchorY = layer.bounds.y + layer.bounds.height / 2;
         sprite.position.set(anchorX, anchorY);
         puppet.addChild(sprite);
-        return [{ name: layer.name, region, sprite, anchorX, anchorY }];
+        return [{ name: layer.name, region, sprite, anchorX, anchorY, mouthPlane }];
       });
 
       const shape = new Graphics();
@@ -413,11 +441,25 @@ export function PuppetStage(props: PuppetStageProps) {
             faceSprite.anchorX,
             faceSprite.anchorY,
           );
-          const verticalScale =
-            faceSprite.name === "mouth" ? 1 + voiceLevel * 0.14 : 1 - blink.level * 0.92;
           faceSprite.sprite.position.set(pose.x, pose.y);
           faceSprite.sprite.rotation = pose.rotation;
-          faceSprite.sprite.scale.set(pose.scale, pose.scale * verticalScale);
+          if (faceSprite.mouthPlane === undefined) {
+            faceSprite.sprite.scale.set(pose.scale, pose.scale * (1 - blink.level * 0.92));
+          } else {
+            faceSprite.sprite.scale.set(pose.scale);
+            const positionBuffer =
+              faceSprite.mouthPlane.mesh.geometry.getAttribute("aPosition").buffer;
+            positionBuffer.data.set(
+              deformMouthPlane(
+                faceSprite.mouthPlane.restPositions,
+                faceSprite.mouthPlane.width,
+                faceSprite.mouthPlane.height,
+                latest.mouthExpression,
+                voiceLevel,
+              ),
+            );
+            positionBuffer.update();
+          }
           faceSprite.sprite.zIndex =
             resolveBodyGroupDepth(latest.clip, "head", latest.layerOverrides) + 0.5;
         }

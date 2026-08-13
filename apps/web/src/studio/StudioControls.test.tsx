@@ -112,6 +112,10 @@ describe("StudioControls", () => {
     expect(sceneMarkup).toContain('accept="image/png,image/jpeg,image/webp"');
     expect(sceneMarkup).toContain("Backdrop horizontal position");
     expect(sceneMarkup).toContain("Character rotation");
+    expect(sceneMarkup).toContain("Mouth expression");
+    expect(sceneMarkup).toContain("Neutral");
+    expect(sceneMarkup).toContain("Happy");
+    expect(sceneMarkup).toContain("Frown");
     expect(sceneMarkup).toContain("Caption");
     expect(sceneMarkup).toContain("Scene shape");
   });
@@ -124,6 +128,7 @@ describe("StudioControls", () => {
     act(() => requiredElement<HTMLButtonElement>('[data-skeleton-debug-control="true"]').click());
     act(() => requiredElement<HTMLButtonElement>('[data-background-color="#bde7f7"]').click());
     act(() => requiredElement<HTMLButtonElement>('[data-scene-shape="star"]').click());
+    act(() => requiredElement<HTMLButtonElement>('[data-mouth-expression="happy"]').click());
 
     const file = new File(["local backdrop"], "backdrop.png", { type: "image/png" });
     const input = requiredElement<HTMLInputElement>('input[type="file"]');
@@ -140,6 +145,10 @@ describe("StudioControls", () => {
     expect(callbacks.onSceneChange).toHaveBeenNthCalledWith(2, {
       ...DEFAULT_SCENE_SETTINGS,
       shape: "star",
+    });
+    expect(callbacks.onSceneChange).toHaveBeenNthCalledWith(3, {
+      ...DEFAULT_SCENE_SETTINGS,
+      mouthExpression: "happy",
     });
     expect(callbacks.onBackdropFile).toHaveBeenCalledWith(file);
   });
@@ -167,6 +176,22 @@ describe("StudioControls", () => {
       characterTransform: scene.characterTransform,
       caption: scene.caption,
       shape: scene.shape,
+      mouthExpression: scene.mouthExpression,
     });
+  });
+
+  it("disables mouth expressions when the rig has no mouth region", () => {
+    const markup = renderToStaticMarkup(
+      <StudioControls
+        scene={DEFAULT_SCENE_SETTINGS}
+        mouthAvailable={false}
+        onSceneChange={vi.fn()}
+        onBackdropFile={vi.fn()}
+      />,
+    );
+
+    expect(markup.match(/data-mouth-expression=/gu)).toHaveLength(3);
+    expect(markup.match(/data-mouth-expression="[^"]+"[^>]+disabled=""/gu)).toHaveLength(3);
+    expect(markup).toContain("Detect or paint a mouth");
   });
 });

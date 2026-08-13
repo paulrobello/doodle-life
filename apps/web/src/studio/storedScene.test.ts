@@ -36,6 +36,28 @@ describe("stored project scene validation", () => {
     expect(parseStoredScene(scene).corrections.nextFacePaintStrokeId).toBe(1);
   });
 
+  it("loads legacy scenes as neutral and validates saved mouth expressions", () => {
+    const legacy = {
+      ...(validScene() as object),
+      settings: { ...DEFAULT_SCENE_SETTINGS } as Record<string, unknown>,
+    };
+    delete legacy.settings.mouthExpression;
+
+    expect(parseStoredScene(legacy).settings.mouthExpression).toBe("neutral");
+    expect(
+      parseStoredScene({
+        ...(validScene() as object),
+        settings: { ...DEFAULT_SCENE_SETTINGS, mouthExpression: "frown" },
+      }).settings.mouthExpression,
+    ).toBe("frown");
+    expect(() =>
+      parseStoredScene({
+        ...(validScene() as object),
+        settings: { ...DEFAULT_SCENE_SETTINGS, mouthExpression: "surprised" },
+      }),
+    ).toThrow(/mouth expression/u);
+  });
+
   it("round-trips painted face correction strokes", () => {
     const scene = {
       settings: DEFAULT_SCENE_SETTINGS,

@@ -23,6 +23,7 @@ import {
   deleteVoiceRecording,
   EMPTY_VOICE_SESSION,
   finishVoiceRecording,
+  sampleAmplitudeEnvelope,
   setVoicePlayback,
   VoiceCapture,
   type VoiceMediaRecorder,
@@ -149,6 +150,28 @@ describe("voice capture and analysis", () => {
       async () => pcm,
     );
     expect(fromBlob.values).toEqual([1, 0]);
+  });
+
+  it("samples and normalizes the amplitude envelope over playback time", () => {
+    const envelope = {
+      sampleRate: 1_000,
+      windowSize: 100,
+      windowDurationMs: 100,
+      values: [0, 0.2, 0.8, 0.2, 0],
+      peak: 0.8,
+    } as const;
+
+    expect(sampleAmplitudeEnvelope(envelope, 0)).toBe(0);
+    expect(sampleAmplitudeEnvelope(envelope, 100)).toBeGreaterThan(0);
+    expect(sampleAmplitudeEnvelope(envelope, 150)).toBeGreaterThan(
+      sampleAmplitudeEnvelope(envelope, 100),
+    );
+    expect(sampleAmplitudeEnvelope(envelope, 200)).toBe(1);
+    expect(sampleAmplitudeEnvelope(envelope, 350)).toBeLessThan(
+      sampleAmplitudeEnvelope(envelope, 300),
+    );
+    expect(sampleAmplitudeEnvelope(envelope, 500)).toBe(0);
+    expect(sampleAmplitudeEnvelope({ ...envelope, values: [], peak: 0 }, 100)).toBe(0);
   });
 
   it("keeps the previous take during rerecord and supports playback and deletion", () => {
