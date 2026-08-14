@@ -121,6 +121,66 @@ describe("contour-constrained support mesh", () => {
     }
     expect(new Set(mesh.bodyGroupPerTriangle)).toEqual(new Set(["left-arm", "torso", "right-arm"]));
   });
+
+  it("keeps head and torso interiors exclusively owned by their axial groups", () => {
+    const fixture = mask(Array.from({ length: 30 }, () => "##############################"));
+    const mesh = createContourSupportMesh(fixture.width, fixture.height, fixture.data, [
+      { bodyGroup: "head", points: [[15, 7]] },
+      {
+        bodyGroup: "torso",
+        points: [
+          [15, 17],
+          [15, 27],
+        ],
+      },
+      {
+        bodyGroup: "left-arm",
+        points: [
+          [12, 17],
+          [4, 15],
+          [1, 12],
+        ],
+      },
+      {
+        bodyGroup: "right-arm",
+        points: [
+          [18, 17],
+          [26, 12],
+          [29, 9],
+        ],
+      },
+      {
+        bodyGroup: "left-leg",
+        points: [
+          [12, 27],
+          [12, 29],
+        ],
+      },
+      {
+        bodyGroup: "right-leg",
+        points: [
+          [18, 27],
+          [18, 29],
+        ],
+      },
+    ]);
+
+    const headGroups = triangleGroupsInRegion(
+      mesh,
+      (x, y) => ((x - 15) / 4.5) ** 2 + ((y - 7) / 5.5) ** 2 <= 1,
+    );
+    const torsoGroups = triangleGroupsInRegion(
+      mesh,
+      (x, y) => y >= 17 && y <= 26 && x >= 13 && x <= 17,
+    );
+
+    expect(headGroups.length).toBeGreaterThan(0);
+    expect(torsoGroups.length).toBeGreaterThan(0);
+    expect(headGroups).toContain("head");
+    expect(headGroups.some((bodyGroup) => bodyGroup.endsWith("-arm"))).toBe(false);
+    expect(headGroups.some((bodyGroup) => bodyGroup.endsWith("-leg"))).toBe(false);
+    expect(new Set(torsoGroups)).toEqual(new Set(["torso"]));
+  });
 });
 
 function mask(rows: readonly string[]): {
@@ -153,6 +213,18 @@ function triangles(mesh: SupportMeshGeometry): readonly (readonly (readonly [num
     );
   }
   return result;
+}
+
+function triangleGroupsInRegion(
+  mesh: SupportMeshGeometry,
+  contains: (x: number, y: number) => boolean,
+): readonly string[] {
+  return triangles(mesh).flatMap((triangle, index) => {
+    const centerX = triangle.reduce((sum, [x]) => sum + x, 0) / triangle.length;
+    const centerY = triangle.reduce((sum, [, y]) => sum + y, 0) / triangle.length;
+    const bodyGroup = mesh.bodyGroupPerTriangle[index];
+    return bodyGroup !== undefined && contains(centerX, centerY) ? [bodyGroup] : [];
+  });
 }
 
 function expectMeshIntegrity(mesh: SupportMeshGeometry, width: number, height: number): void {

@@ -98,6 +98,7 @@ export function createContourSupportMesh(
     bodyGroupPerTriangle.push(
       dominantTriangleBodyGroup(
         triangleIndices.slice(offset, offset + 3),
+        points,
         bodyGroupMembershipsPerVertex,
         bodyGroupPolylines,
       ),
@@ -195,6 +196,10 @@ function bodyGroupMemberships(
   sourceWidth: number,
   sourceHeight: number,
 ): readonly BodyGroupMembership[] {
+  const axialCore = axialCoreBodyGroup(point, bodyGroupPolylines);
+  if (axialCore !== null) {
+    return [{ bodyGroup: axialCore, weight: 1 }];
+  }
   const blendRadius = Math.max(1, Math.min(sourceWidth, sourceHeight) / 12);
   const weighted = bodyGroupPolylines
     .map(({ bodyGroup, points }) => {
@@ -211,9 +216,24 @@ function bodyGroupMemberships(
 
 function dominantTriangleBodyGroup(
   triangle: readonly number[],
+  points: readonly Point[],
   membershipsPerVertex: readonly (readonly BodyGroupMembership[])[],
   bodyGroupPolylines: readonly BodyGroupPolyline[],
 ): string {
+  const trianglePoints = triangle.flatMap((vertexIndex) => {
+    const point = points[vertexIndex];
+    return point === undefined ? [] : [point];
+  });
+  if (trianglePoints.length === 3) {
+    const center: Point = [
+      trianglePoints.reduce((sum, [x]) => sum + x, 0) / 3,
+      trianglePoints.reduce((sum, [, y]) => sum + y, 0) / 3,
+    ];
+    const axialCore = axialCoreBodyGroup(center, bodyGroupPolylines);
+    if (axialCore !== null) {
+      return axialCore;
+    }
+  }
   const scores = new Map(bodyGroupPolylines.map(({ bodyGroup }) => [bodyGroup, 0]));
   for (const vertexIndex of triangle) {
     for (const membership of membershipsPerVertex[vertexIndex] ?? []) {
@@ -228,6 +248,76 @@ function dominantTriangleBodyGroup(
     bodyGroupPolylines[0]?.bodyGroup ??
     "torso"
   );
+}
+
+function axialCoreBodyGroup(
+  point: Point,
+  bodyGroupPolylines: readonly BodyGroupPolyline[],
+): "head" | "torso" | null {
+  const torso = bodyGroupPolylines.find(({ bodyGroup }) => bodyGroup === "torso")?.points;
+  const torsoTop = torso?.[0];
+  const torsoBottom = torso?.at(-1);
+  const leftShoulder = bodyGroupPolylines.find(({ bodyGroup }) => bodyGroup === "left-arm")
+    ?.points[0];
+  const rightShoulder = bodyGroupPolylines.find(({ bodyGroup }) => bodyGroup === "right-arm")
+    ?.points[0];
+  if (
+    torsoTop === undefined ||
+    torsoBottom === undefined ||
+    leftShoulder === undefined ||
+    rightShoulder === undefined
+  ) {
+    return null;
+  }
+  const shoulderSpan = Math.abs(rightShoulder[0] - leftShoulder[0]);
+  if (shoulderSpan < 4) {
+    return null;
+  }
+
+  const head = bodyGroupPolylines.find(({ bodyGroup }) => bodyGroup === "head")?.points[0];
+  const headToTorso =
+    head === undefined ? 0 : Math.hypot(torsoTop[0] - head[0], torsoTop[1] - head[1]);
+  if (head !== undefined) {
+    const radiusX = Math.max(1, shoulderSpan * 0.8, headToTorso * 0.5);
+    const radiusY = Math.max(1, headToTorso * 0.55);
+    if (((point[0] - head[0]) / radiusX) ** 2 + ((point[1] - head[1]) / radiusY) ** 2 <= 1) {
+      return "head";
+    }
+  }
+
+  const leftHip = bodyGroupPolylines.find(({ bodyGroup }) => bodyGroup === "left-leg")?.points[0];
+  const rightHip = bodyGroupPolylines.find(({ bodyGroup }) => bodyGroup === "right-leg")?.points[0];
+  const topY = Math.min(torsoTop[1], leftShoulder[1], rightShoulder[1]);
+  const capHeight = Math.max(1, headToTorso * 0.1);
+  const capTopY = topY - capHeight;
+  const bottomY = Math.max(torsoBottom[1], leftHip?.[1] ?? -Infinity, rightHip?.[1] ?? -Infinity);
+  if (point[1] < capTopY || point[1] > bottomY || bottomY - topY < 1e-8) {
+    return null;
+  }
+
+  const topCenterX = (leftShoulder[0] + rightShoulder[0]) / 2;
+  const topHalfWidth = Math.max(1, (Math.abs(rightShoulder[0] - leftShoulder[0]) / 2) * 0.9);
+  if (point[1] < topY) {
+    const capProgress = (point[1] - capTopY) / capHeight;
+    const capHalfWidth = topHalfWidth * (0.15 + capProgress * 0.85);
+    return Math.abs(point[0] - topCenterX) <= capHalfWidth ? "torso" : null;
+  }
+
+  const progress = (point[1] - topY) / (bottomY - topY);
+  const bottomCenterX =
+    leftHip === undefined || rightHip === undefined
+      ? torsoBottom[0]
+      : (leftHip[0] + rightHip[0]) / 2;
+  const bottomHalfWidth = Math.max(
+    1,
+    topHalfWidth * 0.95,
+    leftHip === undefined || rightHip === undefined
+      ? topHalfWidth * 0.85
+      : (Math.abs(rightHip[0] - leftHip[0]) / 2) * 0.9,
+  );
+  const centerX = topCenterX + (bottomCenterX - topCenterX) * progress;
+  const halfWidth = topHalfWidth + (bottomHalfWidth - topHalfWidth) * progress;
+  return Math.abs(point[0] - centerX) <= halfWidth ? "torso" : null;
 }
 
 function distanceToPolylineSquared(point: Point, polyline: readonly Point[]): number {

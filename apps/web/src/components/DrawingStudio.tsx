@@ -20,6 +20,7 @@ import {
   setDrawingTool,
   undoDrawing,
 } from "../artwork";
+import { BrushOutlineRings, hideBrushOutline, showBrushOutline } from "./BrushOutline";
 import "./components.css";
 
 export const DRAWING_CANVAS_WIDTH = 640;
@@ -98,6 +99,7 @@ export function DrawingStudio({
   className = "",
 }: DrawingStudioProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const brushOutlineRef = useRef<SVGGElement>(null);
   const [drawing, setDrawing] = useState<DrawingState>(() =>
     createDrawingState(DRAWING_CANVAS_WIDTH, DRAWING_CANVAS_HEIGHT, {
       brushColor: initialColor,
@@ -115,6 +117,12 @@ export function DrawingStudio({
     }
   }, [drawing]);
 
+  useEffect(() => {
+    if (drawing.tool === "fill") {
+      hideBrushOutline(brushOutlineRef.current);
+    }
+  }, [drawing.tool]);
+
   const setTool = (tool: DrawingTool): void => {
     setDrawing((current) => setDrawingTool(current, tool));
     setMessage(`${toolLabel(tool)} selected.`);
@@ -128,6 +136,15 @@ export function DrawingStudio({
     if (event.currentTarget.hasPointerCapture(event.pointerId)) {
       event.currentTarget.releasePointerCapture(event.pointerId);
     }
+  };
+
+  const updateBrushOutline = (event: PointerEvent<HTMLCanvasElement>): void => {
+    if (drawing.tool === "fill") {
+      hideBrushOutline(brushOutlineRef.current);
+      return;
+    }
+    const point = drawingPointFromEvent(event);
+    showBrushOutline(brushOutlineRef.current, point.x, point.y);
   };
 
   const handleCanvasKeyDown = (event: KeyboardEvent<HTMLCanvasElement>): void => {
@@ -328,40 +345,62 @@ export function DrawingStudio({
           <div className="dl-canvas-label" aria-hidden="true">
             One character · arms + legs visible
           </div>
-          <canvas
-            ref={canvasRef}
-            className="dl-drawing-canvas"
-            data-drawing-tool={drawing.tool}
-            width={DRAWING_CANVAS_WIDTH}
-            height={DRAWING_CANVAS_HEIGHT}
-            tabIndex={0}
-            role="img"
-            aria-label="Transparent drawing canvas"
-            aria-describedby="drawing-canvas-help"
-            onKeyDown={handleCanvasKeyDown}
-            onPointerDown={(event) => {
-              if (event.pointerType === "mouse" && event.button !== 0) {
-                return;
-              }
-              event.preventDefault();
-              event.currentTarget.focus({ preventScroll: true });
-              event.currentTarget.setPointerCapture(event.pointerId);
-              const point = drawingPointFromEvent(event);
-              setDrawing((current) => beginStroke(current, event.pointerId, point));
-            }}
-            onPointerMove={(event) => {
-              if (!event.currentTarget.hasPointerCapture(event.pointerId)) {
-                return;
-              }
-              event.preventDefault();
-              const point = drawingPointFromEvent(event);
-              setDrawing((current) => appendStrokePoint(current, event.pointerId, point));
-            }}
-            onPointerUp={finishPointer}
-            onPointerCancel={(event) => {
-              setDrawing((current) => cancelStroke(current, event.pointerId));
-            }}
-          />
+          <div className="dl-drawing-canvas-wrap">
+            <canvas
+              ref={canvasRef}
+              className="dl-drawing-canvas"
+              data-drawing-tool={drawing.tool}
+              width={DRAWING_CANVAS_WIDTH}
+              height={DRAWING_CANVAS_HEIGHT}
+              tabIndex={0}
+              role="img"
+              aria-label="Transparent drawing canvas"
+              aria-describedby="drawing-canvas-help"
+              onKeyDown={handleCanvasKeyDown}
+              onPointerEnter={updateBrushOutline}
+              onPointerDown={(event) => {
+                if (event.pointerType === "mouse" && event.button !== 0) {
+                  return;
+                }
+                event.preventDefault();
+                updateBrushOutline(event);
+                event.currentTarget.focus({ preventScroll: true });
+                event.currentTarget.setPointerCapture(event.pointerId);
+                const point = drawingPointFromEvent(event);
+                setDrawing((current) => beginStroke(current, event.pointerId, point));
+              }}
+              onPointerMove={(event) => {
+                updateBrushOutline(event);
+                if (!event.currentTarget.hasPointerCapture(event.pointerId)) {
+                  return;
+                }
+                event.preventDefault();
+                const point = drawingPointFromEvent(event);
+                setDrawing((current) => appendStrokePoint(current, event.pointerId, point));
+              }}
+              onPointerLeave={(event) => {
+                if (!event.currentTarget.hasPointerCapture(event.pointerId)) {
+                  hideBrushOutline(brushOutlineRef.current);
+                }
+              }}
+              onPointerUp={finishPointer}
+              onPointerCancel={(event) => {
+                hideBrushOutline(brushOutlineRef.current);
+                setDrawing((current) => cancelStroke(current, event.pointerId));
+              }}
+            />
+            <svg
+              className="dl-brush-outline-layer"
+              viewBox={`0 0 ${DRAWING_CANVAS_WIDTH} ${DRAWING_CANVAS_HEIGHT}`}
+              aria-hidden="true"
+              focusable="false"
+            >
+              <BrushOutlineRings
+                cursorRef={brushOutlineRef}
+                radius={drawing.tool === "fill" ? 0 : drawing.brushSize / 2}
+              />
+            </svg>
+          </div>
           <p id="drawing-canvas-help" className="sr-only">
             Draw with a finger, stylus, or mouse. Choose Brush, Eraser, Box, Circle, or Fill. Press
             Command or Control Z to undo.

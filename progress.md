@@ -256,3 +256,19 @@ Original prompt: it got worse, how is this passing your tests? another reference
 - Mesh brush movement previews locally and records one correction on pointer release or cancel. The exact supplied upload displayed 4,086 triangles across all six groups; one Right arm gesture changed the live ownership map from 623 to 656 right-arm triangles while the source-canvas hash remained `4aa848a0`.
 - Mesh paint strokes persist through browser save/reopen and project export/import. A headed Chrome regression uploads a real generated PNG, repaints a torso triangle, proves the source canvas bytes are unchanged, and verifies the same edited ownership count after both persistence paths.
 - `make checkall` passes with exit code 0 on isolated port 4255: format, lint, type-check, 216 unit tests, production build, and all 74 applicable browser paths with 76 intentional device skips. The tracked Playwright configuration is restored to canonical port 4221.
+
+## Axial-core mesh ownership boundaries
+
+- Support-mesh classification now protects anatomical head and torso interiors before nearby limb distances compete. The head uses the corrected head-to-torso gap and shoulder span, while the torso uses the corrected shoulder-to-hip envelope; intentionally mixed shoulder and hip seams remain available for smooth deformation and Mesh paint correction.
+- On the supplied private `doodle-test.png`, the head core changed from 1,103 Head, 9 Left arm, and 24 Torso vertices to all 1,136 vertices owned by Head. The central torso no longer contains arm ownership, with only the intended narrow hip seam retaining leg membership.
+- A regression requires head and torso interior samples to be exclusively axial while retaining the existing corrected-shoulder seam behavior and membership normalization for legacy rigs.
+- The supplied upload passed in headed Chrome with the six-color Mesh debug overlay. The inspected result shows a pink Head core, green Torso core, and limb colors confined to their appendages and narrow attachment seams; the source artwork remains unchanged.
+- `make checkall` passes with exit code 0 on isolated port 4255: format, lint, type-check, 218 unit tests, production build, and all 74 applicable browser paths with 76 intentional device skips. The tracked Playwright configuration is restored to canonical port 4221.
+
+## Live brush-footprint outlines
+
+- Drawing Brush, Eraser, Box, and Circle now show a high-contrast circular footprint at the pointer before and during a gesture. The outline follows the selected line width; Fill hides it because Fill has no radius-based footprint.
+- Cutout, Mesh paint, and Face paint show the same two-ring cursor in artwork coordinates, so scaling the editor does not change the represented source-pixel radius. Mesh stroke preview width now matches the full painted diameter.
+- Hover and pointer movement without an active gesture update only the presentation overlay. Headed checks on Drawing and the supplied upload's Cutout, Mesh paint, and Face tabs recorded zero corrections or source changes before painting.
+- Focused component coverage verifies hover visibility, coordinate mapping, selected-size updates, and no Mesh paint commit before pointer down. Headed Chrome captures were inspected for all four editor surfaces, and the required web-game client completed without a console-error artifact.
+- `make checkall` passes with exit code 0 on isolated port 4255: format, lint, type-check, 218 unit tests, production build, and all 74 applicable browser paths with 76 intentional device skips. The tracked Playwright configuration is restored to canonical port 4221.

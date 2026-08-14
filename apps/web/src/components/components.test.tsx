@@ -84,6 +84,96 @@ describe("DrawingStudio", () => {
     ).toEqual({ x: 0, y: DRAWING_CANVAS_HEIGHT, pressure: 1 });
   });
 
+  it("shows the selected brush footprint before and during a stroke", async () => {
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    await act(async () => root.render(<DrawingStudio onAnimate={vi.fn()} />));
+    const canvas = container.querySelector<HTMLCanvasElement>(".dl-drawing-canvas");
+    const outline = container.querySelector<SVGGElement>(".dl-brush-outline");
+    const edge = outline?.querySelector<SVGCircleElement>(".dl-brush-outline-edge");
+    if (canvas === null || outline === null || edge === undefined || edge === null) {
+      throw new Error("Drawing brush outline was not rendered");
+    }
+    Object.defineProperty(canvas, "getBoundingClientRect", {
+      value: () => ({ left: 10, top: 20, width: 320, height: 400 }),
+    });
+    let capturedPointer: number | null = null;
+    Object.defineProperty(canvas, "setPointerCapture", {
+      value: (pointerId: number) => {
+        capturedPointer = pointerId;
+      },
+    });
+    Object.defineProperty(canvas, "hasPointerCapture", {
+      value: (pointerId: number) => capturedPointer === pointerId,
+    });
+    Object.defineProperty(canvas, "releasePointerCapture", {
+      value: () => {
+        capturedPointer = null;
+      },
+    });
+
+    await act(async () => {
+      canvas.dispatchEvent(
+        new PointerEvent("pointermove", {
+          bubbles: true,
+          clientX: 170,
+          clientY: 220,
+          pointerId: 3,
+          pointerType: "mouse",
+        }),
+      );
+    });
+    expect(outline.dataset.visible).toBe("true");
+    expect(outline.getAttribute("transform")).toBe("translate(320 400)");
+    expect(edge.getAttribute("r")).toBe("6");
+    expect(container.querySelector<HTMLButtonElement>(".dl-primary-action")?.disabled).toBe(true);
+
+    const size = container.querySelector<HTMLInputElement>('input[type="range"]');
+    if (size === null) {
+      throw new Error("Drawing brush size control was not rendered");
+    }
+    const setInputValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+    if (setInputValue === undefined) {
+      throw new Error("HTML input value setter is unavailable");
+    }
+    await act(async () => {
+      setInputValue.call(size, "28");
+      size.dispatchEvent(new Event("input", { bubbles: true }));
+      await Promise.resolve();
+    });
+    expect(
+      container.querySelector<SVGCircleElement>(".dl-brush-outline-edge")?.getAttribute("r"),
+    ).toBe("14");
+
+    await act(async () => {
+      canvas.dispatchEvent(
+        new PointerEvent("pointerdown", {
+          bubbles: true,
+          button: 0,
+          clientX: 170,
+          clientY: 220,
+          pointerId: 3,
+          pointerType: "mouse",
+        }),
+      );
+      canvas.dispatchEvent(
+        new PointerEvent("pointermove", {
+          bubbles: true,
+          clientX: 250,
+          clientY: 320,
+          pointerId: 3,
+          pointerType: "mouse",
+        }),
+      );
+    });
+    expect(outline.dataset.visible).toBe("true");
+    expect(outline.getAttribute("transform")).toBe("translate(480 600)");
+
+    await act(async () => root.unmount());
+    container.remove();
+  });
+
   it("renders the real canvas and every required drawing control", () => {
     const markup = renderToStaticMarkup(<DrawingStudio onAnimate={vi.fn()} />);
 
@@ -324,6 +414,7 @@ describe("CorrectionPanel", () => {
     expect(markup).toContain("Face");
     expect(markup).toContain("Reset to automatic");
     expect(markup).toContain("never your original texture");
+    expect(markup).toContain("dl-brush-outline");
   });
 
   it("shows a labeled six-color mesh ownership map", () => {
@@ -368,7 +459,15 @@ describe("CorrectionPanel", () => {
     );
     const overlay = container.querySelector<SVGSVGElement>(".dl-mesh-paint-overlay");
     const preview = container.querySelector<SVGPolylineElement>(".dl-mesh-stroke-preview");
-    if (overlay === null || preview === null) {
+    const outline = container.querySelector<SVGGElement>(".dl-brush-outline");
+    const edge = outline?.querySelector<SVGCircleElement>(".dl-brush-outline-edge");
+    if (
+      overlay === null ||
+      preview === null ||
+      outline === null ||
+      edge === undefined ||
+      edge === null
+    ) {
       throw new Error("Mesh paint controls were not rendered");
     }
     Object.defineProperty(overlay, "getBoundingClientRect", {
@@ -377,6 +476,22 @@ describe("CorrectionPanel", () => {
     Object.defineProperty(overlay, "setPointerCapture", { value: vi.fn() });
     Object.defineProperty(overlay, "hasPointerCapture", { value: () => true });
     Object.defineProperty(overlay, "releasePointerCapture", { value: vi.fn() });
+
+    await act(async () => {
+      overlay.dispatchEvent(
+        new PointerEvent("pointermove", {
+          bubbles: true,
+          clientX: 30,
+          clientY: 40,
+          pointerId: 4,
+          pointerType: "mouse",
+        }),
+      );
+    });
+    expect(onChange).not.toHaveBeenCalled();
+    expect(outline.dataset.visible).toBe("true");
+    expect(outline.getAttribute("transform")).toBe("translate(0.4 0.4)");
+    expect(edge.getAttribute("r")).toBe("18");
 
     await act(async () => {
       overlay.dispatchEvent(
@@ -441,6 +556,7 @@ describe("CorrectionPanel", () => {
     expect(markup).toContain("<output>12px</output>");
     expect(markup).toContain('aria-label="Face brush size"');
     expect(markup).toContain('value="12"');
+    expect(markup).toContain('class="dl-brush-outline-edge" r="12"');
     expect(markup).not.toContain("Drag a box");
   });
 });

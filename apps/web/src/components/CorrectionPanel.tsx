@@ -3,6 +3,7 @@ import { type KeyboardEvent, type PointerEvent, useEffect, useId, useRef, useSta
 
 import { type CanonicalArtwork, writePixelsToCanvas } from "../artwork";
 import { MESH_DEBUG_BODY_GROUP_STYLES } from "../renderer/stageModel";
+import { BrushOutlineRings, hideBrushOutline, showBrushOutline } from "./BrushOutline";
 import "./components.css";
 
 export type CorrectionTab = "cutout" | "skeleton" | "mesh" | "layering" | "face";
@@ -435,6 +436,7 @@ function MaskEditor({
   readonly commit: (next: CorrectionState) => void;
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const brushOutlineRef = useRef<SVGGElement>(null);
   const stateRef = useRef(state);
   const activeEditId = useRef<number | null>(null);
   stateRef.current = state;
@@ -489,54 +491,76 @@ function MaskEditor({
       event.clientY,
       event.currentTarget.getBoundingClientRect(),
     );
+  const updateBrushOutline = (event: PointerEvent<HTMLCanvasElement>): NormalizedPoint => {
+    const point = pointFromEvent(event);
+    showBrushOutline(brushOutlineRef.current, point.x * artwork.width, point.y * artwork.height);
+    return point;
+  };
 
   return (
-    <canvas
-      ref={canvasRef}
-      className="dl-correction-canvas"
-      width={artwork.width}
-      height={artwork.height}
-      tabIndex={0}
-      role="img"
-      aria-label={`${mode === "foreground" ? "Keep" : "Remove"} visual mask brush preview`}
-      onPointerDown={(event) => {
-        if (event.pointerType === "mouse" && event.button !== 0) {
-          return;
-        }
-        event.preventDefault();
-        event.currentTarget.setPointerCapture(event.pointerId);
-        const editId = stateRef.current.nextVisualMaskEditId;
-        const next = addVisualMaskEdit(stateRef.current, mode, radius, pointFromEvent(event));
-        activeEditId.current = editId;
-        stateRef.current = next;
-        commit(next);
-      }}
-      onPointerMove={(event) => {
-        if (
-          activeEditId.current === null ||
-          !event.currentTarget.hasPointerCapture(event.pointerId)
-        ) {
-          return;
-        }
-        event.preventDefault();
-        const next = appendVisualMaskEditPoint(
-          stateRef.current,
-          activeEditId.current,
-          pointFromEvent(event),
-        );
-        stateRef.current = next;
-        commit(next);
-      }}
-      onPointerUp={(event) => {
-        activeEditId.current = null;
-        if (event.currentTarget.hasPointerCapture(event.pointerId)) {
-          event.currentTarget.releasePointerCapture(event.pointerId);
-        }
-      }}
-      onPointerCancel={() => {
-        activeEditId.current = null;
-      }}
-    />
+    <>
+      <canvas
+        ref={canvasRef}
+        className="dl-correction-canvas"
+        width={artwork.width}
+        height={artwork.height}
+        tabIndex={0}
+        role="img"
+        aria-label={`${mode === "foreground" ? "Keep" : "Remove"} visual mask brush preview`}
+        onPointerEnter={updateBrushOutline}
+        onPointerDown={(event) => {
+          if (event.pointerType === "mouse" && event.button !== 0) {
+            return;
+          }
+          event.preventDefault();
+          event.currentTarget.setPointerCapture(event.pointerId);
+          const editId = stateRef.current.nextVisualMaskEditId;
+          const next = addVisualMaskEdit(stateRef.current, mode, radius, updateBrushOutline(event));
+          activeEditId.current = editId;
+          stateRef.current = next;
+          commit(next);
+        }}
+        onPointerMove={(event) => {
+          const point = updateBrushOutline(event);
+          if (
+            activeEditId.current === null ||
+            !event.currentTarget.hasPointerCapture(event.pointerId)
+          ) {
+            return;
+          }
+          event.preventDefault();
+          const next = appendVisualMaskEditPoint(stateRef.current, activeEditId.current, point);
+          stateRef.current = next;
+          commit(next);
+        }}
+        onPointerLeave={(event) => {
+          if (!event.currentTarget.hasPointerCapture(event.pointerId)) {
+            hideBrushOutline(brushOutlineRef.current);
+          }
+        }}
+        onPointerUp={(event) => {
+          activeEditId.current = null;
+          if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+            event.currentTarget.releasePointerCapture(event.pointerId);
+          }
+        }}
+        onPointerCancel={() => {
+          activeEditId.current = null;
+          hideBrushOutline(brushOutlineRef.current);
+        }}
+      />
+      <svg
+        className="dl-brush-outline-layer"
+        viewBox={`0 0 ${artwork.width} ${artwork.height}`}
+        aria-hidden="true"
+        focusable="false"
+      >
+        <BrushOutlineRings
+          cursorRef={brushOutlineRef}
+          radius={radius * Math.min(artwork.width, artwork.height)}
+        />
+      </svg>
+    </>
   );
 }
 
@@ -708,6 +732,7 @@ function MeshEditor({
   const activeStrokeId = useRef<number | null>(null);
   const previewLine = useRef<SVGPolylineElement>(null);
   const previewDot = useRef<SVGCircleElement>(null);
+  const brushOutlineRef = useRef<SVGGElement>(null);
   stateRef.current = state;
 
   const pointFromEvent = (event: PointerEvent<SVGSVGElement>): NormalizedPoint =>
@@ -716,6 +741,11 @@ function MeshEditor({
       event.clientY,
       event.currentTarget.getBoundingClientRect(),
     );
+  const updateBrushOutline = (event: PointerEvent<SVGSVGElement>): NormalizedPoint => {
+    const point = pointFromEvent(event);
+    showBrushOutline(brushOutlineRef.current, point.x * artwork.width, point.y * artwork.height);
+    return point;
+  };
   const drawPreview = (stroke: MeshPaintStroke): void => {
     const points = stroke.points.map(
       (point) => `${point.x * artwork.width},${point.y * artwork.height}`,
@@ -786,6 +816,7 @@ function MeshEditor({
             viewBox={`0 0 ${artwork.width} ${artwork.height}`}
             role="img"
             aria-label="Painted mesh ownership map"
+            onPointerEnter={updateBrushOutline}
             onPointerDown={(event) => {
               if (event.pointerType === "mouse" && event.button !== 0) {
                 return;
@@ -797,7 +828,7 @@ function MeshEditor({
                 stateRef.current,
                 bodyGroup,
                 brushSize / Math.min(artwork.width, artwork.height),
-                pointFromEvent(event),
+                updateBrushOutline(event),
               );
               activeStrokeId.current = strokeId;
               pendingState.current = next;
@@ -807,6 +838,7 @@ function MeshEditor({
               }
             }}
             onPointerMove={(event) => {
+              const point = updateBrushOutline(event);
               if (
                 activeStrokeId.current === null ||
                 pendingState.current === null ||
@@ -818,12 +850,17 @@ function MeshEditor({
               const next = appendMeshPaintStrokePoint(
                 pendingState.current,
                 activeStrokeId.current,
-                pointFromEvent(event),
+                point,
               );
               pendingState.current = next;
               const stroke = next.meshPaintStrokes.at(-1);
               if (stroke !== undefined) {
                 drawPreview(stroke);
+              }
+            }}
+            onPointerLeave={(event) => {
+              if (!event.currentTarget.hasPointerCapture(event.pointerId)) {
+                hideBrushOutline(brushOutlineRef.current);
               }
             }}
             onPointerUp={(event) => {
@@ -832,7 +869,10 @@ function MeshEditor({
                 event.currentTarget.releasePointerCapture(event.pointerId);
               }
             }}
-            onPointerCancel={finishStroke}
+            onPointerCancel={() => {
+              finishStroke();
+              hideBrushOutline(brushOutlineRef.current);
+            }}
           >
             {mesh.bodyGroupPerTriangle.map((triangleBodyGroup, triangleIndex) => {
               const triangleVertexIndices = [0, 1, 2].map(
@@ -864,7 +904,7 @@ function MeshEditor({
               style={{
                 stroke: MESH_DEBUG_BODY_GROUP_STYLES.find((style) => style.bodyGroup === bodyGroup)
                   ?.cssColor,
-                strokeWidth: brushSize,
+                strokeWidth: brushSize * 2,
               }}
             />
             <circle
@@ -876,6 +916,7 @@ function MeshEditor({
                   ?.cssColor,
               }}
             />
+            <BrushOutlineRings cursorRef={brushOutlineRef} radius={brushSize} />
           </svg>
         )}
       </div>
@@ -907,6 +948,7 @@ function FaceEditor({
   readonly commit: (next: CorrectionState) => void;
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const brushOutlineRef = useRef<SVGGElement>(null);
   const activeStroke = useRef<number | null>(null);
   const stateRef = useRef(state);
   stateRef.current = state;
@@ -1008,6 +1050,11 @@ function FaceEditor({
       event.clientY,
       event.currentTarget.getBoundingClientRect(),
     );
+  const updateBrushOutline = (event: PointerEvent<HTMLCanvasElement>): NormalizedPoint => {
+    const point = pointFromEvent(event);
+    showBrushOutline(brushOutlineRef.current, point.x * artwork.width, point.y * artwork.height);
+    return point;
+  };
 
   const automaticRegions = new Map(
     automaticFaceRegions.map((automaticRegion) => [
@@ -1076,6 +1123,7 @@ function FaceEditor({
           height={artwork.height}
           role="img"
           aria-label={`Automatic face map and brush for ${FACE_LABELS[region].toLowerCase()}`}
+          onPointerEnter={updateBrushOutline}
           onPointerDown={(event) => {
             if (event.pointerType === "mouse" && event.button !== 0) {
               return;
@@ -1086,26 +1134,28 @@ function FaceEditor({
               stateRef.current,
               region,
               faceBrushRadiusForArtwork(brushSize, artwork),
-              pointFromEvent(event),
+              updateBrushOutline(event),
             );
             activeStroke.current = stateRef.current.nextFacePaintStrokeId;
             stateRef.current = next;
             commit(next);
           }}
           onPointerMove={(event) => {
+            const point = updateBrushOutline(event);
             if (
               activeStroke.current === null ||
               !event.currentTarget.hasPointerCapture(event.pointerId)
             ) {
               return;
             }
-            const next = appendFacePaintStrokePoint(
-              stateRef.current,
-              activeStroke.current,
-              pointFromEvent(event),
-            );
+            const next = appendFacePaintStrokePoint(stateRef.current, activeStroke.current, point);
             stateRef.current = next;
             commit(next);
+          }}
+          onPointerLeave={(event) => {
+            if (!event.currentTarget.hasPointerCapture(event.pointerId)) {
+              hideBrushOutline(brushOutlineRef.current);
+            }
           }}
           onPointerUp={(event) => {
             activeStroke.current = null;
@@ -1115,8 +1165,23 @@ function FaceEditor({
           }}
           onPointerCancel={() => {
             activeStroke.current = null;
+            hideBrushOutline(brushOutlineRef.current);
           }}
         />
+        <svg
+          className="dl-brush-outline-layer"
+          viewBox={`0 0 ${artwork.width} ${artwork.height}`}
+          aria-hidden="true"
+          focusable="false"
+        >
+          <BrushOutlineRings
+            cursorRef={brushOutlineRef}
+            radius={
+              faceBrushRadiusForArtwork(brushSize, artwork) *
+              Math.min(artwork.width, artwork.height)
+            }
+          />
+        </svg>
       </div>
       <div className="dl-face-actions">
         <button
