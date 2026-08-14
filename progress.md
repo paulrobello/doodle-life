@@ -314,3 +314,11 @@ Original prompt: it got worse, how is this passing your tests? another reference
 - On the supplied private `doodle-test2.png`, the lower neck moved onto the authored stroke at `(183, 218)` beneath the head joint at `(180, 190)`. The accepted shoulders remain `(159, 217)` and `(215, 225)`, and the hips remain `(170, 329)` and `(204, 324)`; all 15 joints are measured with zero template fallbacks.
 - The exact upload passed headed Chrome inspection in both Joints confirmation and the active Wave reveal with the neck continuously attached and no console errors. The private artwork was not added to the repository.
 - `make checkall` passes with exit code 0 on isolated port 4222: format, lint, type-check, 220 unit tests, production build, and all 77 applicable browser paths with 76 intentional device skips. The tracked Playwright configuration is restored to canonical port 4221.
+
+## Raised-arm mesh ownership
+
+- Filled torsos now preserve an explicit arm-owned core from just beyond each shoulder socket through the elbow. The small socket seam still blends smoothly, while both vertex memberships and dominant triangle groups prevent the torso envelope from reclaiming actual upper-arm artwork.
+- A focused regression reproduced the reported failure with both `right-arm` and `torso` triangles in the upper-arm corridor. The corrected mesh assigns that entire corridor to `right-arm`.
+- On the supplied private `doodle-test2.png`, all 74 triangle centers measured between the right shoulder and elbow are right-arm owned, with zero torso-owned centers. Headed Chrome inspection at Wave Frame 25 shows no long green torso triangles across the raised shoulder or upper arm and reports no console errors.
+- The accepted automatic joints remain unchanged at the lower neck `(183, 218)`, shoulders `(159, 217)` and `(215, 225)`, and hips `(170, 329)` and `(204, 324)`. All 15 joints remain measured with zero template fallbacks, and the original source texture was not edited.
+- `make checkall` passes with exit code 0 on isolated port 4222: format, lint, type-check, 221 unit tests, production build, and all 77 applicable browser paths with 76 intentional device skips. The tracked Playwright configuration is restored to canonical port 4221.

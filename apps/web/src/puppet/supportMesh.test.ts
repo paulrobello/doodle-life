@@ -185,6 +185,65 @@ describe("contour-constrained support mesh", () => {
     expect(headGroups.some((bodyGroup) => bodyGroup.endsWith("-leg"))).toBe(false);
     expect(new Set(torsoGroups)).toEqual(new Set(["torso"]));
   });
+
+  it("keeps raised upper-arm triangles outside filled-torso ownership", () => {
+    const fixture = mask(Array.from({ length: 70 }, () => "#".repeat(50)));
+    const mesh = createContourSupportMesh(fixture.width, fixture.height, fixture.data, [
+      { bodyGroup: "head", points: [[25, 10]] },
+      {
+        bodyGroup: "torso",
+        points: [
+          [25, 20],
+          [25, 65],
+        ],
+      },
+      {
+        bodyGroup: "left-arm",
+        points: [
+          [18, 20],
+          [8, 20],
+          [1, 20],
+        ],
+      },
+      {
+        bodyGroup: "right-arm",
+        points: [
+          [32, 20],
+          [41, 20],
+          [48, 20],
+        ],
+      },
+      {
+        bodyGroup: "left-leg",
+        points: [
+          [21, 65],
+          [18, 69],
+        ],
+      },
+      {
+        bodyGroup: "right-leg",
+        points: [
+          [29, 65],
+          [32, 69],
+        ],
+      },
+    ]);
+
+    const raisedUpperArmGroups = triangleGroupsInRegion(mesh, (x, y) => {
+      const shoulderToElbowX = 9;
+      const shoulderToElbowY = 0;
+      const squaredLength = shoulderToElbowX ** 2 + shoulderToElbowY ** 2;
+      const projection =
+        ((x - 32) * shoulderToElbowX + (y - 20) * shoulderToElbowY) / squaredLength;
+      const distance =
+        Math.abs(shoulderToElbowX * (y - 20) - shoulderToElbowY * (x - 32)) /
+        Math.sqrt(squaredLength);
+      return projection >= 0.25 && projection <= 0.95 && distance <= 2;
+    });
+
+    expect(raisedUpperArmGroups.length).toBeGreaterThan(0);
+    expect(new Set(raisedUpperArmGroups)).toEqual(new Set(["right-arm"]));
+  });
 });
 
 function mask(rows: readonly string[]): {

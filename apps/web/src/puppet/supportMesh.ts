@@ -260,6 +260,10 @@ function bodyGroupMemberships(
   sourceHeight: number,
   hasFilledTorso: boolean,
 ): readonly BodyGroupMembership[] {
+  const upperArmCore = hasFilledTorso ? upperArmCoreBodyGroup(point, bodyGroupPolylines) : null;
+  if (upperArmCore !== null) {
+    return [{ bodyGroup: upperArmCore, weight: 1 }];
+  }
   const axialCore = axialCoreBodyGroup(point, bodyGroupPolylines, true, hasFilledTorso);
   if (axialCore !== null) {
     return [{ bodyGroup: axialCore, weight: 1 }];
@@ -294,6 +298,10 @@ function dominantTriangleBodyGroup(
       trianglePoints.reduce((sum, [x]) => sum + x, 0) / 3,
       trianglePoints.reduce((sum, [, y]) => sum + y, 0) / 3,
     ];
+    const upperArmCore = hasFilledTorso ? upperArmCoreBodyGroup(center, bodyGroupPolylines) : null;
+    if (upperArmCore !== null) {
+      return upperArmCore;
+    }
     const axialCore = axialCoreBodyGroup(center, bodyGroupPolylines, false, hasFilledTorso);
     if (axialCore !== null) {
       return axialCore;
@@ -413,6 +421,62 @@ function axialCoreBodyGroup(
     }
   }
   return "torso";
+}
+
+function upperArmCoreBodyGroup(
+  point: Point,
+  bodyGroupPolylines: readonly BodyGroupPolyline[],
+): "left-arm" | "right-arm" | null {
+  const leftShoulder = bodyGroupPolylines.find(({ bodyGroup }) => bodyGroup === "left-arm")
+    ?.points[0];
+  const rightShoulder = bodyGroupPolylines.find(({ bodyGroup }) => bodyGroup === "right-arm")
+    ?.points[0];
+  if (leftShoulder === undefined || rightShoulder === undefined) {
+    return null;
+  }
+  const shoulderSpan = Math.abs(rightShoulder[0] - leftShoulder[0]);
+  if (shoulderSpan < 4) {
+    return null;
+  }
+  const seamRadius = Math.max(1, shoulderSpan * 0.08);
+  for (const bodyGroup of ["left-arm", "right-arm"] as const) {
+    const points = bodyGroupPolylines.find(
+      (candidate) => candidate.bodyGroup === bodyGroup,
+    )?.points;
+    if (points !== undefined && upperArmCorridorContains(point, points, shoulderSpan, seamRadius)) {
+      return bodyGroup;
+    }
+  }
+  return null;
+}
+
+function upperArmCorridorContains(
+  point: Point,
+  armPolyline: readonly Point[],
+  shoulderSpan: number,
+  seamRadius: number,
+): boolean {
+  const shoulder = armPolyline[0];
+  const elbow = armPolyline[1];
+  if (shoulder === undefined || elbow === undefined) {
+    return false;
+  }
+  const deltaX = elbow[0] - shoulder[0];
+  const deltaY = elbow[1] - shoulder[1];
+  const upperArmLength = Math.hypot(deltaX, deltaY);
+  if (upperArmLength < 1e-8) {
+    return false;
+  }
+  const fromShoulderX = point[0] - shoulder[0];
+  const fromShoulderY = point[1] - shoulder[1];
+  const distanceAlongArm = (fromShoulderX * deltaX + fromShoulderY * deltaY) / upperArmLength;
+  if (distanceAlongArm <= seamRadius || distanceAlongArm > upperArmLength) {
+    return false;
+  }
+  const distanceAcrossArm =
+    Math.abs(deltaX * fromShoulderY - deltaY * fromShoulderX) / upperArmLength;
+  const corridorRadius = Math.max(1, Math.min(shoulderSpan * 0.16, upperArmLength * 0.3));
+  return distanceAcrossArm <= corridorRadius;
 }
 
 function distanceToPolylineSquared(point: Point, polyline: readonly Point[]): number {
