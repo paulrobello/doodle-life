@@ -42,10 +42,13 @@ export interface StudioMotionOption {
 export interface MotionControlsProps {
   readonly motions: readonly StudioMotionOption[];
   readonly selectedMotion: string;
+  readonly frameIndex: number;
+  readonly frameCount: number;
   readonly playing: boolean;
   readonly showSkeletonDebug: boolean;
   readonly showMeshDebug: boolean;
   readonly onMotionChange: (motionId: string) => void;
+  readonly onFrameChange: (frameIndex: number) => void;
   readonly onPlayingChange: (playing: boolean) => void;
   readonly onShowSkeletonDebugChange: (visible: boolean) => void;
   readonly onShowMeshDebugChange: (visible: boolean) => void;
@@ -154,14 +157,20 @@ function RangeControl({ label, value, min, max, step, unit = "", onChange }: Ran
 export function MotionControls({
   motions,
   selectedMotion,
+  frameIndex,
+  frameCount,
   playing,
   showSkeletonDebug,
   showMeshDebug,
   onMotionChange,
+  onFrameChange,
   onPlayingChange,
   onShowSkeletonDebugChange,
   onShowMeshDebugChange,
 }: MotionControlsProps) {
+  const scrubberId = useId();
+  const frameNumber = frameIndex + 1;
+  const frameText = `Frame ${frameNumber} of ${frameCount}`;
   return (
     <aside className="motion-controls studio-controls studio-card" aria-label="Motion controls">
       <fieldset>
@@ -178,6 +187,37 @@ export function MotionControls({
             {motion.name}
           </button>
         ))}
+        <label
+          htmlFor={scrubberId}
+          style={{
+            display: "grid",
+            width: "100%",
+            gridTemplateColumns: "1fr auto",
+            alignItems: "center",
+            gap: "4px 10px",
+            color: "var(--muted)",
+            fontSize: 13,
+            fontWeight: 700,
+          }}
+        >
+          <span>Animation frame</span>
+          <output data-testid="animation-frame-number" htmlFor={scrubberId}>
+            {frameText}
+          </output>
+          <input
+            id={scrubberId}
+            data-animation-scrubber="true"
+            type="range"
+            min={1}
+            max={frameCount}
+            step={1}
+            value={frameNumber}
+            aria-label="Animation frame"
+            aria-valuetext={frameText}
+            style={{ ...RANGE_STYLE, gridColumn: "1 / -1" }}
+            onChange={(event) => onFrameChange(Number(event.currentTarget.value) - 1)}
+          />
+        </label>
         <button
           type="button"
           data-playback-control="true"

@@ -30,6 +30,7 @@ afterEach(() => {
 
 function mountControls(scene: SceneSettings = DEFAULT_SCENE_SETTINGS): {
   readonly onMotionChange: ReturnType<typeof vi.fn>;
+  readonly onFrameChange: ReturnType<typeof vi.fn>;
   readonly onPlayingChange: ReturnType<typeof vi.fn>;
   readonly onShowSkeletonDebugChange: ReturnType<typeof vi.fn>;
   readonly onShowMeshDebugChange: ReturnType<typeof vi.fn>;
@@ -37,6 +38,7 @@ function mountControls(scene: SceneSettings = DEFAULT_SCENE_SETTINGS): {
   readonly onBackdropFile: ReturnType<typeof vi.fn>;
 } {
   const onMotionChange = vi.fn();
+  const onFrameChange = vi.fn();
   const onPlayingChange = vi.fn();
   const onShowSkeletonDebugChange = vi.fn();
   const onShowMeshDebugChange = vi.fn();
@@ -51,10 +53,13 @@ function mountControls(scene: SceneSettings = DEFAULT_SCENE_SETTINGS): {
         <MotionControls
           motions={MOTIONS}
           selectedMotion="idle"
+          frameIndex={0}
+          frameCount={120}
           playing={true}
           showSkeletonDebug={false}
           showMeshDebug={false}
           onMotionChange={onMotionChange}
+          onFrameChange={onFrameChange}
           onPlayingChange={onPlayingChange}
           onShowSkeletonDebugChange={onShowSkeletonDebugChange}
           onShowMeshDebugChange={onShowMeshDebugChange}
@@ -69,6 +74,7 @@ function mountControls(scene: SceneSettings = DEFAULT_SCENE_SETTINGS): {
   });
   return {
     onMotionChange,
+    onFrameChange,
     onPlayingChange,
     onShowSkeletonDebugChange,
     onShowMeshDebugChange,
@@ -91,10 +97,13 @@ describe("StudioControls", () => {
       <MotionControls
         motions={MOTIONS}
         selectedMotion="wave"
+        frameIndex={24}
+        frameCount={96}
         playing={false}
         showSkeletonDebug={false}
         showMeshDebug={false}
         onMotionChange={vi.fn()}
+        onFrameChange={vi.fn()}
         onPlayingChange={vi.fn()}
         onShowSkeletonDebugChange={vi.fn()}
         onShowMeshDebugChange={vi.fn()}
@@ -111,10 +120,13 @@ describe("StudioControls", () => {
       <MotionControls
         motions={MOTIONS}
         selectedMotion="wave"
+        frameIndex={24}
+        frameCount={96}
         playing={false}
         showSkeletonDebug={false}
         showMeshDebug={true}
         onMotionChange={vi.fn()}
+        onFrameChange={vi.fn()}
         onPlayingChange={vi.fn()}
         onShowSkeletonDebugChange={vi.fn()}
         onShowMeshDebugChange={vi.fn()}
@@ -127,6 +139,8 @@ describe("StudioControls", () => {
     expect(motionMarkup).toContain("Wave");
     expect(motionMarkup).toContain("Happy dance");
     expect(motionMarkup).toContain("Play animation");
+    expect(motionMarkup).toContain("Frame 25 of 96");
+    expect(motionMarkup).toContain('aria-valuetext="Frame 25 of 96"');
     expect(motionMarkup).toContain("Show skeleton overlay");
     expect(motionMarkup).toContain("Show mesh overlay");
     expect(motionMarkup).not.toContain("Mesh ownership");
@@ -149,6 +163,15 @@ describe("StudioControls", () => {
     const callbacks = mountControls();
 
     act(() => requiredElement<HTMLButtonElement>('[data-motion-id="wave"]').click());
+    const scrubber = requiredElement<HTMLInputElement>('[data-animation-scrubber="true"]');
+    const setInputValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+    if (setInputValue === undefined) {
+      throw new Error("Missing native input value setter");
+    }
+    act(() => {
+      setInputValue.call(scrubber, "25");
+      scrubber.dispatchEvent(new Event("input", { bubbles: true }));
+    });
     act(() => requiredElement<HTMLButtonElement>('[data-playback-control="true"]').click());
     act(() => requiredElement<HTMLButtonElement>('[data-skeleton-debug-control="true"]').click());
     act(() => requiredElement<HTMLButtonElement>('[data-mesh-debug-control="true"]').click());
@@ -162,6 +185,7 @@ describe("StudioControls", () => {
     act(() => input.dispatchEvent(new Event("change", { bubbles: true })));
 
     expect(callbacks.onMotionChange).toHaveBeenCalledWith("wave");
+    expect(callbacks.onFrameChange).toHaveBeenCalledWith(24);
     expect(callbacks.onPlayingChange).toHaveBeenCalledWith(false);
     expect(callbacks.onShowSkeletonDebugChange).toHaveBeenCalledWith(true);
     expect(callbacks.onShowMeshDebugChange).toHaveBeenCalledWith(true);

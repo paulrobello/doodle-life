@@ -230,6 +230,58 @@ test("places motion controls directly below the animated canvas", async ({ page 
   await expect(sceneControls.getByRole("group", { name: "Scene shape" })).toBeVisible();
 });
 
+test("scrubs, reports, and resumes deterministic animation frames", async ({ page }) => {
+  await page.goto("/diagnostics?fixture=1");
+
+  const scrubber = page.getByRole("slider", { name: "Animation frame" });
+  const frameLabel = page.getByTestId("animation-frame-number");
+  const canvas = page.locator(".puppet-stage-frame canvas");
+  await page.getByRole("button", { name: "Pause animation" }).click();
+  await expect(page.getByRole("button", { name: "Play animation" })).toBeVisible();
+  await page.getByRole("button", { name: "Run" }).click();
+  await expect(scrubber).toHaveAttribute("max", "48");
+  await expect(scrubber).toHaveValue("1");
+  await page.getByRole("button", { name: "Wave" }).click();
+
+  await expect(scrubber).toHaveAttribute("min", "1");
+  await expect(scrubber).toHaveAttribute("max", "96");
+  await expect(scrubber).toHaveValue("1");
+  await expect(frameLabel).toHaveText("Frame 1 of 96");
+
+  await scrubber.fill("25");
+  await expect(page.getByRole("button", { name: "Play animation" })).toBeVisible();
+  await expect(scrubber).toHaveAttribute("aria-valuetext", "Frame 25 of 96");
+  await expect(frameLabel).toHaveText("Frame 25 of 96");
+  await expect
+    .poll(async () => {
+      const text = await page.getByTestId("diagnostic-json").textContent();
+      return (JSON.parse(text ?? "null") as { renderer?: { currentTimeMs?: number } }).renderer
+        ?.currentTimeMs;
+    })
+    .toBe(400);
+  const frame25 = await canvas.evaluate((element: HTMLCanvasElement) =>
+    element.toDataURL("image/png"),
+  );
+
+  await scrubber.press("ArrowRight");
+  await expect(scrubber).toHaveValue("26");
+  await expect(frameLabel).toHaveText("Frame 26 of 96");
+  await expect
+    .poll(() => canvas.evaluate((element: HTMLCanvasElement) => element.toDataURL("image/png")))
+    .not.toBe(frame25);
+
+  await page.getByRole("button", { name: "Play animation" }).click();
+  await expect
+    .poll(async () => Number(await scrubber.inputValue()), { timeout: 1_500 })
+    .toBeGreaterThan(26);
+
+  await page.getByRole("button", { name: "Pause animation" }).click();
+  await page.getByRole("button", { name: "Run" }).click();
+  await expect(scrubber).toHaveAttribute("max", "48");
+  await expect(scrubber).toHaveValue("1");
+  await expect(frameLabel).toHaveText("Frame 1 of 48");
+});
+
 test("toggles an animated skeleton debug overlay without changing the default render", async ({
   page,
 }) => {

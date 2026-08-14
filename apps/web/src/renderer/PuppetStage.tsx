@@ -77,6 +77,7 @@ export interface PuppetStageProps {
   readonly sourceCanvas: SourceOnlyCanvas;
   readonly playing: boolean;
   readonly deterministicTimeMs?: number;
+  readonly seekTimeMs?: number;
   readonly backgroundColor: string;
   readonly backdropUrl?: string;
   readonly backdropTransform: StageBackdropTransform;
@@ -91,6 +92,7 @@ export interface PuppetStageProps {
   readonly showRendererBadge?: boolean;
   readonly onCanvasReady?: (canvas: HTMLCanvasElement | null) => void;
   readonly onDiagnostics?: (diagnostics: StageDiagnostics) => void;
+  readonly onPlaybackTimeChange?: (timeMs: number) => void;
 }
 
 interface BackdropAsset {
@@ -661,6 +663,7 @@ export function PuppetStage(props: PuppetStageProps) {
             runtime.transitionStartedAtMs = null;
           }
         }
+        latest.onPlaybackTimeChange?.(sourceTimeMs);
         const voiceLevel = Math.max(0, Math.min(1, latest.voiceLevel ?? 0));
         const voice = applyVoiceDeformation(latest.rig, voiceLevel);
         const blinkSample = sampleBlinkPlayback(
@@ -840,6 +843,24 @@ export function PuppetStage(props: PuppetStageProps) {
       onCanvasReadyRef.current?.(null);
     };
   }, [captionDescriptionId, props.rig, props.sourceCanvas]);
+
+  useEffect(() => {
+    if (runtimeGeneration === 0 || props.seekTimeMs === undefined) {
+      return;
+    }
+    if (!Number.isFinite(props.seekTimeMs) || props.seekTimeMs < 0) {
+      throw new RangeError("Playback seek time must be a non-negative finite number.");
+    }
+    const runtime = runtimeRef.current;
+    if (runtime === null) {
+      return;
+    }
+    runtime.playbackClock = {
+      clipId: props.clip.id,
+      accumulatedMs: props.seekTimeMs,
+      runningSinceMs: null,
+    };
+  }, [props.clip.id, props.seekTimeMs, runtimeGeneration]);
 
   useEffect(() => {
     if (runtimeGeneration === 0) {

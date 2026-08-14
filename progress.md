@@ -298,3 +298,11 @@ Original prompt: it got worse, how is this passing your tests? another reference
 - On the supplied private `doodle-test2.png`, the head moved from `(180, 129)` to the visible neck junction at `(180, 190)`. The hips moved from the shared fallback row at y=356 to independent source points `(170, 329)` and `(204, 324)`, matching the two visible leg-body turns. All 15 joints remain measured with zero template fallbacks.
 - Generic hollow/curved and big-head regressions cover the missing-connector and neck-pivot cases. The source bytes and SHA-256 `5f76cd659a0893eed1822e608bc68aff5cb3e15033295de0009f5350e3620791` remain unchanged, and the private artwork/export were not added to the repository.
 - The exact upload passed headed Chrome inspection, and the required web-game client produced two clean deterministic fixture captures. `make checkall` passes with exit code 0 on isolated port 4222: format, lint, type-check, 219 unit tests, production build, and all 74 applicable browser paths with 76 intentional device skips. The tracked Playwright configuration is restored to canonical port 4221.
+
+## Deterministic animation frame scrubber
+
+- Every studio motion now exposes an accessible, one-based **Frame N of total** scrubber on a fixed 60 fps reporting grid. For example, Wave reports 96 frames, Run reports 48, and Idle reports 120.
+- Pointer or keyboard scrubbing pauses playback and seeks to the exact corresponding source time. In the Wave regression, Frame 25 resolves to 400 ms, ArrowRight advances to Frame 26 with a changed rendered pose, and **Play animation** resumes and loops from the selected frame.
+- Changing motions resets the playhead coherently to Frame 1 and updates the total for the newly selected clip. The interaction is covered in desktop, tablet, and phone browser projects.
+- Headed Chrome inspection confirmed the visible Frame 25 of 96 state, paused playback, and the PixiJS WebGL renderer with zero console errors. The required web-game client produced two clean deterministic fixture captures.
+- `make checkall` passes with exit code 0 on isolated port 4222: format, lint, type-check, 219 unit tests, production build, and all 77 applicable browser paths with 76 intentional device skips. The tracked Playwright configuration is restored to canonical port 4221.

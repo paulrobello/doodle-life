@@ -52,6 +52,27 @@ export interface RevealStudioProps {
 }
 
 const VOICE_PREVIEW_STAGE_SIZE = 720;
+const REPORTING_FRAME_RATE = 60;
+
+function reportingFrameCount(clip: JointMotionClip): number {
+  const sampledFrames = Math.max(1, Math.round((clip.durationMs * REPORTING_FRAME_RATE) / 1_000));
+  return clip.loop ? sampledFrames : sampledFrames + 1;
+}
+
+function reportingFrameIndex(clip: JointMotionClip, timeMs: number): number {
+  const frameCount = reportingFrameCount(clip);
+  const sourceTimeMs = clip.loop
+    ? ((timeMs % clip.durationMs) + clip.durationMs) % clip.durationMs
+    : Math.min(clip.durationMs, Math.max(0, timeMs));
+  const progress = sourceTimeMs / clip.durationMs;
+  return Math.min(frameCount - 1, Math.floor(progress * (clip.loop ? frameCount : frameCount - 1)));
+}
+
+function reportingFrameTimeMs(clip: JointMotionClip, frameIndex: number): number {
+  const frameCount = reportingFrameCount(clip);
+  const divisor = clip.loop ? frameCount : Math.max(1, frameCount - 1);
+  return (Math.min(frameCount - 1, Math.max(0, frameIndex)) / divisor) * clip.durationMs;
+}
 
 export function voicePreviewTransform(
   rig: RigArtifact,
@@ -93,7 +114,23 @@ export function RevealStudio(props: RevealStudioProps) {
     () => createSourceOnlyCanvas(props.artwork, props.analysis.visualMask),
     [props.analysis.visualMask, props.artwork],
   );
+  const clip =
+    props.motions.find((motion) => motion.id === props.selectedMotion) ?? props.motions[0];
+  if (clip === undefined) {
+    throw new Error("The reveal studio requires at least one motion clip.");
+  }
+  const [currentFrameIndex, setCurrentFrameIndex] = useState(() =>
+    reportingFrameIndex(clip, props.deterministicTimeMs ?? 0),
+  );
+  const [seekTimeMs, setSeekTimeMs] = useState<number>();
+  const frameCount = reportingFrameCount(clip);
+  const displayedFrameIndex = Math.min(frameCount - 1, currentFrameIndex);
   const recordingBlob = props.voice.status === "ready" ? props.voice.recording.blob : null;
+
+  useEffect(() => {
+    setCurrentFrameIndex(reportingFrameIndex(clip, props.deterministicTimeMs ?? 0));
+    setSeekTimeMs(undefined);
+  }, [clip, props.deterministicTimeMs]);
 
   useEffect(() => {
     if (recordingBlob === null) {
@@ -213,11 +250,6 @@ export function RevealStudio(props: RevealStudioProps) {
       />
     );
   }
-  const clip =
-    props.motions.find((motion) => motion.id === props.selectedMotion) ?? props.motions[0];
-  if (clip === undefined) {
-    throw new Error("The reveal studio requires at least one motion clip.");
-  }
   const voiceLevel =
     props.voice.status === "ready" && props.voice.playback === "playing"
       ? sampleAmplitudeEnvelope(props.voice.recording.envelope, voicePlaybackTimeMs)
@@ -225,6 +257,27 @@ export function RevealStudio(props: RevealStudioProps) {
   const mouthAvailable =
     props.rig.faceControlRegions?.some((region) => region.name === "mouth") ?? false;
   const focusedVoiceTransform = voicePreviewTransform(props.rig, props.scene.characterTransform);
+  const changeMotion = (motionId: string): void => {
+    setCurrentFrameIndex(0);
+    setSeekTimeMs(undefined);
+    props.onSelectedMotionChange(motionId);
+  };
+  const changeFrame = (frameIndex: number): void => {
+    const nextFrameIndex = Math.min(frameCount - 1, Math.max(0, frameIndex));
+    setCurrentFrameIndex(nextFrameIndex);
+    setSeekTimeMs(reportingFrameTimeMs(clip, nextFrameIndex));
+    props.onPlayingChange(false);
+  };
+  const changePlaying = (playing: boolean): void => {
+    if (playing) {
+      setSeekTimeMs(undefined);
+    }
+    props.onPlayingChange(playing);
+  };
+  const updateDisplayedFrame = (timeMs: number): void => {
+    const nextFrameIndex = reportingFrameIndex(clip, timeMs);
+    setCurrentFrameIndex((current) => (current === nextFrameIndex ? current : nextFrameIndex));
+  };
 
   if (showVoiceWorkspace) {
     return (
@@ -308,6 +361,7 @@ export function RevealStudio(props: RevealStudioProps) {
             sourceCanvas={sourceCanvas}
             playing={props.playing}
             deterministicTimeMs={props.deterministicTimeMs}
+            seekTimeMs={seekTimeMs}
             backgroundColor={props.scene.backgroundColor}
             backdropUrl={props.scene.backdropUrl}
             backdropTransform={props.scene.backdropTransform}
@@ -322,16 +376,20 @@ export function RevealStudio(props: RevealStudioProps) {
             showRendererBadge={false}
             onCanvasReady={props.onCanvasReady}
             onDiagnostics={props.onDiagnostics}
+            onPlaybackTimeChange={updateDisplayedFrame}
           />
 
           <MotionControls
             motions={props.motions}
             selectedMotion={props.selectedMotion}
+            frameIndex={displayedFrameIndex}
+            frameCount={frameCount}
             playing={props.playing}
             showSkeletonDebug={showSkeletonDebug}
             showMeshDebug={showMeshDebug}
-            onMotionChange={props.onSelectedMotionChange}
-            onPlayingChange={props.onPlayingChange}
+            onMotionChange={changeMotion}
+            onFrameChange={changeFrame}
+            onPlayingChange={changePlaying}
             onShowSkeletonDebugChange={setShowSkeletonDebug}
             onShowMeshDebugChange={setShowMeshDebug}
           />
