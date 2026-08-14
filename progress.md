@@ -272,3 +272,13 @@ Original prompt: it got worse, how is this passing your tests? another reference
 - Hover and pointer movement without an active gesture update only the presentation overlay. Headed checks on Drawing and the supplied upload's Cutout, Mesh paint, and Face tabs recorded zero corrections or source changes before painting.
 - Focused component coverage verifies hover visibility, coordinate mapping, selected-size updates, and no Mesh paint commit before pointer down. Headed Chrome captures were inspected for all four editor surfaces, and the required web-game client completed without a console-error artifact.
 - `make checkall` passes with exit code 0 on isolated port 4255: format, lint, type-check, 218 unit tests, production build, and all 74 applicable browser paths with 76 intentional device skips. The tracked Playwright configuration is restored to canonical port 4221.
+
+## Full-torso automatic mesh ownership
+
+- Reopened the prior axial-core ownership fix after the supplied upload showed that its narrow central torso sample missed limb-colored cells along the visible body sides.
+- Filled, meaningfully wide torsos now derive a tapered body envelope from torso length as well as shoulder and hip span. Thin-stick and hollow figures retain their narrow contour-based ownership; triangle ownership uses the complete filled-body envelope, while per-vertex weighting retains only small explicit shoulder and hip seam zones for smooth motion.
+- The regression now checks a bulging torso interior instead of a narrow vertical strip. Before the fix, Left arm, Right arm, Left leg, and Right leg all appeared in that region; focused mesh and Wave tests pass after the correction.
+- On the exact private `doodle-test.png` upload in headed Chrome, the 30 px contour band around the visible torso changed from 222 limb-owned triangle centers to zero. All six body groups remain present elsewhere, the Mesh paint overlay was inspected directly, and the source texture was not edited.
+- The required headed web-game client produced a clean renderer capture, and the exact-upload browser path reported no console errors.
+- The existing thin-stick Wave visual regression remains byte-compatible, proving the filled-body correction does not claim actual stick limbs.
+- `make checkall` passes with exit code 0 on isolated port 4256: format, lint, type-check, 218 unit tests, production build, and all 74 applicable browser paths with 76 intentional device skips. The tracked Playwright configuration is restored to canonical port 4221.

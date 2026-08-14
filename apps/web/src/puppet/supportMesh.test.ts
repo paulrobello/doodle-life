@@ -169,10 +169,14 @@ describe("contour-constrained support mesh", () => {
       mesh,
       (x, y) => ((x - 15) / 4.5) ** 2 + ((y - 7) / 5.5) ** 2 <= 1,
     );
-    const torsoGroups = triangleGroupsInRegion(
-      mesh,
-      (x, y) => y >= 17 && y <= 26 && x >= 13 && x <= 17,
-    );
+    const torsoGroups = triangleGroupsInRegion(mesh, (x, y) => {
+      if (y < 17 || y > 26) {
+        return false;
+      }
+      const progress = (y - 17) / 9;
+      const halfWidth = 3 + Math.sin(progress * Math.PI) * 2.5;
+      return Math.abs(x - 15) <= halfWidth;
+    });
 
     expect(headGroups.length).toBeGreaterThan(0);
     expect(torsoGroups.length).toBeGreaterThan(0);
