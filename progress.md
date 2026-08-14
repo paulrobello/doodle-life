@@ -282,3 +282,11 @@ Original prompt: it got worse, how is this passing your tests? another reference
 - The required headed web-game client produced a clean renderer capture, and the exact-upload browser path reported no console errors.
 - The existing thin-stick Wave visual regression remains byte-compatible, proving the filled-body correction does not claim actual stick limbs.
 - `make checkall` passes with exit code 0 on isolated port 4256: format, lint, type-check, 218 unit tests, production build, and all 74 applicable browser paths with 76 intentional device skips. The tracked Playwright configuration is restored to canonical port 4221.
+
+## Wave neck and shoulder seam continuity
+
+- Replayed the supplied private `doodle-test2.png` upload through automatic rigging. At the active Wave pose, adjacent one-pixel neck and shoulder vertices could retain incompatible torso-only and right-arm-only skin chains, stretching and flipping source-textured triangles into detached shards.
+- Arm-owned boundary vertices now retain their available axial memberships, ambiguous both-arm boundaries suppress shoulder motion continuously, and the six-candidate skinning budget preserves the complete torso, head, and arm candidate set instead of creating top-four cutoff cliffs.
+- The synthetic regression covers an arm-owned both-arm center, a dominant right-shoulder seam, and an arm-owned neck seam while preserving normalized weights and the existing anatomical exclusions.
+- The exact upload passed in headed Chrome at 400 ms and again one 1,600 ms Wave cycle later. The two rendered frames were byte-identical with SHA-256 `2ea7467a6a922958a8ad85d3e18b005372431f62cb8684d80d76abcd316125fe`; the neck, shoulder, raised arm, and hand remained continuously attached with no detached texture triangles or console errors.
+- The private artwork and local project export were not added to the repository. `make checkall` passes with exit code 0 on isolated port 4222: format, lint, type-check, 218 unit tests, production build, and all 74 applicable browser paths with 76 intentional device skips. The tracked Playwright configuration remains on canonical port 4221.

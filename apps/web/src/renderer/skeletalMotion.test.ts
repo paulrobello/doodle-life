@@ -12,6 +12,7 @@ import {
   createFootLockWorkspace,
   createSkeletalRuntime,
   evaluateForwardKinematics,
+  MAX_SKIN_INFLUENCES,
   skinVerticesLinearBlend,
   solveTwoBoneIk,
 } from "./skeletalMotion";
@@ -189,16 +190,16 @@ describe("skeletal forward kinematics", () => {
 });
 
 describe("mesh-geodesic linear blend skinning", () => {
-  it("binds every vertex to at most four nonnegative normalized joint weights", () => {
+  it("binds every vertex to at most six nonnegative normalized joint weights", () => {
     const runtime = createSkeletalRuntime(HAND_AUTHORED_FIXTURE_RIG);
 
     for (let vertex = 0; vertex < runtime.vertexCount; vertex += 1) {
       const count = runtime.skinInfluenceCounts[vertex] ?? 0;
       expect(count).toBeGreaterThan(0);
-      expect(count).toBeLessThanOrEqual(4);
+      expect(count).toBeLessThanOrEqual(MAX_SKIN_INFLUENCES);
       let total = 0;
       for (let influence = 0; influence < count; influence += 1) {
-        const weight = runtime.skinWeights[vertex * 4 + influence] ?? -1;
+        const weight = runtime.skinWeights[vertex * MAX_SKIN_INFLUENCES + influence] ?? -1;
         expect(weight).toBeGreaterThanOrEqual(0);
         total += weight;
       }
@@ -211,7 +212,10 @@ describe("mesh-geodesic linear blend skinning", () => {
     const runtime = createSkeletalRuntime(rig);
     const rightHandVertex = 9;
     const weightedJoints = Array.from(
-      runtime.skinJointIndices.slice(rightHandVertex * 4, rightHandVertex * 4 + 4),
+      runtime.skinJointIndices.slice(
+        rightHandVertex * MAX_SKIN_INFLUENCES,
+        rightHandVertex * MAX_SKIN_INFLUENCES + MAX_SKIN_INFLUENCES,
+      ),
     ).map((index) => rig.skeleton.jointNames[index]);
 
     expect(weightedJoints).toContain("right-hand");
@@ -288,32 +292,85 @@ describe("mesh-geodesic linear blend skinning", () => {
         { bodyGroup: "right-arm", weight: 0.33 },
       ]),
     );
+    const armOwnedVertexIndex = 4;
+    const armOwnedBothArmCenter = createSkeletalRuntime(
+      rigWithOnlyConnectedBodyGroup(
+        rigWithVertexMemberships(armOwnedVertexIndex, [
+          { bodyGroup: "torso", weight: 0.34 },
+          { bodyGroup: "left-arm", weight: 0.33 },
+          { bodyGroup: "right-arm", weight: 0.33 },
+        ]),
+        "right-arm",
+        armOwnedVertexIndex,
+      ),
+    );
+    const armOwnedDominantRightSeam = createSkeletalRuntime(
+      rigWithOnlyConnectedBodyGroup(
+        rigWithVertexMemberships(armOwnedVertexIndex, [
+          { bodyGroup: "right-arm", weight: 0.39 },
+          { bodyGroup: "torso", weight: 0.38 },
+          { bodyGroup: "left-arm", weight: 0.23 },
+        ]),
+        "right-arm",
+        armOwnedVertexIndex,
+      ),
+    );
+    const armOwnedNeckSeam = createSkeletalRuntime(
+      rigWithConnectedBodyGroup(
+        rigWithOnlyConnectedBodyGroup(
+          rigWithVertexMemberships(armOwnedVertexIndex, [
+            { bodyGroup: "right-arm", weight: 0.43 },
+            { bodyGroup: "torso", weight: 0.34 },
+            { bodyGroup: "head", weight: 0.23 },
+          ]),
+          "right-arm",
+          armOwnedVertexIndex,
+        ),
+        "torso",
+        6,
+      ),
+    );
     const wave = jointClipById(createCuratedJointMotionLibrary(), "wave");
     const rotations = sampleRigLocalRotations(exclusiveTorso, wave, wave.durationMs / 2);
     const rightShoulder = jointIndex(exclusiveTorso.rig, "right-shoulder");
     const rotationsWithoutShoulder = new Float32Array(rotations);
     rotationsWithoutShoulder[rightShoulder] = 0;
     const offset = vertexIndex * 2;
-    const shoulderDisplacement = (runtime: ReturnType<typeof createSkeletalRuntime>): number => {
+    const shoulderDisplacement = (
+      runtime: ReturnType<typeof createSkeletalRuntime>,
+      targetVertexIndex = vertexIndex,
+    ): number => {
       const waveVertices = skinWithLocalRotations(runtime, rotations);
       const withoutShoulder = skinWithLocalRotations(runtime, rotationsWithoutShoulder);
+      const targetOffset = targetVertexIndex * 2;
       return pointDistance(
-        waveVertices.subarray(offset, offset + 2),
-        withoutShoulder.subarray(offset, offset + 2),
+        waveVertices.subarray(targetOffset, targetOffset + 2),
+        withoutShoulder.subarray(targetOffset, targetOffset + 2),
       );
     };
 
     expect(Math.abs(rotations[rightShoulder] ?? 0)).toBeGreaterThan(0.8);
-    for (const excluded of [
-      exclusiveTorso,
-      directHeadArm,
-      bothArmCenter,
-      hiddenHeadAdjacency,
-      hiddenBothArmCenter,
-    ]) {
-      expect(jointInfluence(excluded, vertexIndex, "right-shoulder")).toBe(0);
-      expect(shoulderDisplacement(excluded)).toBeLessThan(1e-5);
+    for (const [label, excluded] of [
+      ["exclusive torso", exclusiveTorso],
+      ["direct head-arm adjacency", directHeadArm],
+      ["both-arm center", bothArmCenter],
+      ["hidden head adjacency", hiddenHeadAdjacency],
+      ["hidden both-arm center", hiddenBothArmCenter],
+    ] as const) {
+      expect(jointInfluence(excluded, vertexIndex, "right-shoulder"), label).toBe(0);
+      expect(shoulderDisplacement(excluded), label).toBeLessThan(1e-5);
     }
+    expect(jointInfluence(armOwnedBothArmCenter, armOwnedVertexIndex, "right-shoulder")).toBe(0);
+    expect(shoulderDisplacement(armOwnedBothArmCenter, armOwnedVertexIndex)).toBeLessThan(1e-5);
+    expect(
+      jointInfluence(armOwnedDominantRightSeam, armOwnedVertexIndex, "right-shoulder"),
+    ).toBeGreaterThan(0);
+    expect(shoulderDisplacement(armOwnedDominantRightSeam, armOwnedVertexIndex)).toBeGreaterThan(1);
+    expect(jointInfluence(armOwnedNeckSeam, armOwnedVertexIndex, "right-shoulder")).toBeGreaterThan(
+      0,
+    );
+    expect(shoulderDisplacement(armOwnedNeckSeam, armOwnedVertexIndex)).toBeGreaterThan(1);
+    expect(armOwnedNeckSeam.skinInfluenceCounts[armOwnedVertexIndex]).toBe(5);
     expect(jointInfluence(bothArmCenter, vertexIndex, "left-shoulder")).toBe(0);
     expect(jointInfluence(mixedSeam, vertexIndex, "right-shoulder")).toBeGreaterThan(0);
     expect(shoulderDisplacement(mixedSeam)).toBeGreaterThan(1);
@@ -461,6 +518,26 @@ function rigWithConnectedBodyGroup(
   };
 }
 
+function rigWithOnlyConnectedBodyGroup(
+  rig: RigArtifact,
+  bodyGroup: string,
+  vertexIndex: number,
+): RigArtifact {
+  return {
+    ...rig,
+    mesh: {
+      ...rig.mesh,
+      bodyGroupPerTriangle: rig.mesh.bodyGroupPerTriangle.map((current, triangleIndex) =>
+        rig.mesh.triangleIndices
+          .slice(triangleIndex * 3, triangleIndex * 3 + 3)
+          .includes(vertexIndex)
+          ? bodyGroup
+          : current,
+      ),
+    },
+  };
+}
+
 function leftArmInfluence(
   runtime: ReturnType<typeof createSkeletalRuntime>,
   vertexIndex: number,
@@ -469,7 +546,7 @@ function leftArmInfluence(
   let total = 0;
   const count = runtime.skinInfluenceCounts[vertexIndex] ?? 0;
   for (let influenceIndex = 0; influenceIndex < count; influenceIndex += 1) {
-    const offset = vertexIndex * 4 + influenceIndex;
+    const offset = vertexIndex * MAX_SKIN_INFLUENCES + influenceIndex;
     const jointName = runtime.rig.skeleton.jointNames[runtime.skinJointIndices[offset] ?? -1];
     if (jointName !== undefined && leftArmJoints.has(jointName)) {
       total += runtime.skinWeights[offset] ?? 0;
@@ -491,7 +568,7 @@ function bodyGroupInfluence(
   let total = 0;
   const count = runtime.skinInfluenceCounts[vertexIndex] ?? 0;
   for (let influenceIndex = 0; influenceIndex < count; influenceIndex += 1) {
-    const offset = vertexIndex * 4 + influenceIndex;
+    const offset = vertexIndex * MAX_SKIN_INFLUENCES + influenceIndex;
     const jointName = runtime.rig.skeleton.jointNames[runtime.skinJointIndices[offset] ?? -1];
     if (jointName !== undefined && groupJoints.has(jointName)) {
       total += runtime.skinWeights[offset] ?? 0;
@@ -508,7 +585,7 @@ function jointInfluence(
   let total = 0;
   const count = runtime.skinInfluenceCounts[vertexIndex] ?? 0;
   for (let influenceIndex = 0; influenceIndex < count; influenceIndex += 1) {
-    const offset = vertexIndex * 4 + influenceIndex;
+    const offset = vertexIndex * MAX_SKIN_INFLUENCES + influenceIndex;
     const influenceName = runtime.rig.skeleton.jointNames[runtime.skinJointIndices[offset] ?? -1];
     if (influenceName === jointName) {
       total += runtime.skinWeights[offset] ?? 0;
@@ -524,7 +601,7 @@ function normalizedInfluenceTotal(
   let total = 0;
   const count = runtime.skinInfluenceCounts[vertexIndex] ?? 0;
   for (let influenceIndex = 0; influenceIndex < count; influenceIndex += 1) {
-    total += runtime.skinWeights[vertexIndex * 4 + influenceIndex] ?? 0;
+    total += runtime.skinWeights[vertexIndex * MAX_SKIN_INFLUENCES + influenceIndex] ?? 0;
   }
   return total;
 }

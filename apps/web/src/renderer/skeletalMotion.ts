@@ -6,7 +6,7 @@ import {
   sampleJointMotionClip,
 } from "@doodle-life/rig-format";
 
-const MAX_SKIN_INFLUENCES = 4;
+export const MAX_SKIN_INFLUENCES = 6;
 export const FOOT_CONTACT_TRANSITION_MS = 80;
 
 const BODY_GROUP_JOINTS: Readonly<Record<string, readonly string[]>> = {
@@ -466,14 +466,24 @@ function bodyGroupMembershipsByVertex(
   if (rig.mesh.bodyGroupMembershipsPerVertex !== undefined) {
     return rig.mesh.bodyGroupMembershipsPerVertex.map((memberships, vertexIndex) => {
       const ownedGroups = bodyGroups[vertexIndex] ?? new Set<string>();
+      const skinningGroups = new Set(ownedGroups);
+      if ([...ownedGroups].some((bodyGroup) => ARM_BODY_GROUPS.has(bodyGroup))) {
+        for (const { bodyGroup } of memberships) {
+          if (bodyGroup === "head" || bodyGroup === "torso") {
+            skinningGroups.add(bodyGroup);
+          }
+        }
+      }
       const anatomicalMemberships = anatomicallyOwnedSkinningMemberships(memberships);
       const ownedMemberships = anatomicalMemberships.filter(({ bodyGroup }) =>
-        ownedGroups.has(bodyGroup),
+        skinningGroups.has(bodyGroup),
       );
       const usable =
         ownedMemberships.length > 0
           ? ownedMemberships
-          : [...ownedGroups].map((bodyGroup) => ({ bodyGroup, weight: 1 }));
+          : anatomicalMemberships.length > 0
+            ? anatomicalMemberships
+            : [...ownedGroups].map((bodyGroup) => ({ bodyGroup, weight: 1 }));
       return normalizeMembershipWeights(usable);
     });
   }
@@ -491,13 +501,42 @@ function normalizeSkinningMemberships(
 function anatomicallyOwnedSkinningMemberships(
   memberships: readonly BodyGroupMembership[],
 ): readonly BodyGroupMembership[] {
-  const armCount = memberships.filter(({ bodyGroup }) => ARM_BODY_GROUPS.has(bodyGroup)).length;
-  const hasHead = memberships.some(({ bodyGroup }) => bodyGroup === "head");
+  const armMemberships = memberships
+    .filter(({ bodyGroup }) => ARM_BODY_GROUPS.has(bodyGroup))
+    .sort((left, right) => right.weight - left.weight);
+  const strongestArm = armMemberships[0];
+  const secondArm = armMemberships[1];
+  const headMembership = memberships.find(({ bodyGroup }) => bodyGroup === "head");
   const hasTorso = memberships.some(({ bodyGroup }) => bodyGroup === "torso");
-  // Triangle adjacency can join unrelated outlines; only a torso-to-one-arm boundary is a seam.
-  return (hasHead && armCount > 0) || (hasTorso && armCount > 1)
-    ? memberships.filter(({ bodyGroup }) => !ARM_BODY_GROUPS.has(bodyGroup))
-    : memberships;
+  if (strongestArm === undefined) {
+    return memberships;
+  }
+  let armScale = 1;
+  if (headMembership !== undefined) {
+    armScale = hasTorso ? dominanceScale(strongestArm.weight, headMembership.weight) : 0;
+  }
+  if (hasTorso && secondArm !== undefined) {
+    armScale = Math.min(armScale, dominanceScale(strongestArm.weight, secondArm.weight));
+  }
+  return memberships.flatMap((membership) => {
+    if (!ARM_BODY_GROUPS.has(membership.bodyGroup)) {
+      return [membership];
+    }
+    if (
+      armScale <= 0 ||
+      (hasTorso && secondArm !== undefined && membership.bodyGroup !== strongestArm.bodyGroup)
+    ) {
+      return [];
+    }
+    return [{ ...membership, weight: membership.weight * armScale }];
+  });
+}
+
+function dominanceScale(strongestWeight: number, competingWeight: number): number {
+  if (competingWeight <= 0) {
+    return 1;
+  }
+  return Math.max(0, Math.min(1, strongestWeight / competingWeight - 1));
 }
 
 function normalizeMembershipWeights(
