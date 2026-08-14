@@ -459,36 +459,49 @@ function inferJointPoints(
   }
   if (hasSeparatedLegs && hipSpan !== null) {
     const refineLegSplits = hipSpan.right - hipSpan.left >= Math.max(8, bounds.width * 0.04);
-    const hipY =
-      findLowerBodyJunctionY(analysis.visualMask, sourceWidth, bounds, hipSpan) ??
-      bounds.y + points[9].y * (bounds.height - 1);
+    const sharedHipY = findLowerBodyJunctionY(analysis.visualMask, sourceWidth, bounds, hipSpan);
+    const leftHipTurn =
+      sharedHipY === null
+        ? findLowerBodyContourTurn(analysis.visualMask, sourceWidth, bounds, "left")
+        : null;
+    const rightHipTurn =
+      sharedHipY === null
+        ? findLowerBodyContourTurn(analysis.visualMask, sourceWidth, bounds, "right")
+        : null;
+    const defaultHipY = bounds.y + points[9].y * (bounds.height - 1);
+    const leftHipY = leftHipTurn?.y ?? sharedHipY ?? defaultHipY;
+    const rightHipY = rightHipTurn?.y ?? sharedHipY ?? defaultHipY;
     const centerX = (hipSpan.left + hipSpan.right) / 2;
     const leftHipX =
+      leftHipTurn?.x ??
       findLowerLimbAttachmentX(
         analysis.visualMask,
         sourceWidth,
         bounds,
-        hipY,
+        leftHipY,
         centerX,
         "left",
         refineLegSplits,
-      ) ?? hipSpan.left;
+      ) ??
+      hipSpan.left;
     const rightHipX =
+      rightHipTurn?.x ??
       findLowerLimbAttachmentX(
         analysis.visualMask,
         sourceWidth,
         bounds,
-        hipY,
+        rightHipY,
         centerX,
         "right",
         refineLegSplits,
-      ) ?? hipSpan.right;
+      ) ??
+      hipSpan.right;
     recordMeasurement(
       9,
       {
         ...points[9],
         x: normalizedX(leftHipX, bounds),
-        y: normalizedY(hipY, bounds),
+        y: normalizedY(leftHipY, bounds),
       },
       0.84,
     );
@@ -497,7 +510,7 @@ function inferJointPoints(
       {
         ...points[12],
         x: normalizedX(rightHipX, bounds),
-        y: normalizedY(hipY, bounds),
+        y: normalizedY(rightHipY, bounds),
       },
       0.84,
     );
@@ -515,7 +528,7 @@ function inferJointPoints(
       sourceWidth,
       bounds,
       leftHipX,
-      hipY,
+      leftHipY,
       centerX,
       "left",
     );
@@ -528,7 +541,7 @@ function inferJointPoints(
       sourceWidth,
       bounds,
       rightHipX,
-      hipY,
+      rightHipY,
       centerX,
       "right",
     );
@@ -537,19 +550,21 @@ function inferJointPoints(
       recordMeasurement(14, normalizedPoint(rightLeg.foot, bounds), 0.76);
     }
   }
-  const headCenterX = findHeadCenter(analysis.visualMask, sourceWidth, bounds, torsoCenterX);
-  if (headCenterX !== null) {
-    recordMeasurement(2, { ...points[2], x: normalizedX(headCenterX, bounds) }, 0.72);
-  } else {
-    points[2] = { ...points[2], x: normalizedX(torsoCenterX, bounds) };
-  }
-  if (
-    (rasterSkeleton?.terminalBranches.length ?? 0) > 0 &&
-    rasterSkeleton?.headCenter !== null &&
-    rasterSkeleton?.headCenter !== undefined
-  ) {
-    recordMeasurement(2, normalizedPoint(rasterSkeleton.headCenter, bounds), 0.88);
-  }
+  const detectedHeadCenterX = findHeadCenter(
+    analysis.visualMask,
+    sourceWidth,
+    bounds,
+    torsoCenterX,
+  );
+  const rasterHeadCenterX =
+    (rasterSkeleton?.terminalBranches.length ?? 0) > 0 ? rasterSkeleton?.headCenter?.x : undefined;
+  const headCenterX = rasterHeadCenterX ?? detectedHeadCenterX ?? torsoCenterX;
+  const headBottomY = findHeadBottom(analysis.visualMask, sourceWidth, bounds, headCenterX);
+  recordMeasurement(
+    2,
+    normalizedPoint({ x: headCenterX, y: headBottomY }, bounds),
+    rasterHeadCenterX === undefined ? 0.72 : 0.88,
+  );
   for (const branch of rasterSkeleton?.terminalBranches ?? []) {
     if ((branch.kind === "left-leg" || branch.kind === "right-leg") && !hasSeparatedLegs) {
       continue;
@@ -1172,6 +1187,73 @@ function findLowerBodyJunctionY(
     }
   }
   return null;
+}
+
+function findLowerBodyContourTurn(
+  mask: Uint8ClampedArray,
+  sourceWidth: number,
+  bounds: NonNullable<LocalArtworkAnalysis["bounds"]>,
+  side: "left" | "right",
+): PixelPoint | null {
+  const centerX = bounds.x + (bounds.width - 1) / 2;
+  const minimumX = side === "left" ? bounds.x : Math.ceil(centerX);
+  const maximumX = side === "left" ? Math.floor(centerX) : bounds.x + bounds.width - 1;
+  const minimumY = Math.round(bounds.y + 0.48 * (bounds.height - 1));
+  const maximumY = Math.round(bounds.y + 0.76 * (bounds.height - 1));
+  const maximumRunWidth = Math.max(5, bounds.width * 0.08);
+  const samples: PixelPoint[] = [];
+
+  for (let y = minimumY; y <= maximumY; y += 1) {
+    const runs = foregroundRuns(mask, sourceWidth, y, minimumX, maximumX).filter(
+      (run) => run.right - run.left + 1 <= maximumRunWidth,
+    );
+    const contourRun = side === "left" ? runs[0] : runs.at(-1);
+    if (contourRun !== undefined) {
+      samples.push({ x: (contourRun.left + contourRun.right) / 2, y });
+    }
+  }
+  const comparisonOffset = Math.max(4, Math.round(bounds.height * 0.018));
+  const minimumTurn = Math.max(0.75, bounds.width * 0.004);
+  const maximumContourStep = Math.max(3, bounds.width * 0.025);
+  let best: { point: PixelPoint; score: number } | null = null;
+
+  for (const [sampleIndex, sample] of samples.entries()) {
+    const previous = samples[sampleIndex - 1];
+    const next = samples[sampleIndex + 1];
+    if (
+      previous === undefined ||
+      next === undefined ||
+      previous.y < sample.y - 2 ||
+      next.y > sample.y + 2 ||
+      Math.abs(sample.x - previous.x) > maximumContourStep ||
+      Math.abs(next.x - sample.x) > maximumContourStep
+    ) {
+      continue;
+    }
+    const above = samples.filter(
+      (candidate) =>
+        candidate.y >= sample.y - comparisonOffset * 2 &&
+        candidate.y <= sample.y - comparisonOffset,
+    );
+    const below = samples.filter(
+      (candidate) =>
+        candidate.y >= sample.y + comparisonOffset &&
+        candidate.y <= sample.y + comparisonOffset * 2,
+    );
+    if (above.length === 0 || below.length === 0) {
+      continue;
+    }
+    const aboveX = median(above.map((candidate) => candidate.x));
+    const belowX = median(below.map((candidate) => candidate.x));
+    const score =
+      side === "left"
+        ? Math.min(sample.x - aboveX, sample.x - belowX)
+        : Math.min(aboveX - sample.x, belowX - sample.x);
+    if (score >= minimumTurn && (best === null || score > best.score)) {
+      best = { point: sample, score };
+    }
+  }
+  return best?.point ?? null;
 }
 
 function traceLowerLimb(

@@ -64,7 +64,7 @@ describe("uploaded raster skeleton analysis", () => {
     expectJointNear(rig, "right-shoulder", 105, 150, 10);
     expectJointNear(rig, "right-elbow", 120, 158, 10);
     expectJointNear(rig, "right-hand", 125, 215, 8);
-    expectJointNear(rig, "head", 90, 50, 10);
+    expectJointNear(rig, "head", 90, 91, 10);
     expect(rig.models.poseVersion).toBe("doodle-life-mask-skeleton-v1");
     expect(rig.sourceDrawing).toBeUndefined();
     expect(artwork.sourceHash).toBe(sourceHash);

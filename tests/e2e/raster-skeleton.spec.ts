@@ -41,7 +41,7 @@ test("places a big-head upload's hanging arms from its raster skeleton", async (
   await expectJointNear(confirmation, "right shoulder", 105, 150, 5);
   await expectJointNear(confirmation, "right elbow", 125, 164, 5);
   await expectJointNear(confirmation, "right hand", 125, 215, 8);
-  await expectJointNear(confirmation, "head", 90, 50, 10);
+  await expectJointNear(confirmation, "head", 90, 91, 10);
 
   await page.evaluate(() => document.fonts.ready);
   await confirmation.screenshot({ path: testInfo.outputPath("raster-skeleton-joints.png") });

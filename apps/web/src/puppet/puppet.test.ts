@@ -488,7 +488,7 @@ describe("automatic puppet rig", () => {
     const artwork = await createOutstretchedReferenceFigureArtwork(220, 360);
     const rig = await createAutomaticRig(artwork, analyzeArtworkLocally(artwork));
 
-    expectJointNear(rig, "head", 110, 74, 8);
+    expectJointNear(rig, "head", 110, 104, 8);
     expectJointNear(rig, "torso", 110, 145, 8);
     expectJointNear(rig, "left-shoulder", 90, 165, 8);
     expectJointNear(rig, "left-elbow", 50, 175, 8);
@@ -503,6 +503,25 @@ describe("automatic puppet rig", () => {
     expectJointNear(rig, "left-foot", 93, 328, 8);
     expectJointNear(rig, "right-knee", 125, 285, 8);
     expectJointNear(rig, "right-foot", 127, 328, 8);
+  });
+
+  it("anchors independent hip turns when the lower torso has no horizontal connector", async () => {
+    const artwork = await createCurvedHipAttachmentArtwork();
+    const sourceBytes = new Uint8ClampedArray(artwork.data);
+    const sourceHash = artwork.sourceHash;
+    const rig = await createAutomaticRig(artwork, analyzeArtworkLocally(artwork));
+
+    expectJointNear(rig, "head", 110, 85, 6);
+    expectJointNear(rig, "left-hip", 95, 225, 6);
+    expectJointNear(rig, "right-hip", 120, 220, 6);
+    expect(rig.faceControlRegions?.map((region) => region.name)).toEqual([
+      "left-eye",
+      "right-eye",
+      "mouth",
+    ]);
+    expect(rig.artifacts.originalTexture.contentHash).toBe(`sha256:${sourceHash}`);
+    expect(artwork.sourceHash).toBe(sourceHash);
+    expect(artwork.data).toEqual(sourceBytes);
   });
 
   it("labels inner arm mesh cells from the inferred skeleton instead of fixed screen thirds", async () => {
@@ -1313,6 +1332,33 @@ async function createOutstretchedReferenceFigureArtwork(
   drawThickSegment(data, width, height, 120, 245, 125, 285, 3, color);
   drawThickSegment(data, width, height, 125, 285, 127, 328, 3, color);
   drawThickSegment(data, width, height, 127, 328, 155, 328, 3, color);
+  return createCanonicalArtwork({ width, height, data });
+}
+
+async function createCurvedHipAttachmentArtwork(): Promise<CanonicalArtwork> {
+  const width = 220;
+  const height = 340;
+  const data = new Uint8ClampedArray(width * height * 4);
+  const ink = [45, 30, 60, 255] as const;
+  drawRing(data, width, height, 110, 55, 30, 3, ink);
+  drawThickSegment(data, width, height, 110, 85, 110, 115, 3, ink);
+  drawThickSegment(data, width, height, 85, 130, 20, 130, 3, ink);
+  drawThickSegment(data, width, height, 135, 130, 200, 130, 3, ink);
+  drawThickSegment(data, width, height, 85, 130, 80, 195, 3, ink);
+  drawThickSegment(data, width, height, 80, 195, 95, 225, 3, ink);
+  drawThickSegment(data, width, height, 135, 130, 140, 190, 3, ink);
+  drawThickSegment(data, width, height, 140, 190, 120, 220, 3, ink);
+  drawThickSegment(data, width, height, 95, 225, 108, 235, 3, ink);
+  drawThickSegment(data, width, height, 108, 235, 120, 220, 3, ink);
+  drawThickSegment(data, width, height, 95, 225, 88, 275, 3, ink);
+  drawThickSegment(data, width, height, 88, 275, 82, 325, 3, ink);
+  drawThickSegment(data, width, height, 82, 325, 62, 325, 3, ink);
+  drawThickSegment(data, width, height, 120, 220, 130, 270, 3, ink);
+  drawThickSegment(data, width, height, 130, 270, 135, 325, 3, ink);
+  drawThickSegment(data, width, height, 135, 325, 155, 325, 3, ink);
+  drawThickSegment(data, width, height, 99, 52, 103, 52, 2, [43, 138, 198, 255]);
+  drawThickSegment(data, width, height, 117, 52, 121, 52, 2, [43, 138, 198, 255]);
+  drawThickSegment(data, width, height, 101, 69, 119, 69, 2, [240, 100, 85, 255]);
   return createCanonicalArtwork({ width, height, data });
 }
 

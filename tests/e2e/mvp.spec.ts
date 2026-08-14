@@ -2032,7 +2032,7 @@ test("places the automatic outstretched skeleton at anatomical branch points", a
   requireDesktop(testInfo);
   const preview = await openAutomaticOutstretchedReferenceJoints(page);
   const expected = new Map<string, readonly [number, number]>([
-    ["head", [110, 74]],
+    ["head", [110, 104]],
     ["torso", [110, 145]],
     ["left shoulder", [90, 165]],
     ["left elbow", [50, 175]],
@@ -2068,7 +2068,7 @@ test("places the automatic outstretched skeleton at anatomical branch points", a
   const pelvis = actual.get("pelvis") ?? [0, 0];
   const leftHip = actual.get("left hip") ?? [0, 0];
   const rightHip = actual.get("right hip") ?? [0, 0];
-  expect(torso[1]).toBeGreaterThan(head[1] + 50);
+  expect(torso[1]).toBeGreaterThan(head[1] + 30);
   expect(torso[0]).toBeGreaterThan(leftShoulder[0]);
   expect(torso[0]).toBeLessThan(rightShoulder[0]);
   expect(leftShoulder[1]).toBeGreaterThan(torso[1]);
