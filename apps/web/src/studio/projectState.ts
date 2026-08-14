@@ -1,5 +1,7 @@
 import {
+  type BodyGroupMembership,
   type FaceControlRegion,
+  type MeshContract,
   parseRigArtifact,
   type RigArtifact,
 } from "@doodle-life/rig-format";
@@ -15,6 +17,8 @@ import {
   type CorrectionState,
   type FacePaintStroke,
   isCorrectionStateDirty,
+  type MeshPaintStroke,
+  type NormalizedPoint,
   type NormalizedRect,
   type VisualMaskEdit,
 } from "../components";
@@ -104,12 +108,16 @@ export async function createAcceptedCharacter(
     const jointIndex = automaticRig.skeleton.jointNames.indexOf(jointName);
     return jointIndex >= 0 && automaticRig.skeleton.enabledFlags[jointIndex];
   });
-  const mesh = createSupportMesh(
-    artwork.width,
-    artwork.height,
-    analysis.supportMask,
-    restPositions,
-    hasSeparatedLegs,
+  const mesh = applyMeshPaintCorrections(
+    createSupportMesh(
+      artwork.width,
+      artwork.height,
+      analysis.supportMask,
+      restPositions,
+      hasSeparatedLegs,
+    ),
+    artwork,
+    corrections.meshPaintStrokes,
   );
   const correctedRig = parseRigArtifact({
     ...automaticRig,
@@ -126,6 +134,127 @@ export async function createAcceptedCharacter(
     faceControlRegions: correctedFaceRegions({ ...automaticRig, mesh }, artwork, corrections),
   });
   return { analysis, rig: correctedRig };
+}
+
+export function applyMeshPaintCorrections(
+  mesh: MeshContract,
+  artwork: Pick<CanonicalArtwork, "width" | "height">,
+  strokes: readonly MeshPaintStroke[],
+): MeshContract {
+  if (strokes.length === 0) {
+    return mesh;
+  }
+
+  const bodyGroupPerTriangle = [...mesh.bodyGroupPerTriangle];
+  for (let triangleIndex = 0; triangleIndex < bodyGroupPerTriangle.length; triangleIndex += 1) {
+    const triangle = trianglePoints(mesh, triangleIndex);
+    if (triangle === null) {
+      continue;
+    }
+    for (const stroke of strokes) {
+      if (meshStrokeTouchesTriangle(stroke, triangle, artwork)) {
+        bodyGroupPerTriangle[triangleIndex] = stroke.bodyGroup;
+      }
+    }
+  }
+
+  return {
+    ...mesh,
+    bodyGroupPerTriangle,
+    bodyGroupMembershipsPerVertex: membershipsFromTriangleOwnership(mesh, bodyGroupPerTriangle),
+  };
+}
+
+type MeshTriangle = readonly [NormalizedPoint, NormalizedPoint, NormalizedPoint];
+
+function trianglePoints(mesh: MeshContract, triangleIndex: number): MeshTriangle | null {
+  const points = [0, 1, 2].map((corner): NormalizedPoint | null => {
+    const vertexIndex = mesh.triangleIndices[triangleIndex * 3 + corner];
+    const x = vertexIndex === undefined ? undefined : mesh.restPositions[vertexIndex * 2];
+    const y = vertexIndex === undefined ? undefined : mesh.restPositions[vertexIndex * 2 + 1];
+    return x === undefined || y === undefined ? null : { x, y };
+  });
+  const [a, b, c] = points;
+  return a === null ||
+    a === undefined ||
+    b === null ||
+    b === undefined ||
+    c === null ||
+    c === undefined
+    ? null
+    : [a, b, c];
+}
+
+function meshStrokeTouchesTriangle(
+  stroke: MeshPaintStroke,
+  triangle: MeshTriangle,
+  artwork: Pick<CanonicalArtwork, "width" | "height">,
+): boolean {
+  const radius = Math.max(1, stroke.radius * Math.min(artwork.width, artwork.height));
+  const [a, b, c] = triangle;
+  const centroid = { x: (a.x + b.x + c.x) / 3, y: (a.y + b.y + c.y) / 3 };
+  for (let pointIndex = 0; pointIndex < stroke.points.length; pointIndex += 1) {
+    const normalizedStart = stroke.points[Math.max(0, pointIndex - 1)];
+    const normalizedEnd = stroke.points[pointIndex];
+    if (normalizedStart === undefined || normalizedEnd === undefined) {
+      continue;
+    }
+    const start = {
+      x: normalizedStart.x * artwork.width,
+      y: normalizedStart.y * artwork.height,
+    };
+    const end = { x: normalizedEnd.x * artwork.width, y: normalizedEnd.y * artwork.height };
+    if (
+      pointInsideTriangle(start, triangle) ||
+      pointInsideTriangle(end, triangle) ||
+      [a, b, c, centroid].some(
+        (point) => distanceToSegment(point.x, point.y, start.x, start.y, end.x, end.y) <= radius,
+      )
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function pointInsideTriangle(point: NormalizedPoint, [a, b, c]: MeshTriangle): boolean {
+  const edge = (start: NormalizedPoint, end: NormalizedPoint): number =>
+    (point.x - end.x) * (start.y - end.y) - (start.x - end.x) * (point.y - end.y);
+  const first = edge(a, b);
+  const second = edge(b, c);
+  const third = edge(c, a);
+  return !(
+    (first < -1e-6 || second < -1e-6 || third < -1e-6) &&
+    (first > 1e-6 || second > 1e-6 || third > 1e-6)
+  );
+}
+
+function membershipsFromTriangleOwnership(
+  mesh: MeshContract,
+  bodyGroupPerTriangle: readonly string[],
+): readonly (readonly BodyGroupMembership[])[] {
+  const counts = Array.from(
+    { length: mesh.restPositions.length / 2 },
+    (): Map<string, number> => new Map(),
+  );
+  bodyGroupPerTriangle.forEach((bodyGroup, triangleIndex) => {
+    for (let corner = 0; corner < 3; corner += 1) {
+      const vertexIndex = mesh.triangleIndices[triangleIndex * 3 + corner];
+      const vertexCounts = vertexIndex === undefined ? undefined : counts[vertexIndex];
+      if (vertexCounts !== undefined) {
+        vertexCounts.set(bodyGroup, (vertexCounts.get(bodyGroup) ?? 0) + 1);
+      }
+    }
+  });
+  return counts.map((vertexCounts, vertexIndex) => {
+    const total = [...vertexCounts.values()].reduce((sum, count) => sum + count, 0);
+    if (total === 0) {
+      return mesh.bodyGroupMembershipsPerVertex?.[vertexIndex] ?? [];
+    }
+    return [...vertexCounts]
+      .sort(([left], [right]) => left.localeCompare(right))
+      .map(([bodyGroup, count]) => ({ bodyGroup, weight: count / total }));
+  });
 }
 
 export function correctionJointsFromRig(

@@ -2,6 +2,8 @@ import type {
   CorrectionState,
   FacePaintStroke,
   FaceRegionName,
+  MeshBodyGroup,
+  MeshPaintStroke,
   NormalizedPoint,
   NormalizedRect,
   VisualMaskPaintMode,
@@ -229,6 +231,38 @@ function parseCorrections(value: unknown): CorrectionState {
   if (facePaintStrokes.some((stroke) => stroke.id >= nextFacePaintStrokeId)) {
     throw new Error("Project next face paint stroke ID must follow every existing stroke ID.");
   }
+  const meshPaintStrokeValues = corrections.meshPaintStrokes ?? [];
+  if (!Array.isArray(meshPaintStrokeValues)) {
+    throw new Error("Project mesh paint strokes must be an array.");
+  }
+  const meshStrokeIds = new Set<number>();
+  const meshPaintStrokes: MeshPaintStroke[] = meshPaintStrokeValues.map((value, strokeIndex) => {
+    const label = `Project mesh paint stroke ${strokeIndex}`;
+    const stroke = record(value, label);
+    const id = integer(stroke.id, `${label}.id`, 1);
+    if (meshStrokeIds.has(id)) {
+      throw new Error("Project mesh paint stroke IDs must be unique.");
+    }
+    meshStrokeIds.add(id);
+    if (!Array.isArray(stroke.points) || stroke.points.length === 0) {
+      throw new Error(`${label}.points must contain at least one point.`);
+    }
+    return {
+      id,
+      bodyGroup: meshBodyGroup(stroke.bodyGroup, `${label}.bodyGroup`),
+      radius: finiteNumber(stroke.radius, `${label}.radius`, 0, 1),
+      points: stroke.points.map((point, pointIndex) =>
+        normalizedPoint(point, `${label}.points[${pointIndex}]`),
+      ),
+    };
+  });
+  const nextMeshPaintStrokeId =
+    corrections.nextMeshPaintStrokeId === undefined && corrections.meshPaintStrokes === undefined
+      ? 1
+      : integer(corrections.nextMeshPaintStrokeId, "Project next mesh paint stroke ID", 1);
+  if (meshPaintStrokes.some((stroke) => stroke.id >= nextMeshPaintStrokeId)) {
+    throw new Error("Project next mesh paint stroke ID must follow every existing stroke ID.");
+  }
 
   return {
     formatVersion: "1",
@@ -240,9 +274,25 @@ function parseCorrections(value: unknown): CorrectionState {
     },
     faceRegions,
     facePaintStrokes,
+    meshPaintStrokes,
     nextVisualMaskEditId,
     nextFacePaintStrokeId,
+    nextMeshPaintStrokeId,
   };
+}
+
+function meshBodyGroup(value: unknown, label: string): MeshBodyGroup {
+  if (
+    value !== "head" &&
+    value !== "torso" &&
+    value !== "left-arm" &&
+    value !== "right-arm" &&
+    value !== "left-leg" &&
+    value !== "right-leg"
+  ) {
+    throw new Error(`${label} must name a supported body group.`);
+  }
+  return value;
 }
 
 function parseBackdrop(value: unknown): BinarySceneAsset {

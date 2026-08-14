@@ -1,14 +1,16 @@
-import type { FaceControlRegion, JointVisibility } from "@doodle-life/rig-format";
+import type { FaceControlRegion, JointVisibility, MeshContract } from "@doodle-life/rig-format";
 import { type KeyboardEvent, type PointerEvent, useEffect, useId, useRef, useState } from "react";
 
 import { type CanonicalArtwork, writePixelsToCanvas } from "../artwork";
+import { MESH_DEBUG_BODY_GROUP_STYLES } from "../renderer/stageModel";
 import "./components.css";
 
-export type CorrectionTab = "cutout" | "skeleton" | "layering" | "face";
+export type CorrectionTab = "cutout" | "skeleton" | "mesh" | "layering" | "face";
 export type VisualMaskPaintMode = "foreground" | "background";
 export type ArmSide = "leftArm" | "rightArm";
 export type ArmLayerMode = "automatic" | "front" | "behind";
 export type FaceRegionName = "leftEye" | "rightEye" | "mouth";
+export type MeshBodyGroup = "head" | "torso" | "left-arm" | "right-arm" | "left-leg" | "right-leg";
 
 export interface NormalizedPoint {
   readonly x: number;
@@ -34,6 +36,13 @@ export interface FacePaintStroke {
   readonly points: readonly NormalizedPoint[];
 }
 
+export interface MeshPaintStroke {
+  readonly id: number;
+  readonly bodyGroup: MeshBodyGroup;
+  readonly radius: number;
+  readonly points: readonly NormalizedPoint[];
+}
+
 export interface CorrectionJoint {
   readonly id: string;
   readonly label: string;
@@ -50,14 +59,17 @@ export interface CorrectionState {
   readonly armLayering: Readonly<Record<ArmSide, ArmLayerMode>>;
   readonly faceRegions: Readonly<Partial<Record<FaceRegionName, NormalizedRect>>>;
   readonly facePaintStrokes: readonly FacePaintStroke[];
+  readonly meshPaintStrokes: readonly MeshPaintStroke[];
   readonly nextVisualMaskEditId: number;
   readonly nextFacePaintStrokeId: number;
+  readonly nextMeshPaintStrokeId: number;
 }
 
 export interface CorrectionPanelProps {
   readonly artwork: CanonicalArtwork;
   readonly automaticJoints?: readonly CorrectionJoint[];
   readonly automaticFaceRegions?: readonly FaceControlRegion[];
+  readonly mesh?: MeshContract;
   readonly value: CorrectionState;
   readonly onChange: (next: CorrectionState) => void;
   readonly onReset?: () => void;
@@ -79,6 +91,7 @@ const TABS: ReadonlyArray<{
 }> = [
   { id: "cutout", label: "Cutout", icon: "◒" },
   { id: "skeleton", label: "Skeleton", icon: "⌘" },
+  { id: "mesh", label: "Mesh paint", icon: "▨" },
   { id: "layering", label: "Layering", icon: "▱" },
   { id: "face", label: "Face", icon: "◡" },
 ];
@@ -108,6 +121,7 @@ const FACE_REGION_NAMES: Readonly<Record<FaceControlRegion["name"], FaceRegionNa
 };
 
 const DEFAULT_FACE_BRUSH_SIZE = 12;
+const DEFAULT_MESH_BRUSH_SIZE = 18;
 
 const ARM_LABELS: Readonly<Record<ArmSide, string>> = {
   leftArm: "Left arm",
@@ -122,8 +136,10 @@ export function createCorrectionState(): CorrectionState {
     armLayering: { leftArm: "automatic", rightArm: "automatic" },
     faceRegions: {},
     facePaintStrokes: [],
+    meshPaintStrokes: [],
     nextVisualMaskEditId: 1,
     nextFacePaintStrokeId: 1,
+    nextMeshPaintStrokeId: 1,
   };
 }
 
@@ -329,12 +345,58 @@ export function clearFacePaintRegion(
   );
 }
 
+export function addMeshPaintStroke(
+  state: CorrectionState,
+  bodyGroup: MeshBodyGroup,
+  radius: number,
+  point: NormalizedPoint,
+): CorrectionState {
+  return {
+    ...state,
+    meshPaintStrokes: [
+      ...state.meshPaintStrokes,
+      {
+        id: state.nextMeshPaintStrokeId,
+        bodyGroup,
+        radius: clampUnit(radius),
+        points: [{ x: clampUnit(point.x), y: clampUnit(point.y) }],
+      },
+    ],
+    nextMeshPaintStrokeId: state.nextMeshPaintStrokeId + 1,
+  };
+}
+
+export function appendMeshPaintStrokePoint(
+  state: CorrectionState,
+  strokeId: number,
+  point: NormalizedPoint,
+): CorrectionState {
+  const normalized = { x: clampUnit(point.x), y: clampUnit(point.y) };
+  return {
+    ...state,
+    meshPaintStrokes: state.meshPaintStrokes.map((stroke) => {
+      if (stroke.id !== strokeId) {
+        return stroke;
+      }
+      const previous = stroke.points.at(-1);
+      return previous?.x === normalized.x && previous.y === normalized.y
+        ? stroke
+        : { ...stroke, points: [...stroke.points, normalized] };
+    }),
+  };
+}
+
+export function clearMeshPaintStrokes(state: CorrectionState): CorrectionState {
+  return { ...state, meshPaintStrokes: [] };
+}
+
 export function isCorrectionStateDirty(state: CorrectionState): boolean {
   return (
     state.visualMaskEdits.length > 0 ||
     Object.keys(state.jointOverrides).length > 0 ||
     Object.values(state.armLayering).some((mode) => mode !== "automatic") ||
-    Object.keys(state.faceRegions).length > 0
+    Object.keys(state.faceRegions).length > 0 ||
+    state.meshPaintStrokes.length > 0
   );
 }
 
@@ -625,6 +687,210 @@ function SkeletonEditor({
   );
 }
 
+function MeshEditor({
+  artwork,
+  mesh,
+  state,
+  bodyGroup,
+  setBodyGroup,
+  commit,
+}: {
+  readonly artwork: CanonicalArtwork;
+  readonly mesh: MeshContract | undefined;
+  readonly state: CorrectionState;
+  readonly bodyGroup: MeshBodyGroup;
+  readonly setBodyGroup: (bodyGroup: MeshBodyGroup) => void;
+  readonly commit: (next: CorrectionState) => void;
+}) {
+  const [brushSize, setBrushSize] = useState(DEFAULT_MESH_BRUSH_SIZE);
+  const stateRef = useRef(state);
+  const pendingState = useRef<CorrectionState | null>(null);
+  const activeStrokeId = useRef<number | null>(null);
+  const previewLine = useRef<SVGPolylineElement>(null);
+  const previewDot = useRef<SVGCircleElement>(null);
+  stateRef.current = state;
+
+  const pointFromEvent = (event: PointerEvent<SVGSVGElement>): NormalizedPoint =>
+    normalizedPointInPreview(
+      event.clientX,
+      event.clientY,
+      event.currentTarget.getBoundingClientRect(),
+    );
+  const drawPreview = (stroke: MeshPaintStroke): void => {
+    const points = stroke.points.map(
+      (point) => `${point.x * artwork.width},${point.y * artwork.height}`,
+    );
+    previewLine.current?.setAttribute("points", points.join(" "));
+    const last = stroke.points.at(-1);
+    if (last !== undefined) {
+      previewDot.current?.setAttribute("cx", String(last.x * artwork.width));
+      previewDot.current?.setAttribute("cy", String(last.y * artwork.height));
+      previewDot.current?.setAttribute(
+        "r",
+        String(stroke.radius * Math.min(artwork.width, artwork.height)),
+      );
+    }
+  };
+  const clearPreview = (): void => {
+    previewLine.current?.setAttribute("points", "");
+    previewDot.current?.setAttribute("r", "0");
+  };
+  const finishStroke = (): void => {
+    const next = pendingState.current;
+    activeStrokeId.current = null;
+    pendingState.current = null;
+    clearPreview();
+    if (next !== null) {
+      stateRef.current = next;
+      commit(next);
+    }
+  };
+
+  return (
+    <div className="dl-mesh-editor">
+      <fieldset className="dl-mesh-group-picker">
+        <legend>Paint owner</legend>
+        {MESH_DEBUG_BODY_GROUP_STYLES.map((style) => (
+          <button
+            type="button"
+            key={style.bodyGroup}
+            aria-pressed={bodyGroup === style.bodyGroup}
+            onClick={() => setBodyGroup(style.bodyGroup)}
+          >
+            <span style={{ backgroundColor: style.cssColor }} aria-hidden="true" />
+            {style.label}
+          </button>
+        ))}
+      </fieldset>
+      <label className="dl-size-control dl-mesh-size">
+        <span>
+          Mesh brush size <output>{brushSize}px</output>
+        </span>
+        <input
+          type="range"
+          min="6"
+          max="60"
+          step="1"
+          value={brushSize}
+          aria-label="Mesh brush size"
+          onChange={(event) => setBrushSize(Number(event.currentTarget.value))}
+        />
+      </label>
+      <div className="dl-correction-preview">
+        <ArtworkPreview artwork={artwork} />
+        {mesh === undefined ? (
+          <p className="dl-empty-overlay">No support mesh was supplied for this artwork.</p>
+        ) : (
+          <svg
+            className="dl-correction-overlay dl-mesh-paint-overlay"
+            viewBox={`0 0 ${artwork.width} ${artwork.height}`}
+            role="img"
+            aria-label="Painted mesh ownership map"
+            onPointerDown={(event) => {
+              if (event.pointerType === "mouse" && event.button !== 0) {
+                return;
+              }
+              event.preventDefault();
+              event.currentTarget.setPointerCapture(event.pointerId);
+              const strokeId = stateRef.current.nextMeshPaintStrokeId;
+              const next = addMeshPaintStroke(
+                stateRef.current,
+                bodyGroup,
+                brushSize / Math.min(artwork.width, artwork.height),
+                pointFromEvent(event),
+              );
+              activeStrokeId.current = strokeId;
+              pendingState.current = next;
+              const stroke = next.meshPaintStrokes.at(-1);
+              if (stroke !== undefined) {
+                drawPreview(stroke);
+              }
+            }}
+            onPointerMove={(event) => {
+              if (
+                activeStrokeId.current === null ||
+                pendingState.current === null ||
+                !event.currentTarget.hasPointerCapture(event.pointerId)
+              ) {
+                return;
+              }
+              event.preventDefault();
+              const next = appendMeshPaintStrokePoint(
+                pendingState.current,
+                activeStrokeId.current,
+                pointFromEvent(event),
+              );
+              pendingState.current = next;
+              const stroke = next.meshPaintStrokes.at(-1);
+              if (stroke !== undefined) {
+                drawPreview(stroke);
+              }
+            }}
+            onPointerUp={(event) => {
+              finishStroke();
+              if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+                event.currentTarget.releasePointerCapture(event.pointerId);
+              }
+            }}
+            onPointerCancel={finishStroke}
+          >
+            {mesh.bodyGroupPerTriangle.map((triangleBodyGroup, triangleIndex) => {
+              const triangleVertexIndices = [0, 1, 2].map(
+                (corner) => mesh.triangleIndices[triangleIndex * 3 + corner],
+              );
+              const vertices = triangleVertexIndices.flatMap((vertexIndex): readonly number[] => {
+                return vertexIndex === undefined
+                  ? []
+                  : [
+                      mesh.restPositions[vertexIndex * 2] ?? 0,
+                      mesh.restPositions[vertexIndex * 2 + 1] ?? 0,
+                    ];
+              });
+              const style = MESH_DEBUG_BODY_GROUP_STYLES.find(
+                (candidate) => candidate.bodyGroup === triangleBodyGroup,
+              );
+              return vertices.length === 6 ? (
+                <polygon
+                  key={triangleVertexIndices.join("-")}
+                  data-body-group={triangleBodyGroup}
+                  points={`${vertices[0]},${vertices[1]} ${vertices[2]},${vertices[3]} ${vertices[4]},${vertices[5]}`}
+                  fill={style?.cssColor ?? "#718096"}
+                />
+              ) : null;
+            })}
+            <polyline
+              ref={previewLine}
+              className="dl-mesh-stroke-preview"
+              style={{
+                stroke: MESH_DEBUG_BODY_GROUP_STYLES.find((style) => style.bodyGroup === bodyGroup)
+                  ?.cssColor,
+                strokeWidth: brushSize,
+              }}
+            />
+            <circle
+              ref={previewDot}
+              className="dl-mesh-stroke-preview"
+              r="0"
+              style={{
+                fill: MESH_DEBUG_BODY_GROUP_STYLES.find((style) => style.bodyGroup === bodyGroup)
+                  ?.cssColor,
+              }}
+            />
+          </svg>
+        )}
+      </div>
+      <button
+        type="button"
+        className="dl-clear-mesh-paint"
+        disabled={state.meshPaintStrokes.length === 0}
+        onClick={() => commit(clearMeshPaintStrokes(stateRef.current))}
+      >
+        Clear mesh paint
+      </button>
+    </div>
+  );
+}
+
 function FaceEditor({
   artwork,
   automaticFaceRegions,
@@ -873,6 +1139,7 @@ export function CorrectionPanel({
   artwork,
   automaticJoints = [],
   automaticFaceRegions = [],
+  mesh,
   value,
   onChange,
   onReset,
@@ -886,6 +1153,7 @@ export function CorrectionPanel({
   const [maskMode, setMaskMode] = useState<VisualMaskPaintMode>("foreground");
   const [maskRadius, setMaskRadius] = useState(0.035);
   const [faceRegion, setFaceRegionSelection] = useState<FaceRegionName>("leftEye");
+  const [meshBodyGroup, setMeshBodyGroup] = useState<MeshBodyGroup>("torso");
 
   const commit = (next: CorrectionState): void => {
     valueRef.current = next;
@@ -922,6 +1190,7 @@ export function CorrectionPanel({
     value.visualMaskEdits.length +
     Object.keys(value.jointOverrides).length +
     Object.keys(value.faceRegions).length +
+    value.meshPaintStrokes.length +
     Object.values(value.armLayering).filter((mode) => mode !== "automatic").length;
   const fallbackJoints = automaticJoints.filter((joint) => joint.visibility === "inferred");
   const foundJointCount = automaticJoints.length - fallbackJoints.length;
@@ -1060,10 +1329,31 @@ export function CorrectionPanel({
           </div>
         ) : null}
 
+        {activeTab === "mesh" ? (
+          <div className="dl-editor-grid">
+            <div className="dl-editor-copy">
+              <p className="dl-step-number">03 · Mesh paint</p>
+              <h3>Tell each patch what it belongs to</h3>
+              <p>
+                Choose a body part, then paint over triangles that have the wrong color. This
+                changes movement ownership only—never the drawing itself.
+              </p>
+            </div>
+            <MeshEditor
+              artwork={artwork}
+              mesh={mesh}
+              state={value}
+              bodyGroup={meshBodyGroup}
+              setBodyGroup={setMeshBodyGroup}
+              commit={commit}
+            />
+          </div>
+        ) : null}
+
         {activeTab === "layering" ? (
           <div className="dl-layering-editor">
             <div className="dl-editor-copy">
-              <p className="dl-step-number">03 · Layering</p>
+              <p className="dl-step-number">04 · Layering</p>
               <h3>Which arm passes in front?</h3>
               <p>Automatic is best most of the time. Override an arm only when it crosses oddly.</p>
             </div>
@@ -1096,7 +1386,7 @@ export function CorrectionPanel({
         {activeTab === "face" ? (
           <div className="dl-editor-grid">
             <div className="dl-editor-copy">
-              <p className="dl-step-number">04 · Face</p>
+              <p className="dl-step-number">05 · Face</p>
               <h3>Paint over what is already there</h3>
               <p>
                 Choose an eye or mouth, then color over the existing marks. The tint is only a

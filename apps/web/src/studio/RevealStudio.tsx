@@ -419,6 +419,7 @@ export function RevealStudio(props: RevealStudioProps) {
             artwork={props.artwork}
             automaticJoints={correctionJointsFromRig(props.rig, props.artwork)}
             automaticFaceRegions={props.rig.faceControlRegions}
+            mesh={props.rig.mesh}
             value={props.corrections}
             onChange={props.onCorrectionsChange}
           />
@@ -547,6 +548,7 @@ function CharacterConfirmation(props: CharacterConfirmationProps) {
               artwork={props.artwork}
               automaticJoints={correctionJointsFromRig(props.rig, props.artwork)}
               automaticFaceRegions={props.rig.faceControlRegions}
+              mesh={props.rig.mesh}
               value={props.corrections}
               onChange={props.onCorrectionsChange}
               initialTab={step === "outline" ? "cutout" : "skeleton"}

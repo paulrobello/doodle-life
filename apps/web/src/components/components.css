@@ -450,7 +450,7 @@
 
 .dl-correction-tabs {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(5, 1fr);
   padding: 0 clamp(12px, 3vw, 32px);
   background: var(--dl-paper-soft);
   border-bottom: 3px solid var(--dl-ink);
@@ -631,6 +631,91 @@
 
 .dl-skeleton-overlay .dl-joint-hit-target:active {
   cursor: grabbing;
+}
+
+.dl-mesh-editor {
+  display: grid;
+  gap: 14px;
+}
+
+.dl-mesh-group-picker {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 7px;
+  width: min(100%, 520px);
+  padding: 0;
+  margin: 0 auto;
+  border: 0;
+}
+
+.dl-mesh-group-picker legend {
+  margin-bottom: 7px;
+  color: var(--dl-pencil);
+  font-size: 13px;
+  font-weight: 800;
+}
+
+.dl-mesh-group-picker button,
+.dl-clear-mesh-paint {
+  display: flex;
+  min-height: 46px;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 8px 10px;
+  color: var(--dl-ink);
+  font-weight: 800;
+  background: var(--dl-control);
+  border: 2px solid var(--dl-ink);
+  border-radius: 11px;
+  cursor: pointer;
+}
+
+.dl-mesh-group-picker button[aria-pressed="true"] {
+  color: var(--dl-accent-ink);
+  background: var(--dl-sun);
+  box-shadow: 2px 3px 0 var(--dl-accent-ink);
+}
+
+.dl-mesh-group-picker button > span {
+  width: 18px;
+  height: 18px;
+  flex: 0 0 auto;
+  border: 2px solid var(--dl-ink);
+  border-radius: 50%;
+}
+
+.dl-mesh-size,
+.dl-clear-mesh-paint {
+  width: min(100%, 520px);
+  margin: 0 auto;
+}
+
+.dl-mesh-paint-overlay {
+  cursor: crosshair;
+}
+
+.dl-mesh-paint-overlay polygon {
+  fill-opacity: 0.44;
+  stroke: currentColor;
+  stroke-opacity: 0.8;
+  stroke-width: 1px;
+  vector-effect: non-scaling-stroke;
+  pointer-events: none;
+}
+
+.dl-mesh-stroke-preview {
+  opacity: 0.78;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 18px;
+  vector-effect: non-scaling-stroke;
+  pointer-events: none;
+}
+
+.dl-clear-mesh-paint:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
 }
 
 .dl-skeleton-overlay .dl-joint-hit-target:active + .dl-joint-marker {
@@ -987,6 +1072,10 @@
 
   .dl-face-region-picker {
     grid-template-columns: 1fr;
+  }
+
+  .dl-mesh-group-picker {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .dl-face-actions {

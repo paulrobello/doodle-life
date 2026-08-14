@@ -146,6 +146,7 @@ The confirmation flow covers the required Frame, Outline, and Joints checks. **F
 
 - **Cutout:** mark foreground or background to correct the visible mask
 - **Skeleton:** move joints, disable missing limbs, or correct left/right assignments
+- **Mesh paint:** repaint triangle ownership with labeled body-part colors when an automatic body-group boundary is wrong; accepted joint changes re-seed the automatic ownership map before paint overrides are applied
 - **Layering:** set a limb to automatic, always in front, or always behind
 - **Face:** select the left eye, right eye, or mouth and paint over the existing marks with a distinct feature color; the paint is correction metadata and never changes source artwork pixels
 - **Reset:** restore the automatic prediction
@@ -467,7 +468,7 @@ The MVP is complete when:
 - The displayed character uses only the child's source artwork.
 - Walking, dancing, reactions, and recorded-voice performance work in a supported browser.
 - The Frame preview, real Outline mask editor, and real Joints editor appear before the first reveal, preserve corrections while navigating, and work on desktop, tablet, and phone.
-- Optional cutout, skeleton, layering, and face corrections remain available after the automatic reveal.
+- Optional cutout, skeleton, mesh paint, layering, and face corrections remain available after the automatic reveal.
 - Local saving and deterministic export work.
 - The evaluation harness reports no-edit confirmation acceptance, integrity, quality, and performance by drawing category and device.
 - Privacy, guardian consent, deletion, and sharing controls are implemented for every enabled data flow.

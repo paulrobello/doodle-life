@@ -2,14 +2,18 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
+import type { MeshContract } from "@doodle-life/rig-format";
 import type { CanonicalArtwork } from "../artwork";
 import {
   addFacePaintStroke,
+  addMeshPaintStroke,
   addVisualMaskEdit,
   appendFacePaintStrokePoint,
+  appendMeshPaintStrokePoint,
   appendVisualMaskEditPoint,
   CorrectionPanel,
   clearFacePaintRegion,
+  clearMeshPaintStrokes,
   createCorrectionState,
   faceBrushRadiusForArtwork,
   isCorrectionStateDirty,
@@ -30,6 +34,19 @@ const ARTWORK: CanonicalArtwork = {
   height: 2,
   data: new Uint8ClampedArray([255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 0]),
   sourceHash: "fixture-source-hash",
+};
+
+const MESH: MeshContract = {
+  coordinateSpace: "source-pixels",
+  restPositions: [0, 0, 2, 0, 0, 2],
+  textureUVs: [0, 0, 1, 0, 0, 1],
+  triangleIndices: [0, 1, 2],
+  bodyGroupPerTriangle: ["torso"],
+  bodyGroupMembershipsPerVertex: [
+    [{ bodyGroup: "torso", weight: 1 }],
+    [{ bodyGroup: "torso", weight: 1 }],
+    [{ bodyGroup: "torso", weight: 1 }],
+  ],
 };
 
 describe("DrawingStudio", () => {
@@ -151,6 +168,24 @@ describe("CorrectionState helpers", () => {
     expect(isCorrectionStateDirty(automatic)).toBe(false);
     expect(isCorrectionStateDirty(withFace)).toBe(true);
     expect(Object.keys(withFace)).not.toContain("generatedPixels");
+  });
+
+  it("records and clears normalized mesh ownership paint", () => {
+    const started = addMeshPaintStroke(createCorrectionState(), "right-arm", 0.04, {
+      x: 0.4,
+      y: 0.3,
+    });
+    const extended = appendMeshPaintStrokePoint(started, 1, { x: 0.7, y: 0.35 });
+
+    expect(extended.meshPaintStrokes[0]).toMatchObject({
+      bodyGroup: "right-arm",
+      points: [
+        { x: 0.4, y: 0.3 },
+        { x: 0.7, y: 0.35 },
+      ],
+    });
+    expect(isCorrectionStateDirty(extended)).toBe(true);
+    expect(clearMeshPaintStrokes(extended).meshPaintStrokes).toEqual([]);
   });
 });
 
@@ -284,10 +319,101 @@ describe("CorrectionPanel", () => {
     expect(markup).toContain('role="tablist"');
     expect(markup).toContain("Cutout");
     expect(markup).toContain("Skeleton");
+    expect(markup).toContain("Mesh paint");
     expect(markup).toContain("Layering");
     expect(markup).toContain("Face");
     expect(markup).toContain("Reset to automatic");
     expect(markup).toContain("never your original texture");
+  });
+
+  it("shows a labeled six-color mesh ownership map", () => {
+    const markup = renderToStaticMarkup(
+      <CorrectionPanel
+        artwork={ARTWORK}
+        mesh={MESH}
+        value={createCorrectionState()}
+        onChange={vi.fn()}
+        initialTab="mesh"
+      />,
+    );
+
+    for (const label of ["Head", "Torso", "Left arm", "Right arm", "Left leg", "Right leg"]) {
+      expect(markup).toContain(label);
+    }
+    expect(markup).toContain('aria-label="Painted mesh ownership map"');
+    expect(markup).toContain('data-body-group="torso"');
+    expect(markup).toContain("Clear mesh paint");
+  });
+
+  it("previews mesh painting locally and commits only when the gesture ends", async () => {
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+      createImageData: (width: number, height: number) =>
+        new ImageData(new Uint8ClampedArray(width * height * 4), width, height),
+      putImageData: vi.fn(),
+    } as never);
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    const onChange = vi.fn();
+    await act(async () =>
+      root.render(
+        <CorrectionPanel
+          artwork={ARTWORK}
+          mesh={MESH}
+          value={createCorrectionState()}
+          onChange={onChange}
+          initialTab="mesh"
+        />,
+      ),
+    );
+    const overlay = container.querySelector<SVGSVGElement>(".dl-mesh-paint-overlay");
+    const preview = container.querySelector<SVGPolylineElement>(".dl-mesh-stroke-preview");
+    if (overlay === null || preview === null) {
+      throw new Error("Mesh paint controls were not rendered");
+    }
+    Object.defineProperty(overlay, "getBoundingClientRect", {
+      value: () => ({ left: 10, top: 20, width: 100, height: 100 }),
+    });
+    Object.defineProperty(overlay, "setPointerCapture", { value: vi.fn() });
+    Object.defineProperty(overlay, "hasPointerCapture", { value: () => true });
+    Object.defineProperty(overlay, "releasePointerCapture", { value: vi.fn() });
+
+    await act(async () => {
+      overlay.dispatchEvent(
+        new PointerEvent("pointerdown", {
+          bubbles: true,
+          button: 0,
+          clientX: 30,
+          clientY: 40,
+          pointerId: 4,
+          pointerType: "mouse",
+        }),
+      );
+      overlay.dispatchEvent(
+        new PointerEvent("pointermove", {
+          bubbles: true,
+          clientX: 80,
+          clientY: 70,
+          pointerId: 4,
+        }),
+      );
+    });
+    expect(onChange).not.toHaveBeenCalled();
+    expect(preview.getAttribute("points")).not.toBe("");
+
+    await act(async () => {
+      overlay.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, pointerId: 4 }));
+    });
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(onChange).toHaveBeenCalledWith(
+      expect.objectContaining({
+        meshPaintStrokes: [expect.objectContaining({ bodyGroup: "torso" })],
+      }),
+    );
+    expect(preview.getAttribute("points")).toBe("");
+
+    await act(async () => root.unmount());
+    container.remove();
   });
 
   it("uses colored face painting instead of rectangle selection", () => {

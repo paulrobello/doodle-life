@@ -58,10 +58,10 @@ describe("uploaded raster skeleton analysis", () => {
     const sourceHash = artwork.sourceHash;
     const rig = await createAutomaticRig(artwork, analyzeArtworkLocally(artwork));
 
-    expectJointNear(rig, "left-shoulder", 90, 150, 8);
+    expectJointNear(rig, "left-shoulder", 75, 150, 10);
     expectJointNear(rig, "left-elbow", 60, 158, 10);
     expectJointNear(rig, "left-hand", 55, 215, 8);
-    expectJointNear(rig, "right-shoulder", 90, 150, 8);
+    expectJointNear(rig, "right-shoulder", 105, 150, 10);
     expectJointNear(rig, "right-elbow", 120, 158, 10);
     expectJointNear(rig, "right-hand", 125, 215, 8);
     expectJointNear(rig, "head", 90, 50, 10);

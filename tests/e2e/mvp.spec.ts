@@ -158,6 +158,10 @@ async function readRenderedCanvasPng(page: Page): Promise<string> {
   });
 }
 
+async function meshPaintGroupCount(page: Page, bodyGroup: string): Promise<number> {
+  return page.locator(`.dl-mesh-paint-overlay polygon[data-body-group="${bodyGroup}"]`).count();
+}
+
 async function readFeaturePixels(
   page: Page,
   feature: "eyes" | "mouth" | "hair" | "outline",
@@ -1133,6 +1137,7 @@ test("reveals the deterministic source-only fixture before optional corrections"
   const tabExpectations = [
     ["Cutout", "Keep the marks that belong"],
     ["Skeleton", "Put the dots on the bends"],
+    ["Mesh paint", "Tell each patch what it belongs to"],
     ["Layering", "Which arm passes in front?"],
     ["Face", "Paint over what is already there"],
   ] as const;
@@ -1196,6 +1201,102 @@ test("keeps mesh and skeleton debug overlays independent and transient", async (
   const reopenedStage = page.locator(".puppet-stage-frame");
   await expect(reopenedStage).toHaveAttribute("data-mesh-overlay", "hidden");
   await expect(reopenedStage).toHaveAttribute("data-skeleton-overlay", "hidden");
+});
+
+test("paints mesh ownership once per gesture and persists it through save and import", async ({
+  page,
+}, testInfo) => {
+  requireDesktop(testInfo);
+  await page.goto("/?deterministic=1&time=500");
+  await page.getByLabel(/upload a photo/i).setInputFiles({
+    name: "mesh-paint-doodle.png",
+    mimeType: "image/png",
+    buffer: await browserGeneratedJunctionPng(page),
+  });
+  await completeCharacterConfirmation(page);
+  await page.getByRole("button", { name: "Fix character", exact: true }).click();
+  await page.getByRole("tab", { name: "Mesh paint" }).click();
+
+  const editor = page.getByRole("region", { name: "Fix character" });
+  const sourceCanvas = editor.getByRole("img", { name: "Original artwork correction preview" });
+  const sourcePixels = await sourceCanvas.evaluate((canvas) =>
+    canvas instanceof HTMLCanvasElement ? canvas.toDataURL("image/png") : "",
+  );
+  const overlay = editor.getByRole("img", { name: "Painted mesh ownership map" });
+  await expect(overlay.locator("polygon")).not.toHaveCount(0);
+  for (const label of ["Head", "Torso", "Left arm", "Right arm", "Left leg", "Right leg"]) {
+    await expect(editor.getByRole("button", { name: label, exact: true })).toBeVisible();
+  }
+
+  const rightArmCount = await meshPaintGroupCount(page, "right-arm");
+  await editor.getByRole("button", { name: "Right arm", exact: true }).click();
+  const torsoTriangle = overlay.locator('polygon[data-body-group="torso"]').first();
+  const triangleCenter = await torsoTriangle.evaluate((polygon) => {
+    const points = Array.from(polygon.points);
+    const matrix = polygon.getScreenCTM();
+    if (points.length !== 3 || matrix === null) {
+      return null;
+    }
+    return new DOMPoint(
+      points.reduce((sum, point) => sum + point.x, 0) / 3,
+      points.reduce((sum, point) => sum + point.y, 0) / 3,
+    ).matrixTransform(matrix);
+  });
+  const overlayBounds = await overlay.boundingBox();
+  if (triangleCenter === null || overlayBounds === null) {
+    throw new Error("Mesh paint acceptance requires a measurable torso triangle.");
+  }
+  await overlay.click({
+    force: true,
+    position: {
+      x: triangleCenter.x - overlayBounds.x,
+      y: triangleCenter.y - overlayBounds.y,
+    },
+  });
+
+  await expect(editor.locator(".dl-correction-summary strong")).toHaveText("1");
+  await expect.poll(() => meshPaintGroupCount(page, "right-arm")).toBeGreaterThan(rightArmCount);
+  expect(
+    await sourceCanvas.evaluate((canvas) =>
+      canvas instanceof HTMLCanvasElement ? canvas.toDataURL("image/png") : "",
+    ),
+  ).toBe(sourcePixels);
+
+  const paintedRightArmCount = await meshPaintGroupCount(page, "right-arm");
+  const exported = await exportProject(page);
+  const exportedBytes = await downloadedBytes(exported);
+  const bundle = JSON.parse(exportedBytes.toString("utf8")) as {
+    readonly project: {
+      readonly scene: {
+        readonly corrections: {
+          readonly meshPaintStrokes: readonly { readonly bodyGroup: string }[];
+        };
+      };
+    };
+  };
+  expect(bundle.project.scene.corrections.meshPaintStrokes).toMatchObject([
+    { bodyGroup: "right-arm" },
+  ]);
+  const exportedPath = await exported.path();
+  if (exportedPath === null) {
+    throw new Error("Mesh paint acceptance requires a readable local project export.");
+  }
+
+  await page.getByRole("button", { name: "Save in this browser" }).click();
+  await expect(page.getByText("Saved “My Doodle” in this browser.")).toBeVisible();
+  await page.goto("/?deterministic=1&time=500");
+  const savedProject = page.getByRole("listitem").filter({ hasText: "My Doodle" });
+  await savedProject.getByRole("button", { name: "Open" }).click();
+  await page.getByRole("button", { name: "Fix character", exact: true }).click();
+  await page.getByRole("tab", { name: "Mesh paint" }).click();
+  await expect.poll(() => meshPaintGroupCount(page, "right-arm")).toBe(paintedRightArmCount);
+
+  await page.goto("/");
+  await page.locator('input[accept*=".doodle.json"]').setInputFiles(exportedPath);
+  await expect(page.getByText("Imported “My Doodle” locally. Nothing was uploaded.")).toBeVisible();
+  await page.getByRole("button", { name: "Fix character", exact: true }).click();
+  await page.getByRole("tab", { name: "Mesh paint" }).click();
+  await expect.poll(() => meshPaintGroupCount(page, "right-arm")).toBe(paintedRightArmCount);
 });
 
 test("scrolls the Fix character editor into view on every device", async ({ page }, testInfo) => {

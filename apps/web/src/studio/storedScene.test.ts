@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { addFacePaintStroke, createCorrectionState } from "../components";
+import { addFacePaintStroke, addMeshPaintStroke, createCorrectionState } from "../components";
 import { DEFAULT_SCENE_SETTINGS } from "./StudioControls";
 import { parseStoredScene } from "./storedScene";
 
@@ -31,9 +31,13 @@ describe("stored project scene validation", () => {
     };
     delete scene.corrections.facePaintStrokes;
     delete scene.corrections.nextFacePaintStrokeId;
+    delete scene.corrections.meshPaintStrokes;
+    delete scene.corrections.nextMeshPaintStrokeId;
 
     expect(parseStoredScene(scene).corrections.facePaintStrokes).toEqual([]);
     expect(parseStoredScene(scene).corrections.nextFacePaintStrokeId).toBe(1);
+    expect(parseStoredScene(scene).corrections.meshPaintStrokes).toEqual([]);
+    expect(parseStoredScene(scene).corrections.nextMeshPaintStrokeId).toBe(1);
   });
 
   it("loads legacy scenes as neutral and validates saved mouth expressions", () => {
@@ -64,6 +68,18 @@ describe("stored project scene validation", () => {
       corrections: addFacePaintStroke(createCorrectionState(), "mouth", 0.04, {
         x: 0.5,
         y: 0.3,
+      }),
+    };
+
+    expect(parseStoredScene(scene)).toEqual(scene);
+  });
+
+  it("round-trips mesh ownership paint strokes", () => {
+    const scene = {
+      settings: DEFAULT_SCENE_SETTINGS,
+      corrections: addMeshPaintStroke(createCorrectionState(), "right-arm", 0.035, {
+        x: 0.7,
+        y: 0.25,
       }),
     };
 

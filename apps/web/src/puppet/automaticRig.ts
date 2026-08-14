@@ -391,12 +391,15 @@ function inferJointPoints(
     confidence[index] = roundConfidence(measuredConfidence * evidenceScale);
   };
   let torsoCenterX = bounds.x + (bounds.width - 1) / 2;
+  let measuredLeftArm: UpperLimbTrace | null = null;
+  let measuredRightArm: UpperLimbTrace | null = null;
   const hipSpan = findTorsoSpan(analysis.visualMask, sourceWidth, bounds, 0.66, 0.74, true);
   const hasSeparatedLegs = hasSeparatedLowerLimbs(analysis.visualMask, sourceWidth, bounds);
   const shoulderSpan = findTorsoSpan(analysis.visualMask, sourceWidth, bounds, 0.41, 0.5, true);
   if (shoulderSpan !== null) {
     const refineArmSplits =
       shoulderSpan.right - shoulderSpan.left >= Math.max(8, bounds.width * 0.04);
+    const preferOuterArmAttachment = shoulderSpan.right - shoulderSpan.left < bounds.width * 0.08;
     torsoCenterX = (shoulderSpan.left + shoulderSpan.right) / 2;
     recordMeasurement(3, { ...points[3], x: normalizedX(shoulderSpan.left, bounds) }, 0.62);
     recordMeasurement(6, { ...points[6], x: normalizedX(shoulderSpan.right, bounds) }, 0.62);
@@ -407,8 +410,10 @@ function inferJointPoints(
       shoulderSpan.left,
       "left",
       refineArmSplits,
+      preferOuterArmAttachment,
     );
     if (leftArm !== null) {
+      measuredLeftArm = leftArm;
       recordMeasurement(3, normalizedPoint(leftArm.shoulder, bounds), 0.88);
       recordMeasurement(4, normalizedPoint(leftArm.elbow, bounds), 0.8);
       recordMeasurement(5, normalizedPoint(leftArm.hand, bounds), 0.76);
@@ -420,8 +425,10 @@ function inferJointPoints(
       shoulderSpan.right,
       "right",
       refineArmSplits,
+      preferOuterArmAttachment,
     );
     if (rightArm !== null) {
+      measuredRightArm = rightArm;
       recordMeasurement(6, normalizedPoint(rightArm.shoulder, bounds), 0.88);
       recordMeasurement(7, normalizedPoint(rightArm.elbow, bounds), 0.8);
       recordMeasurement(8, normalizedPoint(rightArm.hand, bounds), 0.76);
@@ -553,7 +560,17 @@ function inferJointPoints(
           : branch.kind === "left-leg"
             ? ([9, 10, 11] as const)
             : ([12, 13, 14] as const);
-    recordMeasurement(jointIndices[0], normalizedPoint(branch.attachment, bounds), 0.9);
+    const outlinedShoulder =
+      branch.kind === "left-arm"
+        ? measuredLeftArm?.shoulder
+        : branch.kind === "right-arm"
+          ? measuredRightArm?.shoulder
+          : undefined;
+    recordMeasurement(
+      jointIndices[0],
+      normalizedPoint(outlinedShoulder ?? branch.attachment, bounds),
+      outlinedShoulder === undefined ? 0.9 : 0.92,
+    );
     recordMeasurement(jointIndices[1], normalizedPoint(branch.bend, bounds), 0.86);
     recordMeasurement(jointIndices[2], normalizedPoint(branch.tip, bounds), 0.82);
   }
@@ -1284,6 +1301,7 @@ function findUpperLimbAttachment(
   shoulderX: number,
   side: "left" | "right",
   refineBodySplit: boolean,
+  preferOuterAttachment: boolean,
 ): UpperLimbTrace | null {
   const minimumY = Math.round(bounds.y + 0.3 * (bounds.height - 1));
   const maximumY = Math.round(bounds.y + 0.62 * (bounds.height - 1));
@@ -1365,9 +1383,13 @@ function findUpperLimbAttachment(
     .filter((candidate) => candidate.supportError <= minimumSupportError + 1)
     .sort(
       (left, right) =>
-        (side === "left"
-          ? right.trace.shoulder.x - left.trace.shoulder.x
-          : left.trace.shoulder.x - right.trace.shoulder.x) ||
+        (preferOuterAttachment
+          ? side === "left"
+            ? left.trace.shoulder.x - right.trace.shoulder.x
+            : right.trace.shoulder.x - left.trace.shoulder.x
+          : side === "left"
+            ? right.trace.shoulder.x - left.trace.shoulder.x
+            : left.trace.shoulder.x - right.trace.shoulder.x) ||
         Math.abs(left.trace.shoulder.x - shoulderX) - Math.abs(right.trace.shoulder.x - shoulderX),
     )[0];
   return branch?.trace ?? null;

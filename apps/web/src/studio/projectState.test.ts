@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import { analyzeArtworkLocally, createCanonicalArtwork } from "../artwork";
 import {
+  addMeshPaintStroke,
   addVisualMaskEdit,
   createCorrectionState,
   setFaceRegion,
@@ -138,6 +139,33 @@ describe("accepted project corrections", () => {
     expect(corrected.rig.sourceHash).toBe(automatic.rig.sourceHash);
   });
 
+  it("paints triangle ownership and rebuilds matching vertex memberships", async () => {
+    const source = await artworkWithMargin();
+    const analysis = analyzeArtworkLocally(source);
+    const automatic = await createAcceptedCharacter(source, analysis, createCorrectionState());
+    const triangleIndex = automatic.rig.mesh.bodyGroupPerTriangle.indexOf("torso");
+    expect(triangleIndex).toBeGreaterThanOrEqual(0);
+    const center = triangleCenter(automatic.rig, triangleIndex);
+    const corrections = addMeshPaintStroke(createCorrectionState(), "head", 0.01, {
+      x: center.x / source.width,
+      y: center.y / source.height,
+    });
+
+    const corrected = await createAcceptedCharacter(source, analysis, corrections);
+
+    expect(corrected.rig.mesh.bodyGroupPerTriangle[triangleIndex]).toBe("head");
+    for (let corner = 0; corner < 3; corner += 1) {
+      const vertexIndex = corrected.rig.mesh.triangleIndices[triangleIndex * 3 + corner];
+      expect(
+        vertexIndex === undefined
+          ? []
+          : corrected.rig.mesh.bodyGroupMembershipsPerVertex?.[vertexIndex],
+      ).toContainEqual(expect.objectContaining({ bodyGroup: "head" }));
+    }
+    expect(corrected.rig.artifacts).toEqual(automatic.rig.artifacts);
+    expect(corrected.analysis.visualMask).toEqual(automatic.analysis.visualMask);
+  });
+
   it("returns automatic provenance when no correction was accepted", async () => {
     const source = await artwork();
     const accepted = await createAcceptedCharacter(
@@ -183,4 +211,17 @@ function closestTriangleIndex(rig: RigArtifact, x: number, y: number): number {
     }
   }
   return closestIndex;
+}
+
+function triangleCenter(
+  rig: RigArtifact,
+  triangleIndex: number,
+): { readonly x: number; readonly y: number } {
+  const vertices = [0, 1, 2].map(
+    (corner) => rig.mesh.triangleIndices[triangleIndex * 3 + corner] ?? 0,
+  );
+  return {
+    x: vertices.reduce((sum, vertex) => sum + (rig.mesh.restPositions[vertex * 2] ?? 0), 0) / 3,
+    y: vertices.reduce((sum, vertex) => sum + (rig.mesh.restPositions[vertex * 2 + 1] ?? 0), 0) / 3,
+  };
 }
