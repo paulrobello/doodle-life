@@ -106,6 +106,19 @@ describe("uploaded raster skeleton analysis", () => {
     expectJointNear(rig, "left-shoulder", 60, 128, 8);
     expectJointNear(rig, "right-shoulder", 120, 124, 8);
   });
+
+  it("keeps an offset neck anchored to its authored torso junction", async () => {
+    const artwork = await createOffsetNeckOutstretchedArtwork();
+    const rig = await createAutomaticRig(artwork, analyzeArtworkLocally(artwork));
+
+    expectJointNear(rig, "torso", 80, 116, 4);
+    expectJointNear(rig, "left-shoulder", 60, 126, 8);
+    expectJointNear(rig, "right-shoulder", 120, 124, 8);
+    expectJointNear(rig, "left-hip", 65, 198, 10);
+    expectJointNear(rig, "left-foot", 60, 255, 12);
+    expectJointNear(rig, "right-hip", 115, 198, 10);
+    expectJointNear(rig, "right-foot", 125, 255, 12);
+  });
 });
 
 async function createBigHeadHangingArmArtwork(): Promise<CanonicalArtwork> {
@@ -148,6 +161,23 @@ async function createBroadTorsoOutstretchedArtwork(): Promise<CanonicalArtwork> 
   drawSegment(data, 120, 124, 175, 141, 4);
   drawSegment(data, 75, 192, 66, 255, 4);
   drawSegment(data, 105, 192, 114, 255, 4);
+  return createCanonicalArtwork({ width: WIDTH, height: HEIGHT, data });
+}
+
+async function createOffsetNeckOutstretchedArtwork(): Promise<CanonicalArtwork> {
+  const data = new Uint8ClampedArray(WIDTH * HEIGHT * 4);
+  drawCircleStroke(data, 80, 48, 34, 4);
+  drawSegment(data, 80, 82, 80, 112, 4);
+  drawSegment(data, 80, 112, 60, 126, 4);
+  drawSegment(data, 60, 126, 5, 126, 4);
+  drawSegment(data, 80, 112, 120, 124, 4);
+  drawSegment(data, 120, 124, 175, 124, 4);
+  drawSegment(data, 60, 126, 65, 190, 4);
+  drawSegment(data, 120, 124, 115, 190, 4);
+  drawSegment(data, 65, 190, 75, 198, 4);
+  drawSegment(data, 115, 190, 105, 198, 4);
+  drawSegment(data, 75, 198, 60, 255, 4);
+  drawSegment(data, 105, 198, 125, 255, 4);
   return createCanonicalArtwork({ width: WIDTH, height: HEIGHT, data });
 }
 

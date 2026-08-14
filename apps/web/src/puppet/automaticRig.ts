@@ -560,6 +560,19 @@ function inferJointPoints(
     (rasterSkeleton?.terminalBranches.length ?? 0) > 0 ? rasterSkeleton?.headCenter?.x : undefined;
   const headCenterX = rasterHeadCenterX ?? detectedHeadCenterX ?? torsoCenterX;
   const headBottomY = findHeadBottom(analysis.visualMask, sourceWidth, bounds, headCenterX);
+  if (measured[1]) {
+    const neckBase = findNeckBase(
+      analysis.visualMask,
+      sourceWidth,
+      bounds,
+      headCenterX,
+      headBottomY,
+      bounds.y + points[1].y * (bounds.height - 1),
+    );
+    if (neckBase !== null) {
+      recordMeasurement(1, normalizedPoint(neckBase, bounds), 0.88);
+    }
+  }
   recordMeasurement(
     2,
     normalizedPoint({ x: headCenterX, y: headBottomY }, bounds),
@@ -1565,6 +1578,37 @@ function findTorsoJointY(
   for (let y = Math.round(shoulderCenterY); y >= minimumY; y -= 1) {
     if (hasForegroundNear(mask, sourceWidth, torsoCenterX, y, 2)) {
       return y;
+    }
+  }
+  return null;
+}
+
+function findNeckBase(
+  mask: Uint8ClampedArray,
+  sourceWidth: number,
+  bounds: NonNullable<LocalArtworkAnalysis["bounds"]>,
+  headCenterX: number,
+  headBottomY: number,
+  torsoY: number,
+): PixelPoint | null {
+  const targetX = Math.round(headCenterX);
+  const searchRadius = Math.max(4, Math.round(bounds.width * 0.025));
+  const minimumX = Math.max(bounds.x, targetX - searchRadius);
+  const maximumX = Math.min(bounds.x + bounds.width - 1, targetX + searchRadius);
+  for (let y = Math.round(torsoY); y > headBottomY; y -= 1) {
+    const neckRun = foregroundRuns(mask, sourceWidth, y, minimumX, maximumX).find(
+      (run) => run.left <= targetX && run.right >= targetX,
+    );
+    if (neckRun !== undefined) {
+      return { x: (neckRun.left + neckRun.right) / 2, y };
+    }
+  }
+  for (let y = Math.round(torsoY); y > headBottomY; y -= 1) {
+    const center = foregroundRuns(mask, sourceWidth, y, minimumX, maximumX)
+      .map((run) => (run.left + run.right) / 2)
+      .sort((left, right) => Math.abs(left - headCenterX) - Math.abs(right - headCenterX))[0];
+    if (center !== undefined) {
+      return { x: center, y };
     }
   }
   return null;

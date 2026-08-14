@@ -306,3 +306,11 @@ Original prompt: it got worse, how is this passing your tests? another reference
 - Changing motions resets the playhead coherently to Frame 1 and updates the total for the newly selected clip. The interaction is covered in desktop, tablet, and phone browser projects.
 - Headed Chrome inspection confirmed the visible Frame 25 of 96 state, paused playback, and the PixiJS WebGL renderer with zero console errors. The required web-game client produced two clean deterministic fixture captures.
 - `make checkall` passes with exit code 0 on isolated port 4222: format, lint, type-check, 219 unit tests, production build, and all 77 applicable browser paths with 76 intentional device skips. The tracked Playwright configuration is restored to canonical port 4221.
+
+## Bottom-neck automatic alignment
+
+- Automatic raster rigs now anchor the lower neck at the center of the authored foreground run between the detected head boundary and the existing torso height. If no supported neck run exists, the previous torso estimate remains unchanged.
+- A generic offset-neck regression keeps the torso joint on the visible neck-to-body junction while independently checking the accepted shoulder, hip, and foot placements.
+- On the supplied private `doodle-test2.png`, the lower neck moved onto the authored stroke at `(183, 218)` beneath the head joint at `(180, 190)`. The accepted shoulders remain `(159, 217)` and `(215, 225)`, and the hips remain `(170, 329)` and `(204, 324)`; all 15 joints are measured with zero template fallbacks.
+- The exact upload passed headed Chrome inspection in both Joints confirmation and the active Wave reveal with the neck continuously attached and no console errors. The private artwork was not added to the repository.
+- `make checkall` passes with exit code 0 on isolated port 4222: format, lint, type-check, 220 unit tests, production build, and all 77 applicable browser paths with 76 intentional device skips. The tracked Playwright configuration is restored to canonical port 4221.
