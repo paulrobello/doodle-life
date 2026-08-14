@@ -22,7 +22,11 @@ interface RenderedPixelDelta {
 const LOOPING_MOTIONS = [
   { id: "walk", name: "Walk", durationMs: 1200 },
   { id: "run", name: "Run", durationMs: 800 },
+  { id: "jump", name: "Jump", durationMs: 1200 },
+  { id: "surprise", name: "Surprise", durationMs: 1000 },
+  { id: "bow", name: "Bow", durationMs: 1400 },
 ] as const;
+const CONTINUOUS_ROOT_MOTIONS = new Set(["walk", "run"]);
 
 test.beforeEach(async ({ context }) => {
   await context.route(/^https?:\/\//u, async (route) => {
@@ -126,7 +130,7 @@ async function renderedPixelDelta(
   );
 }
 
-test("walk and run remain visually continuous across loop boundaries", async ({
+test("locomotion remains continuous and formerly one-shot motions repeat across boundaries", async ({
   page,
 }, testInfo) => {
   requireDesktop(testInfo);
@@ -189,11 +193,16 @@ test("walk and run remain visually continuous across loop boundaries", async ({
       afterDelta.totalChannelDelta,
     );
 
-    expect(ordinaryChangedPixelEnvelope).toBeGreaterThan(0);
-    expect(ordinaryChannelDeltaEnvelope).toBeGreaterThan(0);
-    expect(wrapDelta.changedPixels).toBeGreaterThan(0);
-    expect(wrapDelta.changedPixels).toBeLessThanOrEqual(ordinaryChangedPixelEnvelope);
-    expect(wrapDelta.totalChannelDelta).toBeLessThanOrEqual(ordinaryChannelDeltaEnvelope);
+    expect(beforeDelta.changedPixels).toBeGreaterThan(0);
+    expect(beforeDelta.totalChannelDelta).toBeGreaterThan(0);
+    expect(afterDelta.changedPixels).toBeGreaterThan(0);
+    expect(afterDelta.totalChannelDelta).toBeGreaterThan(0);
+    if (CONTINUOUS_ROOT_MOTIONS.has(motion.id)) {
+      expect(wrapDelta.changedPixels).toBeGreaterThan(0);
+      expect(wrapDelta.totalChannelDelta).toBeGreaterThan(0);
+      expect(wrapDelta.changedPixels).toBeLessThanOrEqual(ordinaryChangedPixelEnvelope);
+      expect(wrapDelta.totalChannelDelta).toBeLessThanOrEqual(ordinaryChannelDeltaEnvelope);
+    }
     const evidence = Buffer.from(
       JSON.stringify(
         {

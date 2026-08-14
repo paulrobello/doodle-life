@@ -99,10 +99,10 @@ const SPECIFICATIONS: Readonly<Record<CuratedMotionId, MotionSpecification>> = {
   walk: { name: "Walk", durationMs: 1200, loop: true },
   run: { name: "Run", durationMs: 800, loop: true },
   wave: { name: "Wave", durationMs: 1600, loop: true },
-  jump: { name: "Jump", durationMs: 1200, loop: false },
+  jump: { name: "Jump", durationMs: 1200, loop: true },
   "happy-dance": { name: "Happy dance", durationMs: 1600, loop: true },
-  surprise: { name: "Surprise", durationMs: 1000, loop: false },
-  bow: { name: "Bow", durationMs: 1400, loop: false },
+  surprise: { name: "Surprise", durationMs: 1000, loop: true },
+  bow: { name: "Bow", durationMs: 1400, loop: true },
   sway: { name: "Sway", durationMs: 2400, loop: true },
   rest: { name: "Rest", durationMs: 2800, loop: true },
 };

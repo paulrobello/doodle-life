@@ -616,7 +616,7 @@ describe("curated puppet motions", () => {
         kind: "orthographic-2d",
         coordinateSpace: "source-pixels",
       });
-      expect(typeof clip.loop).toBe("boolean");
+      expect(clip.loop).toBe(true);
       expect(clip.footContacts.length).toBeGreaterThan(0);
       expect(new Set(clip.bodyGroupDepth.map((entry) => entry.bodyGroup))).toEqual(
         new Set(rig.mesh.bodyGroupPerTriangle),
@@ -627,10 +627,11 @@ describe("curated puppet motions", () => {
       );
       expect(clip.frames[0]?.vertexPositions).toEqual(rig.mesh.restPositions);
       expect(maximumVertexDisplacement(clip, rig)).toBeGreaterThan(0.25);
-    }
 
-    expect(clips.filter((clip) => clip.loop).length).toBeGreaterThan(0);
-    expect(clips.filter((clip) => !clip.loop).length).toBeGreaterThan(0);
+      const firstCycle = sampleMotionClip(clip, clip.durationMs * 0.375);
+      const thirdCycle = sampleMotionClip(clip, clip.durationMs * 2.375);
+      expect(thirdCycle).toEqual(firstCycle);
+    }
   });
 
   it("keeps walk and run root movement continuous across their loop boundaries", async () => {
