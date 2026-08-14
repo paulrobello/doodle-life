@@ -35,10 +35,10 @@ test("places a big-head upload's hanging arms from its raster skeleton", async (
     "step",
   );
 
-  await expectJointNear(confirmation, "left shoulder", 90, 150, 10);
+  await expectJointNear(confirmation, "left shoulder", 75, 150, 5);
   await expectJointNear(confirmation, "left elbow", 55, 163, 5);
   await expectJointNear(confirmation, "left hand", 55, 215, 8);
-  await expectJointNear(confirmation, "right shoulder", 90, 150, 10);
+  await expectJointNear(confirmation, "right shoulder", 105, 150, 5);
   await expectJointNear(confirmation, "right elbow", 125, 164, 5);
   await expectJointNear(confirmation, "right hand", 125, 215, 8);
   await expectJointNear(confirmation, "head", 90, 50, 10);

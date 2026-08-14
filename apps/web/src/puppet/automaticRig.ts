@@ -399,7 +399,9 @@ function inferJointPoints(
   if (shoulderSpan !== null) {
     const refineArmSplits =
       shoulderSpan.right - shoulderSpan.left >= Math.max(8, bounds.width * 0.04);
-    const preferOuterArmAttachment = shoulderSpan.right - shoulderSpan.left < bounds.width * 0.08;
+    const preferOuterArmAttachment =
+      shoulderSpan.right - shoulderSpan.left < bounds.width * 0.08 ||
+      isUpperTorsoFilled(analysis.visualMask, sourceWidth, bounds, shoulderSpan);
     torsoCenterX = (shoulderSpan.left + shoulderSpan.right) / 2;
     recordMeasurement(3, { ...points[3], x: normalizedX(shoulderSpan.left, bounds) }, 0.62);
     recordMeasurement(6, { ...points[6], x: normalizedX(shoulderSpan.right, bounds) }, 0.62);
@@ -1600,6 +1602,27 @@ function findTorsoSpan(
   const left = median(candidates.map((candidate) => candidate.left));
   const right = median(candidates.map((candidate) => candidate.right));
   return left < right ? { left, right } : null;
+}
+
+function isUpperTorsoFilled(
+  mask: Uint8ClampedArray,
+  sourceWidth: number,
+  bounds: NonNullable<LocalArtworkAnalysis["bounds"]>,
+  shoulderSpan: HorizontalSpan,
+): boolean {
+  const minimumY = Math.round(bounds.y + 0.51 * (bounds.height - 1));
+  const maximumY = Math.round(bounds.y + 0.59 * (bounds.height - 1));
+  const minimumX = Math.ceil(shoulderSpan.left);
+  const maximumX = Math.floor(shoulderSpan.right);
+  let foregroundPixels = 0;
+  let totalPixels = 0;
+  for (let y = minimumY; y <= maximumY; y += 1) {
+    for (let x = minimumX; x <= maximumX; x += 1) {
+      foregroundPixels += mask[y * sourceWidth + x] > 0 ? 1 : 0;
+      totalPixels += 1;
+    }
+  }
+  return totalPixels > 0 && foregroundPixels / totalPixels >= 0.45;
 }
 
 function verticallyPersistentRuns(

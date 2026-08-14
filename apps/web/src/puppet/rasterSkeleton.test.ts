@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { analyzeArtworkLocally } from "../artwork/analysis";
-import { createCanonicalArtwork, type CanonicalArtwork } from "../artwork/core";
+import { type CanonicalArtwork, createCanonicalArtwork } from "../artwork/core";
 import { createAutomaticRig } from "./automaticRig";
 import { analyzeRasterSkeleton } from "./rasterSkeleton";
 
@@ -98,6 +98,14 @@ describe("uploaded raster skeleton analysis", () => {
     expect(artwork.sourceHash).toBe(sourceHash);
     expect(artwork.data).toEqual(sourcePixels);
   });
+
+  it("anchors center-connected arms where they enter a broad torso", async () => {
+    const artwork = await createBroadTorsoOutstretchedArtwork();
+    const rig = await createAutomaticRig(artwork, analyzeArtworkLocally(artwork));
+
+    expectJointNear(rig, "left-shoulder", 60, 128, 8);
+    expectJointNear(rig, "right-shoulder", 120, 124, 8);
+  });
 });
 
 async function createBigHeadHangingArmArtwork(): Promise<CanonicalArtwork> {
@@ -126,6 +134,20 @@ async function createTaperedTorsoFootArtwork(): Promise<CanonicalArtwork> {
   drawSegment(data, 109, 191, 109, 248, 2);
   drawSegment(data, 50, 248, 72, 248, 5);
   drawSegment(data, 108, 248, 135, 248, 5);
+  return createCanonicalArtwork({ width: WIDTH, height: HEIGHT, data });
+}
+
+async function createBroadTorsoOutstretchedArtwork(): Promise<CanonicalArtwork> {
+  const data = new Uint8ClampedArray(WIDTH * HEIGHT * 4);
+  paintDisk(data, 90, 44, 34);
+  paintRect(data, 87, 78, 93, 115);
+  paintDisk(data, 90, 156, 42);
+  drawSegment(data, 90, 115, 60, 128, 4);
+  drawSegment(data, 60, 128, 5, 151, 4);
+  drawSegment(data, 90, 115, 120, 124, 4);
+  drawSegment(data, 120, 124, 175, 141, 4);
+  drawSegment(data, 75, 192, 66, 255, 4);
+  drawSegment(data, 105, 192, 114, 255, 4);
   return createCanonicalArtwork({ width: WIDTH, height: HEIGHT, data });
 }
 
