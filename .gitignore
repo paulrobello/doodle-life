@@ -30,6 +30,9 @@ coverage/
 .vite/
 .turbo/
 .next/
+target/
+.build/
+DerivedData/
 *.tsbuildinfo
 
 # Python
@@ -89,3 +92,10 @@ claude_scratch/
 .pi/status-footer.json
 docs/superpowers/
 docs/playgrounds/
+
+# Firmware and embedded generated state
+firmware/**/build*/
+firmware/**/managed_components/
+firmware/**/sdkconfig*
+!firmware/**/sdkconfig.defaults*
+!firmware/**/sdkconfig.defaults.*

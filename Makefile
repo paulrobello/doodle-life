@@ -1,6 +1,6 @@
 SHELL := /bin/bash
 
-.PHONY: setup build test lint fmt fmt-check typecheck evaluate evaluate-real ci-evaluation checkall pre-commit dev test-browser test-browser-headed run-shot
+.PHONY: setup build test lint fmt fmt-check typecheck evaluate evaluate-real ci-evaluation checkall pre-commit pre-commit-update dev test-browser test-browser-headed run-shot
 
 setup:
 	bun install --frozen-lockfile
@@ -46,6 +46,9 @@ checkall: fmt-check lint typecheck test build test-browser
 
 pre-commit:
 	pre-commit run --all-files
+
+pre-commit-update:
+	pre-commit autoupdate
 
 dev:
 	bun run dev

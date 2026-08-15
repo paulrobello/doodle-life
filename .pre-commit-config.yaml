@@ -1,6 +1,6 @@
 repos:
   - repo: https://github.com/gitleaks/gitleaks
-    rev: v8.9.0
+    rev: v8.30.1
     hooks:
       - id: gitleaks
   - repo: https://github.com/pre-commit/pre-commit-hooks
@@ -12,9 +12,33 @@ repos:
       - id: trailing-whitespace
   - repo: local
     hooks:
-      - id: biome-lint
-        name: biome lint
-        entry: bun run lint
+      - id: format-check
+        name: format check
+        entry: make fmt-check
+        language: system
+        pass_filenames: false
+        types_or: [javascript, jsx, json, ts, tsx]
+      - id: lint
+        name: lint
+        entry: make lint
+        language: system
+        pass_filenames: false
+        types_or: [javascript, jsx, json, ts, tsx]
+      - id: typecheck
+        name: typecheck
+        entry: make typecheck
+        language: system
+        pass_filenames: false
+        types_or: [javascript, jsx, json, ts, tsx]
+      - id: test
+        name: test
+        entry: make test
+        language: system
+        pass_filenames: false
+        types_or: [javascript, jsx, json, ts, tsx]
+      - id: build
+        name: build
+        entry: make build
         language: system
         pass_filenames: false
         types_or: [javascript, jsx, json, ts, tsx]
