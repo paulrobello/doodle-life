@@ -1,8 +1,32 @@
 # Doodle Life
 
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+
 Doodle Life is a browser-local React, TypeScript, and PixiJS MVP that turns one front-facing,
 full-body drawing into an animated 2D puppet. Children can upload artwork or draw in the app, then
 move the same source marks through geometry without generated replacement pixels.
+
+## Table of Contents
+
+- [About](#about)
+- [Features](#features)
+- [Quick Start](#quick-start)
+- [Prerequisites](#prerequisites)
+- [Development](#development)
+- [Available Commands](#available-commands)
+- [Project Structure](#project-structure)
+- [Privacy and Data](#privacy-and-data)
+- [Current Limits](#current-limits)
+- [Troubleshooting](#troubleshooting)
+- [Contributing](#contributing)
+- [Related Documentation](#related-documentation)
+- [License](#license)
+
+## About
+
+The project preserves the child's original marks while using local computer vision, geometry, and
+deterministic motion to animate them. It does not generate, redraw, complete, or replace visible
+character pixels.
 
 The visible rendering contract is:
 
@@ -13,18 +37,7 @@ originalTexture × visualMask
 The accepted source image is SHA-256 hashed. The renderer samples only that immutable texture
 through the visual mask; the support mask stabilizes geometry but is never rendered.
 
-## Table of Contents
-
-- [Implemented Experience](#implemented-experience)
-- [Requirements](#requirements)
-- [Run Locally](#run-locally)
-- [Verify](#verify)
-- [Project Layout](#project-layout)
-- [Privacy and Data](#privacy-and-data)
-- [Current Limits](#current-limits)
-- [Related Documentation](#related-documentation)
-
-## Implemented Experience
+## Features
 
 ### Artwork and Rigging
 
@@ -57,15 +70,7 @@ through the visual mask; the support mask stabilizes geometry but is never rende
 - Download project exports directly. Starting over and deleting projects or voice recordings
   require a one-shot confirmation dialog.
 
-## Requirements
-
-- Bun at the version declared by `packageManager` in `package.json`
-- Google Chrome for Playwright browser checks
-- Python `pre-commit` for the Git hook and `make pre-commit`
-
-Run all commands from the repository root.
-
-## Run Locally
+## Quick Start
 
 Install dependencies and the repository Git hook once per clone, then start Vite:
 
@@ -79,16 +84,31 @@ Open <http://127.0.0.1:4221>. Vite binds to `127.0.0.1`, requires port `4221`, a
 preconfigured `doodle.pardev.net` hostname. The repository does not change Domain Name System
 (DNS), tunnel, access-policy, or deployment configuration.
 
+## Prerequisites
+
+- Bun at the version declared by `packageManager` in `package.json`
+- Google Chrome for Playwright browser checks
+- Python `pre-commit` for the Git hook and `make pre-commit`
+
+Run all commands from the repository root.
+
+## Development
+
 Useful deterministic routes:
 
 - `/?fixture=1&deterministic=1&time=500` opens the hand-authored fixture at a fixed motion time.
 - `/diagnostics?fixture=1&deterministic=1&time=500` also shows the project, renderer, mesh, blink,
   source-pixel-contract, and local-privacy diagnostics as JSON.
 
-## Verify
+The Playwright gate starts and stops its own Vite server. Stop `make dev` before running browser
+checks so port `4221` is available.
+
+## Available Commands
 
 | Command | Purpose |
 | --- | --- |
+| `make setup` | Install locked dependencies and prepare local tooling |
+| `make dev` | Start the Vite development server on port `4221` |
 | `make checkall` | Check formatting, lint, types, unit tests, builds, and headless Chrome |
 | `make test-browser-headed` | Run non-screenshot end-to-end checks in desktop, tablet, and phone Chrome profiles |
 | `make run-shot` | Run deterministic desktop screenshot regressions |
@@ -96,10 +116,7 @@ Useful deterministic routes:
 | `make evaluate-real` | Evaluate the deterministic local heuristic on the licensed real-doodle corpus |
 | `make pre-commit` | Run pinned secret scanning and repository checks across tracked files |
 
-The Playwright gate starts and stops its own Vite server. Stop `make dev` before running browser
-checks so port `4221` is available.
-
-## Project Layout
+## Project Structure
 
 ```text
 apps/web/                    React, Vite, PixiJS application and browser-local pipeline
@@ -134,9 +151,40 @@ profiles. A separate small, creator-grouped, licensed real-doodle corpus exercis
 rig-integrity measurements. Both harnesses validate the pipeline, but neither is a release-quality
 model or device performance claim.
 
+## Troubleshooting
+
+### Port 4221 Is Already in Use
+
+Stop the existing `make dev` process before starting another development server or running browser
+checks. To keep an intentional development server running, assign the Playwright gate an unused
+port with `PLAYWRIGHT_PORT`.
+
+### Playwright Cannot Find Chrome
+
+Run `make setup` again from the repository root, then confirm that Google Chrome is installed.
+
+### The Git Hook Is Missing
+
+Run `pre-commit install` from the repository root. Use `make pre-commit` to run the configured hooks
+across all tracked files.
+
+## Contributing
+
+Before submitting a change:
+
+1. Keep visible character pixels traceable to the immutable source artwork.
+2. Follow the [documentation style guide](docs/DOCUMENTATION_STYLE_GUIDE.md) for documentation.
+3. Add or update focused tests and documentation for changed behavior.
+4. Run `make checkall` and `make pre-commit` from the repository root.
+
 ## Related Documentation
 
 - [Product requirements](PRD.md) - Product contract, scope, and acceptance metrics
+- [Agent bootstrap](CLAUDE.md) - Product invariants, architecture, and verification workflow
 - [Artifact license ledger](docs/ARTIFACT_LICENSES.md) - Provenance and license status for visible
   assets and evaluation fixtures
 - [Documentation style guide](docs/DOCUMENTATION_STYLE_GUIDE.md) - Repository documentation rules
+
+## License
+
+Doodle Life is available under the [MIT License](LICENSE).
