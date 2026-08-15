@@ -1,79 +1,142 @@
 # Doodle Life
 
-Doodle Life turns one front-facing, full-body drawing into a browser-local animated 2D puppet. A
-child can upload PNG, JPEG, or WebP artwork or draw on the touch-friendly canvas, then immediately
-see the same source marks move through geometry.
+Doodle Life is a browser-local React, TypeScript, and PixiJS MVP that turns one front-facing,
+full-body drawing into an animated 2D puppet. Children can upload artwork or draw in the app, then
+move the same source marks through geometry without generated replacement pixels.
 
-The visible-pixel invariant is absolute:
+The visible rendering contract is:
 
 ```text
 originalTexture × visualMask
 ```
 
-The app never generates, redraws, cleans up, fills, or replaces visible character pixels. The
-accepted source image is SHA-256 hashed; the invisible support mask is used only for geometry and
-is excluded from the renderer binding.
+The accepted source image is SHA-256 hashed. The renderer samples only that immutable texture
+through the visual mask; the support mask stabilizes geometry but is never rendered.
 
-## Run locally
+## Table of Contents
 
-Requirements: Bun 1.3.14+, Chrome, and Python `pre-commit` for the hook target.
+- [Implemented Experience](#implemented-experience)
+- [Requirements](#requirements)
+- [Run Locally](#run-locally)
+- [Verify](#verify)
+- [Project Layout](#project-layout)
+- [Privacy and Data](#privacy-and-data)
+- [Current Limits](#current-limits)
+- [Related Documentation](#related-documentation)
+
+## Implemented Experience
+
+### Artwork and Rigging
+
+- Upload PNG, JPEG, or WebP artwork, or draw with Brush, Eraser, Line, Box, Circle, and Fill tools.
+- Use pointer input, keyboard shortcuts, configurable color and brush size, undo, redo, and clear.
+- Analyze transparent artwork from source alpha and opaque artwork against its estimated border
+  background.
+- Infer local heuristic joints, existing face marks, and a contour-constrained Delaunay support mesh.
+- Confirm every new drawing through the prefilled **Frame**, **Outline**, and **Joints** steps. Edits
+  are optional; saved and imported projects reopen directly in the studio.
+
+### Animation Studio
+
+- Play, pause, and scrub ten deterministic clips: Idle, Walk, Run, Wave, Jump, Happy dance,
+  Surprise, Bow, Sway, and Rest.
+- Inspect optional skeleton and mesh ownership overlays.
+- Compose a scene with color or local-image backdrops, backdrop placement, character placement,
+  scale, rotation, caption, scene shape, and available mouth expressions.
+- Open **Fix character** for cutout, joint, mesh ownership, arm layering, and existing-mark face
+  corrections, with a reset to the automatic result.
+- Record, play, replace, or delete a real voice take. Microphone permission begins only from the
+  explicit recording action, and the local amplitude envelope drives body or mouth movement.
+
+### Local Projects
+
+- Save, reopen, and delete projects in IndexedDB without an account.
+- Import or export a validated `.doodle.json` bundle containing the canonical PNG, accepted rig,
+  selected motion, scene settings, corrections, optional canonical backdrop, and optional voice
+  recording plus its amplitude metadata.
+- Download project exports directly. Starting over and deleting projects or voice recordings
+  require a one-shot confirmation dialog.
+
+## Requirements
+
+- Bun at the version declared by `packageManager` in `package.json`
+- Google Chrome for Playwright browser checks
+- Python `pre-commit` for the Git hook and `make pre-commit`
+
+Run all commands from the repository root.
+
+## Run Locally
+
+Install dependencies and the repository Git hook once per clone, then start Vite:
 
 ```bash
 make setup
+pre-commit install
 make dev
 ```
 
-Open <http://127.0.0.1:4221>. Vite binds only to `127.0.0.1`, uses port `4221`, and allows the
-preconfigured `doodle.pardev.net` hostname. The repository does not alter DNS, tunnel, Access, or
-deployment configuration.
+Open <http://127.0.0.1:4221>. Vite binds to `127.0.0.1`, requires port `4221`, and allows the
+preconfigured `doodle.pardev.net` hostname. The repository does not change Domain Name System
+(DNS), tunnel, access-policy, or deployment configuration.
 
 Useful deterministic routes:
 
-- `/?fixture=1&deterministic=1&time=500` opens the hand-authored fixture at a fixed motion frame.
-- `/diagnostics?fixture=1&deterministic=1&time=500` also exposes source hash, rig/motion versions,
-  renderer, clip, state, pixel contract, and local-privacy state as JSON.
+- `/?fixture=1&deterministic=1&time=500` opens the hand-authored fixture at a fixed motion time.
+- `/diagnostics?fixture=1&deterministic=1&time=500` also shows the project, renderer, mesh, blink,
+  source-pixel-contract, and local-privacy diagnostics as JSON.
 
 ## Verify
 
-```bash
-make checkall              # format, lint, types, units, builds, and headless Chrome
-make test-browser-headed   # desktop, tablet, and phone profiles in real Chrome
-make run-shot              # deterministic desktop screenshot regression
-make evaluate              # stable synthetic baseline JSON
-make pre-commit            # pinned secret scanning and repository checks
+| Command | Purpose |
+| --- | --- |
+| `make checkall` | Check formatting, lint, types, unit tests, builds, and headless Chrome |
+| `make test-browser-headed` | Run non-screenshot end-to-end checks in desktop, tablet, and phone Chrome profiles |
+| `make run-shot` | Run deterministic desktop screenshot regressions |
+| `make evaluate` | Emit the five-category synthetic topology baseline with placeholder device inputs |
+| `make evaluate-real` | Evaluate the deterministic local heuristic on the licensed real-doodle corpus |
+| `make pre-commit` | Run pinned secret scanning and repository checks across tracked files |
+
+The Playwright gate starts and stops its own Vite server. Stop `make dev` before running browser
+checks so port `4221` is available.
+
+## Project Layout
+
+```text
+apps/web/                    React, Vite, PixiJS application and browser-local pipeline
+packages/rig-format/         Versioned rig, motion, and source-only rendering contracts
+packages/evaluation/         Synthetic and licensed real-corpus evaluation harnesses
+tests/e2e/                   Playwright behavior and visual-regression checks
+tests/fixtures/real-doodles/ Licensed, annotated evaluation-only artwork
+docs/                        Documentation standards and artifact provenance
+Makefile                     Canonical setup, build, test, and verification targets
 ```
 
-`make checkall` owns its Vite lifecycle and terminates the server after Playwright. Do not run a
-second development server on port `4221` while that gate is active.
+## Privacy and Data
 
-## MVP behavior
+Uploaded containers are discarded after orientation-aware decoding. The app persists only a
+freshly encoded canonical PNG, so Exchangeable Image File Format (EXIF) and location metadata are
+not retained. Artwork, voice, scenes, and saved projects stay in browser storage unless a user
+explicitly downloads a project file.
 
-- Automatic local foreground analysis, heuristic joints, source-bound support mesh, and first wave
-- Exactly ten deterministic geometry clips: idle, walk, run, wave, jump, happy dance, surprise,
-  bow, sway, and rest
-- Optional post-reveal cutout, skeleton, layering, and existing-feature face corrections with reset
-- Color/image backdrops, placement, scale, rotation, caption, and simple shapes
-- Explicit-action microphone permission, real voice capture/playback/rerecord/delete, and local
-  amplitude-driven body motion
-- IndexedDB project save/restore without an account
-- Stable `.doodle.json` project import/export containing separately replaceable artwork, rig, scene,
-  corrections, backdrop, and optional voice data
-- One-shot grown-up checks before export and destructive actions
-- Five-category synthetic evaluation coverage across two typed placeholder device profiles
+The application has no analytics, advertising, cloud-processing, cloud-saving, research-
+contribution, public-sharing, or speech-recognition request path. Voice recordings are never
+training data.
 
-Artwork decoding discards the uploaded container and persists only a freshly encoded canonical PNG,
-which excludes EXIF and location metadata. Voice, artwork, and project data stay in browser storage
-unless a grown-up explicitly downloads a project file. The app includes no analytics, advertising,
-cloud-processing, training-contribution, or public-sharing path.
+## Current Limits
 
-## Current limits
+The automatic pipeline is a deterministic local baseline, not a learned segmentation or pose
+model. It targets one flat, front-facing, person-shaped character with visible arms and legs.
+Clay, side views, multiple characters, quadrupeds, missing or extra limbs, and strong
+self-occlusion are not supported claims.
 
-The automatic analysis in this MVP is a deterministic local baseline, not a learned segmentation or
-pose model. It supports flat, front-facing, person-shaped art and is not evidence for clay, side
-views, multiple characters, quadrupeds, missing/extra limbs, or strong self-occlusion. The evaluation
-fixtures and device observations are explicitly hand-authored synthetic placeholders; their output
-is harness validation, not a model-performance or release-quality claim. Numeric release thresholds
-remain unset until a creator-grouped, license-audited evaluation set exists.
+The synthetic evaluation uses five hand-authored topology categories and two placeholder device
+profiles. A separate small, creator-grouped, licensed real-doodle corpus exercises joint, face, and
+rig-integrity measurements. Both harnesses validate the pipeline, but neither is a release-quality
+model or device performance claim.
 
-See [PRD.md](PRD.md) for the product contract and [docs/ARTIFACT_LICENSES.md](docs/ARTIFACT_LICENSES.md)
-for fixture and visible-asset provenance.
+## Related Documentation
+
+- [Product requirements](PRD.md) - Product contract, scope, and acceptance metrics
+- [Artifact license ledger](docs/ARTIFACT_LICENSES.md) - Provenance and license status for visible
+  assets and evaluation fixtures
+- [Documentation style guide](docs/DOCUMENTATION_STYLE_GUIDE.md) - Repository documentation rules
