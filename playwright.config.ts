@@ -1,6 +1,6 @@
 import { defineConfig, devices } from "@playwright/test";
 
-const port = 4221;
+const port = Number.parseInt(process.env.PLAYWRIGHT_PORT ?? "4221", 10);
 const headless = process.env.PLAYWRIGHT_HEADLESS !== "0";
 
 export default defineConfig({

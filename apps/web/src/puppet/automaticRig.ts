@@ -1344,6 +1344,7 @@ function traceUpperLimb(
   const maximumRunHeight = Math.max(5, bounds.height * 0.08);
   const maximumStep = Math.max(4, bounds.height * 0.05);
   const minimumPathPoints = Math.max(8, Math.floor(bounds.width * 0.08));
+  const maximumInitialGap = Math.max(4, Math.ceil(bounds.width * 0.08));
   const points: PixelPoint[] = [{ x: shoulderX, y: shoulderY }];
   let previousY = shoulderY;
   let missingColumns = 0;
@@ -1376,7 +1377,7 @@ function traceUpperLimb(
     const candidate = candidates[0]?.point;
     if (candidate === undefined) {
       missingColumns += 1;
-      if (points.length > 1 && missingColumns >= 4) {
+      if (missingColumns >= (points.length > 1 ? 4 : maximumInitialGap)) {
         break;
       }
       continue;

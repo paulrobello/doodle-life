@@ -224,6 +224,30 @@ describe("automatic puppet rig", () => {
     expect(centerX - leftHip[0]).toBeCloseTo(rightHip[0] - centerX, 1);
   });
 
+  it("keeps both arms attached to a crowned stick figure's shoulder junction", async () => {
+    const artwork = await createCrownedStickFigureArtwork();
+    const sourceBytes = new Uint8ClampedArray(artwork.data);
+    const sourceHash = artwork.sourceHash;
+    const rig = await createAutomaticRig(artwork, analyzeArtworkLocally(artwork));
+
+    expectJointNear(rig, "left-shoulder", 122, 179, 6);
+    expectJointNear(rig, "left-elbow", 83, 196, 8);
+    expectJointNear(rig, "left-hand", 44, 214, 10);
+    expectJointNear(rig, "right-shoulder", 122, 179, 6);
+    expectJointNear(rig, "right-elbow", 164, 197, 8);
+    expectJointNear(rig, "right-hand", 205, 214, 13);
+    expect(rig.skeleton.visibility.slice(3, 9)).toEqual([
+      "visible",
+      "visible",
+      "visible",
+      "visible",
+      "visible",
+      "visible",
+    ]);
+    expect(artwork.sourceHash).toBe(sourceHash);
+    expect(artwork.data).toEqual(sourceBytes);
+  });
+
   it("finds an off-center thin torso instead of falling back to the artwork bounds", async () => {
     const artwork = await createOffCenterStickFigureArtwork(220, 360);
     const analysis = analyzeArtworkLocally(artwork);
@@ -1332,6 +1356,41 @@ async function createOutstretchedReferenceFigureArtwork(
   drawThickSegment(data, width, height, 120, 245, 125, 285, 3, color);
   drawThickSegment(data, width, height, 125, 285, 127, 328, 3, color);
   drawThickSegment(data, width, height, 127, 328, 155, 328, 3, color);
+  return createCanonicalArtwork({ width, height, data });
+}
+
+async function createCrownedStickFigureArtwork(): Promise<CanonicalArtwork> {
+  const width = 295;
+  const height = 406;
+  const data = new Uint8ClampedArray(width * height * 4);
+  for (let index = 0; index < data.length; index += 4) {
+    data[index] = 255;
+    data[index + 1] = 250;
+    data[index + 2] = 240;
+    data[index + 3] = 255;
+  }
+  const ink = [45, 30, 60, 255] as const;
+  const crown = [248, 177, 48, 255] as const;
+  drawRing(data, width, height, 122, 105, 48, 3, ink);
+  drawThickSegment(data, width, height, 85, 101, 90, 50, 3, crown);
+  drawThickSegment(data, width, height, 90, 50, 108, 82, 3, crown);
+  drawThickSegment(data, width, height, 108, 82, 116, 44, 3, crown);
+  drawThickSegment(data, width, height, 116, 44, 130, 81, 3, crown);
+  drawThickSegment(data, width, height, 130, 81, 142, 46, 3, crown);
+  drawThickSegment(data, width, height, 142, 46, 151, 82, 3, crown);
+  drawThickSegment(data, width, height, 151, 82, 164, 48, 3, crown);
+  drawThickSegment(data, width, height, 164, 48, 160, 102, 3, crown);
+  drawThickSegment(data, width, height, 122, 153, 122, 283, 3, ink);
+  drawThickSegment(data, width, height, 122, 179, 44, 214, 3, ink);
+  drawThickSegment(data, width, height, 44, 214, 38, 192, 3, ink);
+  drawThickSegment(data, width, height, 44, 214, 52, 230, 3, ink);
+  drawThickSegment(data, width, height, 122, 179, 205, 214, 3, ink);
+  drawThickSegment(data, width, height, 205, 214, 198, 225, 3, ink);
+  drawThickSegment(data, width, height, 205, 214, 211, 193, 3, ink);
+  drawThickSegment(data, width, height, 122, 283, 100, 358, 3, ink);
+  drawThickSegment(data, width, height, 100, 358, 60, 359, 3, ink);
+  drawThickSegment(data, width, height, 122, 283, 166, 357, 3, ink);
+  drawThickSegment(data, width, height, 166, 357, 211, 358, 3, ink);
   return createCanonicalArtwork({ width, height, data });
 }
 
