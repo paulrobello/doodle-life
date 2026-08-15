@@ -156,6 +156,44 @@ describe("rig artifact contract", () => {
     );
   });
 
+  it("accepts a persisted Line source-drawing action", () => {
+    const candidate = jsonClone(HAND_AUTHORED_FIXTURE_RIG) as unknown as {
+      sourceDrawing: {
+        width: number;
+        height: number;
+        strokes: Array<{
+          id: number;
+          order: number;
+          tool: string;
+          color: string;
+          size: number;
+          points: Array<{ x: number; y: number; pressure: number }>;
+        }>;
+      };
+    };
+    candidate.sourceDrawing = {
+      width: 64,
+      height: 96,
+      strokes: [
+        {
+          id: 1,
+          order: 0,
+          tool: "line",
+          color: "#272038",
+          size: 12,
+          points: [
+            { x: 10, y: 20, pressure: 0.5 },
+            { x: 50, y: 60, pressure: 0.5 },
+          ],
+        },
+      ],
+    };
+
+    const result = validateRigArtifact(candidate);
+
+    expect(result.success).toBe(true);
+  });
+
   it("throws a structured error when parsing invalid input", () => {
     expect(() => parseRigArtifact({})).toThrow(ContractValidationError);
   });

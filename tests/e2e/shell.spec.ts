@@ -345,7 +345,7 @@ test("keeps the page stationary when a drawing stroke starts", async ({ page }, 
   await expect(page.getByRole("button", { name: "Animate my drawing" })).toBeEnabled();
 });
 
-test("draws outlined shapes and keeps bounded Fill in one-step history", async ({
+test("draws Line and center-out Circle shapes and keeps bounded Fill in one-step history", async ({
   page,
 }, testInfo) => {
   await page.goto("/");
@@ -358,6 +358,10 @@ test("draws outlined shapes and keeps bounded Fill in one-step history", async (
   const dragOnCanvas = async (
     start: { readonly x: number; readonly y: number },
     end: { readonly x: number; readonly y: number },
+    previewPoint: { readonly x: number; readonly y: number } = {
+      x: (start.x + end.x) / 2,
+      y: start.y,
+    },
   ): Promise<void> => {
     await canvas.scrollIntoViewIfNeeded();
     const bounds = await canvas.boundingBox();
@@ -370,6 +374,7 @@ test("draws outlined shapes and keeps bounded Fill in one-step history", async (
     });
     const from = clientPoint(start);
     const to = clientPoint(end);
+    const initialScrollY = await page.evaluate(() => window.scrollY);
     let finishDrag: () => Promise<void>;
     if (testInfo.project.name === "desktop-chrome") {
       await page.mouse.move(from.x, from.y);
@@ -399,9 +404,10 @@ test("draws outlined shapes and keeps bounded Fill in one-step history", async (
       };
     }
     await expect
-      .poll(() => readDrawingPixel(canvas, Math.round((start.x + end.x) / 2), start.y))
+      .poll(() => readDrawingPixel(canvas, Math.round(previewPoint.x), Math.round(previewPoint.y)))
       .not.toEqual([0, 0, 0, 0]);
     await finishDrag();
+    expect(await page.evaluate(() => window.scrollY)).toBe(initialScrollY);
   };
 
   await page.getByRole("button", { name: "Box", exact: true }).click();
@@ -411,11 +417,21 @@ test("draws outlined shapes and keeps bounded Fill in one-step history", async (
   await expect.poll(() => readDrawingPixel(canvas, 180, 80)).toEqual([239, 106, 82, 255]);
   expect(await readDrawingPixel(canvas, 180, 180)).toEqual([0, 0, 0, 0]);
 
+  await page.getByRole("button", { name: "Line", exact: true }).click();
+  await page.getByRole("button", { name: "Use #5eb6a2 ink" }).click();
+  await expect(canvas).toHaveAttribute("data-drawing-tool", "line");
+  await dragOnCanvas({ x: 80, y: 360 }, { x: 280, y: 460 }, { x: 180, y: 410 });
+  await expect.poll(() => readDrawingPixel(canvas, 180, 410)).toEqual([94, 182, 162, 255]);
+  expect(await readDrawingPixel(canvas, 180, 360)).toEqual([0, 0, 0, 0]);
+
   await page.getByRole("button", { name: "Circle", exact: true }).click();
   await page.getByRole("button", { name: "Use #f4b942 ink" }).click();
   await expect(canvas).toHaveAttribute("data-drawing-tool", "circle");
-  await dragOnCanvas({ x: 340, y: 80 }, { x: 540, y: 280 });
+  await dragOnCanvas({ x: 440, y: 180 }, { x: 540, y: 180 }, { x: 540, y: 180 });
   await expect.poll(() => readDrawingPixel(canvas, 440, 80)).toEqual([244, 185, 66, 255]);
+  expect(await readDrawingPixel(canvas, 440, 280)).toEqual([244, 185, 66, 255]);
+  expect(await readDrawingPixel(canvas, 340, 180)).toEqual([244, 185, 66, 255]);
+  expect(await readDrawingPixel(canvas, 540, 180)).toEqual([244, 185, 66, 255]);
   expect(await readDrawingPixel(canvas, 440, 180)).toEqual([0, 0, 0, 0]);
 
   await page.getByRole("button", { name: "Fill", exact: true }).click();

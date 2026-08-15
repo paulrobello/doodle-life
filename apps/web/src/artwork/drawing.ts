@@ -1,4 +1,4 @@
-export type DrawingTool = "brush" | "eraser" | "box" | "circle" | "fill";
+export type DrawingTool = "brush" | "eraser" | "line" | "box" | "circle" | "fill";
 
 const FILL_COLOR_TOLERANCE = 8;
 
@@ -126,7 +126,9 @@ export function appendStrokePoint(
 
   const first = state.activeStroke.points[0] ?? normalized;
   const points =
-    state.activeStroke.tool === "box" || state.activeStroke.tool === "circle"
+    state.activeStroke.tool === "line" ||
+    state.activeStroke.tool === "box" ||
+    state.activeStroke.tool === "circle"
       ? [first, normalized]
       : state.activeStroke.tool === "fill"
         ? state.activeStroke.points
@@ -255,6 +257,14 @@ function renderStroke(context: CanvasRenderingContext2D, stroke: DrawingStroke):
   context.lineWidth = stroke.size;
 
   const last = stroke.points.at(-1) ?? first;
+  if (stroke.tool === "line") {
+    context.beginPath();
+    context.moveTo(first.x, first.y);
+    context.lineTo(last.x, last.y);
+    context.stroke();
+    return;
+  }
+
   if (stroke.tool === "box") {
     context.strokeRect(
       Math.min(first.x, last.x),
@@ -266,18 +276,9 @@ function renderStroke(context: CanvasRenderingContext2D, stroke: DrawingStroke):
   }
 
   if (stroke.tool === "circle") {
-    const radiusX = Math.abs(last.x - first.x) / 2;
-    const radiusY = Math.abs(last.y - first.y) / 2;
+    const radius = Math.hypot(last.x - first.x, last.y - first.y);
     context.beginPath();
-    context.ellipse(
-      (first.x + last.x) / 2,
-      (first.y + last.y) / 2,
-      radiusX,
-      radiusY,
-      0,
-      0,
-      Math.PI * 2,
-    );
+    context.arc(first.x, first.y, radius, 0, Math.PI * 2);
     context.stroke();
     return;
   }

@@ -108,6 +108,27 @@ describe("drawing history", () => {
     expect(state.document.strokes).toHaveLength(2);
   });
 
+  it("stores Line as one two-point shape action", () => {
+    let state = setDrawingTool(createDrawingState(100, 80), "line");
+    state = beginStroke(state, 1, { x: 10, y: 12 });
+    state = appendStrokePoint(state, 1, { x: 20, y: 22 });
+    state = appendStrokePoint(state, 1, { x: 40, y: 42 });
+    state = endStroke(state, 1);
+
+    expect(state.document.strokes[0]).toMatchObject({
+      tool: "line",
+      points: [
+        { x: 10, y: 12 },
+        { x: 40, y: 42 },
+      ],
+    });
+
+    state = undoDrawing(state);
+    expect(state.document.strokes).toHaveLength(0);
+    state = redoDrawing(state);
+    expect(state.document.strokes).toHaveLength(1);
+  });
+
   it("cancels an active stroke before undoing committed history", () => {
     let state = beginStroke(createDrawingState(100, 80), 1, { x: 5, y: 5 });
 

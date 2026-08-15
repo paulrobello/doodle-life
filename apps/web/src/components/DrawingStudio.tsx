@@ -35,6 +35,7 @@ const DRAWING_TOOLS: ReadonlyArray<{
 }> = [
   { tool: "brush", label: "Brush", icon: "✎", shortcut: "B" },
   { tool: "eraser", label: "Eraser", icon: "◇", shortcut: "E" },
+  { tool: "line", label: "Line", icon: "╱", shortcut: "L" },
   { tool: "box", label: "Box", icon: "□", shortcut: "R" },
   { tool: "circle", label: "Circle", icon: "○", shortcut: "O" },
   { tool: "fill", label: "Fill", icon: "▨", shortcut: "F" },
@@ -169,6 +170,10 @@ export function DrawingStudio({
       case "e":
         event.preventDefault();
         setTool("eraser");
+        break;
+      case "l":
+        event.preventDefault();
+        setTool("line");
         break;
       case "r":
         event.preventDefault();
@@ -337,7 +342,7 @@ export function DrawingStudio({
           </fieldset>
 
           <p className="dl-shortcuts">
-            Shortcuts: B brush · E erase · R box · O circle · F fill · ⌘Z undo · [ ] size
+            Shortcuts: B brush · E erase · L line · R box · O circle · F fill · ⌘Z undo · [ ] size
           </p>
         </aside>
 
@@ -402,8 +407,8 @@ export function DrawingStudio({
             </svg>
           </div>
           <p id="drawing-canvas-help" className="sr-only">
-            Draw with a finger, stylus, or mouse. Choose Brush, Eraser, Box, Circle, or Fill. Press
-            Command or Control Z to undo.
+            Draw with a finger, stylus, or mouse. Choose Brush, Eraser, Line, Box, Circle, or Fill.
+            Press Command or Control Z to undo.
           </p>
         </div>
       </div>

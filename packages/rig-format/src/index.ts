@@ -64,7 +64,7 @@ export interface ModelVersions {
   readonly poseVersion: string | null;
 }
 
-export type SourceDrawingTool = "box" | "brush" | "circle" | "eraser" | "fill";
+export type SourceDrawingTool = "box" | "brush" | "circle" | "eraser" | "fill" | "line";
 
 export interface SourceDrawingPoint {
   readonly x: number;
@@ -256,6 +256,7 @@ const SOURCE_DRAWING_TOOLS: ReadonlySet<SourceDrawingTool> = new Set([
   "circle",
   "eraser",
   "fill",
+  "line",
 ]);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
