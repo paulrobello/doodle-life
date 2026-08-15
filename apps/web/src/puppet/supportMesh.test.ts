@@ -244,6 +244,77 @@ describe("contour-constrained support mesh", () => {
     expect(raisedUpperArmGroups.length).toBeGreaterThan(0);
     expect(new Set(raisedUpperArmGroups)).toEqual(new Set(["right-arm"]));
   });
+
+  it("keeps a wide hollow torso contour exclusively torso-owned", () => {
+    const fixture = segmentedMask(50, 70, [
+      segment(18, 20, 15, 38),
+      segment(15, 38, 20, 58),
+      segment(20, 58, 30, 58),
+      segment(30, 58, 39, 38),
+      segment(39, 38, 32, 20),
+      segment(32, 20, 18, 20),
+      segment(18, 20, 1, 20),
+      segment(32, 20, 48, 20),
+      segment(20, 58, 18, 69),
+      segment(30, 58, 34, 69),
+      segment(25, 20, 25, 15),
+      segment(20, 5, 30, 5),
+      segment(30, 5, 30, 15),
+      segment(30, 15, 20, 15),
+      segment(20, 15, 20, 5),
+    ]);
+    const mesh = createContourSupportMesh(fixture.width, fixture.height, fixture.data, [
+      { bodyGroup: "head", points: [[25, 10]] },
+      {
+        bodyGroup: "torso",
+        points: [
+          [25, 20],
+          [25, 58],
+        ],
+      },
+      {
+        bodyGroup: "left-arm",
+        points: [
+          [18, 20],
+          [8, 20],
+          [1, 20],
+        ],
+      },
+      {
+        bodyGroup: "right-arm",
+        points: [
+          [32, 20],
+          [41, 20],
+          [48, 20],
+        ],
+      },
+      {
+        bodyGroup: "left-leg",
+        points: [
+          [20, 58],
+          [18, 69],
+        ],
+      },
+      {
+        bodyGroup: "right-leg",
+        points: [
+          [30, 58],
+          [34, 69],
+        ],
+      },
+    ]);
+
+    const torsoGroups = triangleGroupsInRegion(mesh, (_x, y) => y >= 24 && y <= 56);
+    const rightArmGroups = triangleGroupsInRegion(mesh, (x, y) => x >= 36 && Math.abs(y - 20) <= 1);
+    const leftLegGroups = triangleGroupsInRegion(mesh, (x, y) => x <= 22 && y >= 62);
+    const rightLegGroups = triangleGroupsInRegion(mesh, (x, y) => x >= 28 && y >= 62);
+
+    expect(torsoGroups.length).toBeGreaterThan(0);
+    expect(new Set(torsoGroups)).toEqual(new Set(["torso"]));
+    expect(new Set(rightArmGroups)).toEqual(new Set(["right-arm"]));
+    expect(new Set(leftLegGroups)).toEqual(new Set(["left-leg"]));
+    expect(new Set(rightLegGroups)).toEqual(new Set(["right-leg"]));
+  });
 });
 
 function mask(rows: readonly string[]): {
@@ -261,6 +332,50 @@ function mask(rows: readonly string[]): {
       rows.flatMap((row) => [...row].map((cell) => (cell === "#" ? 255 : 0))),
     ),
   };
+}
+
+function segmentedMask(
+  width: number,
+  height: number,
+  segments: readonly (readonly [readonly [number, number], readonly [number, number]])[],
+): ReturnType<typeof mask> {
+  return mask(
+    Array.from({ length: height }, (_, y) =>
+      Array.from({ length: width }, (_, x) =>
+        segments.some(([start, end]) => pointToSegmentDistance(x, y, start, end) <= 1.25)
+          ? "#"
+          : ".",
+      ).join(""),
+    ),
+  );
+}
+
+function segment(
+  startX: number,
+  startY: number,
+  endX: number,
+  endY: number,
+): readonly [readonly [number, number], readonly [number, number]] {
+  return [
+    [startX, startY],
+    [endX, endY],
+  ];
+}
+
+function pointToSegmentDistance(
+  x: number,
+  y: number,
+  start: readonly [number, number],
+  end: readonly [number, number],
+): number {
+  const deltaX = end[0] - start[0];
+  const deltaY = end[1] - start[1];
+  const squaredLength = deltaX ** 2 + deltaY ** 2;
+  const projection = Math.max(
+    0,
+    Math.min(1, ((x - start[0]) * deltaX + (y - start[1]) * deltaY) / squaredLength),
+  );
+  return Math.hypot(x - (start[0] + deltaX * projection), y - (start[1] + deltaY * projection));
 }
 
 function triangles(mesh: SupportMeshGeometry): readonly (readonly (readonly [number, number])[])[] {

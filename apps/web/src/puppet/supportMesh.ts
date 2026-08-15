@@ -3,6 +3,7 @@ import triangulate from "cdt2d";
 
 type Point = readonly [number, number];
 type Edge = readonly [number, number];
+type LimbBodyGroup = "left-arm" | "right-arm" | "left-leg" | "right-leg";
 
 export interface BodyGroupPolyline {
   readonly bodyGroup: string;
@@ -90,14 +91,14 @@ export function createContourSupportMesh(
   if (triangleIndices.length === 0) {
     throw new Error("The support-mask contours did not produce any interior triangles.");
   }
-  const hasFilledTorso = hasFilledTorsoInterior(
+  const hasBroadTorso = hasBroadTorsoEnvelope(
     supportMask,
     sourceWidth,
     sourceHeight,
     bodyGroupPolylines,
   );
   const bodyGroupMembershipsPerVertex = points.map((point) =>
-    bodyGroupMemberships(point, bodyGroupPolylines, sourceWidth, sourceHeight, hasFilledTorso),
+    bodyGroupMemberships(point, bodyGroupPolylines, sourceWidth, sourceHeight, hasBroadTorso),
   );
   const bodyGroupPerTriangle: string[] = [];
   for (let offset = 0; offset < triangleIndices.length; offset += 3) {
@@ -107,7 +108,7 @@ export function createContourSupportMesh(
         points,
         bodyGroupMembershipsPerVertex,
         bodyGroupPolylines,
-        hasFilledTorso,
+        hasBroadTorso,
       ),
     );
   }
@@ -157,7 +158,7 @@ function maskContains(
   return x >= 0 && x < width && y >= 0 && y < height && (mask[y * width + x] ?? 0) > 0;
 }
 
-function hasFilledTorsoInterior(
+function hasBroadTorsoEnvelope(
   supportMask: Uint8ClampedArray,
   sourceWidth: number,
   sourceHeight: number,
@@ -210,7 +211,38 @@ function hasFilledTorsoInterior(
       }
     }
   }
-  return sampled > 0 && supported / sampled >= 0.45;
+  if (sampled > 0 && supported / sampled >= 0.45) {
+    return true;
+  }
+
+  const minimumOutlineHalfSpan = Math.max(2, shoulderSpan * 0.35, torsoLength * 0.15);
+  const searchHalfWidth = Math.max(shoulderSpan, torsoLength * 0.65);
+  let outlinedRows = 0;
+  let supportedRows = 0;
+  for (let y = startY; y <= endY; y += 1) {
+    const progress = (y - topY) / torsoLength;
+    const centerX = topCenterX + (bottomCenterX - topCenterX) * progress;
+    const supportedXs: number[] = [];
+    for (
+      let x = Math.floor(centerX - searchHalfWidth);
+      x <= Math.ceil(centerX + searchHalfWidth);
+      x += 1
+    ) {
+      if (maskContains(supportMask, sourceWidth, sourceHeight, x, y)) {
+        supportedXs.push(x);
+      }
+    }
+    const left = supportedXs[0];
+    const right = supportedXs.at(-1);
+    if (left === undefined || right === undefined) {
+      continue;
+    }
+    supportedRows += 1;
+    if (left <= centerX - minimumOutlineHalfSpan && right >= centerX + minimumOutlineHalfSpan) {
+      outlinedRows += 1;
+    }
+  }
+  return supportedRows > 0 && outlinedRows / supportedRows >= 0.45;
 }
 
 function orientPositive(
@@ -258,13 +290,13 @@ function bodyGroupMemberships(
   bodyGroupPolylines: readonly BodyGroupPolyline[],
   sourceWidth: number,
   sourceHeight: number,
-  hasFilledTorso: boolean,
+  hasBroadTorso: boolean,
 ): readonly BodyGroupMembership[] {
-  const upperArmCore = hasFilledTorso ? upperArmCoreBodyGroup(point, bodyGroupPolylines) : null;
-  if (upperArmCore !== null) {
-    return [{ bodyGroup: upperArmCore, weight: 1 }];
+  const limbCore = hasBroadTorso ? limbCoreBodyGroup(point, bodyGroupPolylines) : null;
+  if (limbCore !== null) {
+    return [{ bodyGroup: limbCore, weight: 1 }];
   }
-  const axialCore = axialCoreBodyGroup(point, bodyGroupPolylines, true, hasFilledTorso);
+  const axialCore = axialCoreBodyGroup(point, bodyGroupPolylines, true, hasBroadTorso);
   if (axialCore !== null) {
     return [{ bodyGroup: axialCore, weight: 1 }];
   }
@@ -287,7 +319,7 @@ function dominantTriangleBodyGroup(
   points: readonly Point[],
   membershipsPerVertex: readonly (readonly BodyGroupMembership[])[],
   bodyGroupPolylines: readonly BodyGroupPolyline[],
-  hasFilledTorso: boolean,
+  hasBroadTorso: boolean,
 ): string {
   const trianglePoints = triangle.flatMap((vertexIndex) => {
     const point = points[vertexIndex];
@@ -298,11 +330,11 @@ function dominantTriangleBodyGroup(
       trianglePoints.reduce((sum, [x]) => sum + x, 0) / 3,
       trianglePoints.reduce((sum, [, y]) => sum + y, 0) / 3,
     ];
-    const upperArmCore = hasFilledTorso ? upperArmCoreBodyGroup(center, bodyGroupPolylines) : null;
-    if (upperArmCore !== null) {
-      return upperArmCore;
+    const limbCore = hasBroadTorso ? limbCoreBodyGroup(center, bodyGroupPolylines) : null;
+    if (limbCore !== null) {
+      return limbCore;
     }
-    const axialCore = axialCoreBodyGroup(center, bodyGroupPolylines, false, hasFilledTorso);
+    const axialCore = axialCoreBodyGroup(center, bodyGroupPolylines, false, hasBroadTorso);
     if (axialCore !== null) {
       return axialCore;
     }
@@ -327,7 +359,7 @@ function axialCoreBodyGroup(
   point: Point,
   bodyGroupPolylines: readonly BodyGroupPolyline[],
   allowJointSeamBlend: boolean,
-  hasFilledTorso: boolean,
+  hasBroadTorso: boolean,
 ): "head" | "torso" | null {
   const torso = bodyGroupPolylines.find(({ bodyGroup }) => bodyGroup === "torso")?.points;
   const torsoTop = torso?.[0];
@@ -377,12 +409,12 @@ function axialCoreBodyGroup(
     leftHip === undefined || rightHip === undefined
       ? shoulderHalfWidth * 0.85
       : Math.abs(rightHip[0] - leftHip[0]) / 2;
-  const middleHalfWidth = hasFilledTorso
+  const middleHalfWidth = hasBroadTorso
     ? Math.max(1, shoulderHalfWidth, hipHalfWidth, torsoLength * 0.55)
     : shoulderHalfWidth * 0.9;
   const topHalfWidth = Math.max(
     1,
-    hasFilledTorso ? Math.max(shoulderHalfWidth, middleHalfWidth * 0.8) : middleHalfWidth,
+    hasBroadTorso ? Math.max(shoulderHalfWidth, middleHalfWidth * 0.8) : middleHalfWidth,
   );
   if (point[1] < topY) {
     const capProgress = (point[1] - capTopY) / capHeight;
@@ -395,11 +427,11 @@ function axialCoreBodyGroup(
     leftHip === undefined || rightHip === undefined
       ? torsoBottom[0]
       : (leftHip[0] + rightHip[0]) / 2;
-  const bottomHalfWidth = hasFilledTorso
+  const bottomHalfWidth = hasBroadTorso
     ? Math.max(1, hipHalfWidth * 0.9, middleHalfWidth * 0.7)
     : Math.max(1, topHalfWidth * 0.95, hipHalfWidth * 0.9);
   const centerX = topCenterX + (bottomCenterX - topCenterX) * progress;
-  const halfWidth = hasFilledTorso
+  const halfWidth = hasBroadTorso
     ? progress < 0.5
       ? topHalfWidth + (middleHalfWidth - topHalfWidth) * progress * 2
       : middleHalfWidth + (bottomHalfWidth - middleHalfWidth) * (progress - 0.5) * 2
@@ -423,60 +455,75 @@ function axialCoreBodyGroup(
   return "torso";
 }
 
-function upperArmCoreBodyGroup(
+function limbCoreBodyGroup(
   point: Point,
   bodyGroupPolylines: readonly BodyGroupPolyline[],
-): "left-arm" | "right-arm" | null {
+): LimbBodyGroup | null {
   const leftShoulder = bodyGroupPolylines.find(({ bodyGroup }) => bodyGroup === "left-arm")
     ?.points[0];
   const rightShoulder = bodyGroupPolylines.find(({ bodyGroup }) => bodyGroup === "right-arm")
     ?.points[0];
-  if (leftShoulder === undefined || rightShoulder === undefined) {
-    return null;
-  }
-  const shoulderSpan = Math.abs(rightShoulder[0] - leftShoulder[0]);
-  if (shoulderSpan < 4) {
-    return null;
-  }
-  const seamRadius = Math.max(1, shoulderSpan * 0.08);
-  for (const bodyGroup of ["left-arm", "right-arm"] as const) {
-    const points = bodyGroupPolylines.find(
-      (candidate) => candidate.bodyGroup === bodyGroup,
-    )?.points;
-    if (points !== undefined && upperArmCorridorContains(point, points, shoulderSpan, seamRadius)) {
-      return bodyGroup;
+  const leftHip = bodyGroupPolylines.find(({ bodyGroup }) => bodyGroup === "left-leg")?.points[0];
+  const rightHip = bodyGroupPolylines.find(({ bodyGroup }) => bodyGroup === "right-leg")?.points[0];
+  const families: readonly {
+    readonly bodyGroups: readonly [LimbBodyGroup, LimbBodyGroup];
+    readonly span: number;
+  }[] = [
+    {
+      bodyGroups: ["left-arm", "right-arm"],
+      span:
+        leftShoulder === undefined || rightShoulder === undefined
+          ? 0
+          : Math.abs(rightShoulder[0] - leftShoulder[0]),
+    },
+    {
+      bodyGroups: ["left-leg", "right-leg"],
+      span:
+        leftHip === undefined || rightHip === undefined ? 0 : Math.abs(rightHip[0] - leftHip[0]),
+    },
+  ];
+  for (const { bodyGroups, span } of families) {
+    if (span < 4) {
+      continue;
+    }
+    const seamRadius = Math.max(1, span * 0.08);
+    for (const bodyGroup of bodyGroups) {
+      const points = bodyGroupPolylines.find(
+        (candidate) => candidate.bodyGroup === bodyGroup,
+      )?.points;
+      if (points !== undefined && limbCorridorContains(point, points, span, seamRadius)) {
+        return bodyGroup;
+      }
     }
   }
   return null;
 }
 
-function upperArmCorridorContains(
+function limbCorridorContains(
   point: Point,
-  armPolyline: readonly Point[],
-  shoulderSpan: number,
+  limbPolyline: readonly Point[],
+  jointSpan: number,
   seamRadius: number,
 ): boolean {
-  const shoulder = armPolyline[0];
-  const elbow = armPolyline[1];
-  if (shoulder === undefined || elbow === undefined) {
+  const joint = limbPolyline[0];
+  const nextJoint = limbPolyline[1];
+  if (joint === undefined || nextJoint === undefined) {
     return false;
   }
-  const deltaX = elbow[0] - shoulder[0];
-  const deltaY = elbow[1] - shoulder[1];
-  const upperArmLength = Math.hypot(deltaX, deltaY);
-  if (upperArmLength < 1e-8) {
+  const deltaX = nextJoint[0] - joint[0];
+  const deltaY = nextJoint[1] - joint[1];
+  const initialLimbLength = Math.hypot(deltaX, deltaY);
+  if (initialLimbLength < 1e-8) {
     return false;
   }
-  const fromShoulderX = point[0] - shoulder[0];
-  const fromShoulderY = point[1] - shoulder[1];
-  const distanceAlongArm = (fromShoulderX * deltaX + fromShoulderY * deltaY) / upperArmLength;
-  if (distanceAlongArm <= seamRadius || distanceAlongArm > upperArmLength) {
+  const fromJointX = point[0] - joint[0];
+  const fromJointY = point[1] - joint[1];
+  const distanceAlongLimb = (fromJointX * deltaX + fromJointY * deltaY) / initialLimbLength;
+  if (distanceAlongLimb <= seamRadius) {
     return false;
   }
-  const distanceAcrossArm =
-    Math.abs(deltaX * fromShoulderY - deltaY * fromShoulderX) / upperArmLength;
-  const corridorRadius = Math.max(1, Math.min(shoulderSpan * 0.16, upperArmLength * 0.3));
-  return distanceAcrossArm <= corridorRadius;
+  const corridorRadius = Math.max(1, Math.min(jointSpan * 0.16, initialLimbLength * 0.3));
+  return Math.sqrt(distanceToPolylineSquared(point, limbPolyline)) <= corridorRadius;
 }
 
 function distanceToPolylineSquared(point: Point, polyline: readonly Point[]): number {
