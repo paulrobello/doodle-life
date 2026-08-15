@@ -8,6 +8,7 @@ import { analyzeRasterSkeleton } from "./rasterSkeleton";
 const WIDTH = 180;
 const HEIGHT = 260;
 const INK = [45, 30, 60, 255] as const;
+const PAPER = [253, 249, 239, 255] as const;
 
 describe("uploaded raster skeleton analysis", () => {
   it("thins the mask deterministically and classifies hanging limbs from graph attachments", async () => {
@@ -119,6 +120,22 @@ describe("uploaded raster skeleton analysis", () => {
     expectJointNear(rig, "right-hip", 115, 198, 10);
     expectJointNear(rig, "right-foot", 125, 255, 12);
   });
+
+  it("keeps bent upload arms on opposite sides through perpendicular wrist bars", async () => {
+    const artwork = await createBentArmWristBarArtwork();
+    const sourcePixels = new Uint8ClampedArray(artwork.data);
+    const sourceHash = artwork.sourceHash;
+    const rig = await createAutomaticRig(artwork, analyzeArtworkLocally(artwork));
+
+    expectJointNear(rig, "left-shoulder", 70, 96, 10);
+    expectJointNear(rig, "left-elbow", 44, 112, 10);
+    expectJointNear(rig, "left-hand", 24, 120, 12);
+    expectJointNear(rig, "right-shoulder", 100, 96, 10);
+    expectJointNear(rig, "right-elbow", 126, 110, 10);
+    expectJointNear(rig, "right-hand", 154, 116, 12);
+    expect(artwork.sourceHash).toBe(sourceHash);
+    expect(artwork.data).toEqual(sourcePixels);
+  });
 });
 
 async function createBigHeadHangingArmArtwork(): Promise<CanonicalArtwork> {
@@ -178,6 +195,38 @@ async function createOffsetNeckOutstretchedArtwork(): Promise<CanonicalArtwork> 
   drawSegment(data, 115, 190, 105, 198, 4);
   drawSegment(data, 75, 198, 60, 255, 4);
   drawSegment(data, 105, 198, 125, 255, 4);
+  return createCanonicalArtwork({ width: WIDTH, height: HEIGHT, data });
+}
+
+async function createBentArmWristBarArtwork(): Promise<CanonicalArtwork> {
+  const data = new Uint8ClampedArray(WIDTH * HEIGHT * 4);
+  for (let offset = 0; offset < data.length; offset += 4) {
+    data.set(PAPER, offset);
+  }
+  drawCircleStroke(data, 90, 54, 26, 3);
+  drawSegment(data, 72, 35, 58, 18, 3);
+  drawSegment(data, 80, 30, 72, 8, 3);
+  drawSegment(data, 88, 28, 88, 5, 3);
+  drawSegment(data, 97, 29, 101, 6, 3);
+  drawSegment(data, 106, 34, 118, 16, 3);
+  drawSegment(data, 90, 80, 90, 92, 3);
+  drawSegment(data, 90, 92, 70, 96, 3);
+  drawSegment(data, 70, 96, 44, 112, 3);
+  drawSegment(data, 44, 112, 18, 121, 3);
+  drawSegment(data, 22, 108, 22, 133, 3);
+  drawSegment(data, 90, 92, 100, 96, 3);
+  drawSegment(data, 100, 96, 126, 110, 3);
+  drawSegment(data, 126, 110, 162, 117, 3);
+  drawSegment(data, 157, 104, 157, 130, 3);
+  drawSegment(data, 70, 96, 68, 174, 3);
+  drawSegment(data, 100, 96, 112, 136, 1);
+  drawSegment(data, 112, 136, 106, 174, 1);
+  drawSegment(data, 68, 174, 90, 186, 3);
+  drawSegment(data, 106, 174, 90, 186, 3);
+  drawSegment(data, 82, 181, 72, 238, 3);
+  drawSegment(data, 98, 181, 108, 238, 3);
+  drawSegment(data, 72, 238, 55, 238, 3);
+  drawSegment(data, 108, 238, 127, 238, 3);
   return createCanonicalArtwork({ width: WIDTH, height: HEIGHT, data });
 }
 

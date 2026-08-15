@@ -395,21 +395,34 @@ function inferJointPoints(
   let measuredRightArm: UpperLimbTrace | null = null;
   const hipSpan = findTorsoSpan(analysis.visualMask, sourceWidth, bounds, 0.66, 0.74, true);
   const hasSeparatedLegs = hasSeparatedLowerLimbs(analysis.visualMask, sourceWidth, bounds);
-  const shoulderSpan = findTorsoSpan(analysis.visualMask, sourceWidth, bounds, 0.41, 0.5, true);
-  if (shoulderSpan !== null) {
-    const refineArmSplits =
-      shoulderSpan.right - shoulderSpan.left >= Math.max(8, bounds.width * 0.04);
+  const upperTorsoSpan = findTorsoSpan(analysis.visualMask, sourceWidth, bounds, 0.41, 0.5, true);
+  const minimumTorsoSpan = Math.max(8, bounds.width * 0.04);
+  const upperTorsoCenterX =
+    upperTorsoSpan === null ? null : (upperTorsoSpan.left + upperTorsoSpan.right) / 2;
+  const oneSidedUpperTorso =
+    upperTorsoSpan !== null &&
+    hipSpan !== null &&
+    upperTorsoCenterX !== null &&
+    upperTorsoSpan.right - upperTorsoSpan.left < minimumTorsoSpan &&
+    hipSpan.right - hipSpan.left >= minimumTorsoSpan &&
+    Math.min(
+      Math.abs(upperTorsoCenterX - hipSpan.left),
+      Math.abs(upperTorsoCenterX - hipSpan.right),
+    ) <= Math.max(4, bounds.width * 0.07);
+  const armSearchSpan = oneSidedUpperTorso ? hipSpan : upperTorsoSpan;
+  if (armSearchSpan !== null) {
+    const refineArmSplits = armSearchSpan.right - armSearchSpan.left >= minimumTorsoSpan;
     const preferOuterArmAttachment =
-      shoulderSpan.right - shoulderSpan.left < bounds.width * 0.08 ||
-      isUpperTorsoFilled(analysis.visualMask, sourceWidth, bounds, shoulderSpan);
-    torsoCenterX = (shoulderSpan.left + shoulderSpan.right) / 2;
-    recordMeasurement(3, { ...points[3], x: normalizedX(shoulderSpan.left, bounds) }, 0.62);
-    recordMeasurement(6, { ...points[6], x: normalizedX(shoulderSpan.right, bounds) }, 0.62);
+      armSearchSpan.right - armSearchSpan.left < bounds.width * 0.08 ||
+      isUpperTorsoFilled(analysis.visualMask, sourceWidth, bounds, armSearchSpan);
+    torsoCenterX = (armSearchSpan.left + armSearchSpan.right) / 2;
+    recordMeasurement(3, { ...points[3], x: normalizedX(armSearchSpan.left, bounds) }, 0.62);
+    recordMeasurement(6, { ...points[6], x: normalizedX(armSearchSpan.right, bounds) }, 0.62);
     const leftArm = findUpperLimbAttachment(
       analysis.visualMask,
       sourceWidth,
       bounds,
-      shoulderSpan.left,
+      armSearchSpan.left,
       "left",
       refineArmSplits,
       preferOuterArmAttachment,
@@ -424,7 +437,7 @@ function inferJointPoints(
       analysis.visualMask,
       sourceWidth,
       bounds,
-      shoulderSpan.right,
+      armSearchSpan.right,
       "right",
       refineArmSplits,
       preferOuterArmAttachment,
